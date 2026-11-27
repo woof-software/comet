@@ -34,6 +34,7 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
 
     uint64 internal constant FACTOR_SCALE = 1e18;
     uint8 internal constant PRICE_FEED_DECIMALS = 8;
+    uint256 internal constant TARGET_HF = 1.05e18;
 
     uint256 internal constant BASE_BORROW_MIN_USD = 350;
     uint256 internal constant BASE_BORROW_MIN = BASE_BORROW_MIN_USD * 1e6;
@@ -175,7 +176,8 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
             baseBorrowMin: uint104(BASE_BORROW_MIN_USD * uint256(baseUnit) / assetSpecs[0].price),
             targetReserves: 0,
             assetList: address(assetList),
-            maxSupportedUtilization: 2e18
+            maxSupportedUtilization: 2e18,
+            targetHealthFactor: uint64(TARGET_HF)
         });
     }
 
