@@ -618,7 +618,7 @@ scenario(
     const scale = (await comet.baseScale()).toBigInt();
 
     await albert.allow(betty, true);
-    await baseAsset.approve(albert, betty, 10n * scale);
+    await baseAsset.approve(albert, comet.address, 10n * scale);
 
     await expect(comet.connect(betty.signer).supplyFrom(albert.address, betty.address, baseAsset.address, 100n * scale))
       .to.be.reverted;
@@ -640,7 +640,7 @@ scenario(
     const scale = scaleBN.toBigInt();
 
     await albert.allow(betty, true);
-    await collateralAsset.approve(albert, betty, 10n * scale);
+    await collateralAsset.approve(albert, comet.address, 10n * scale);
 
     await expectRevertMatches(
       comet.connect(betty.signer).supplyFrom(albert.address, betty.address, collateralAsset.address, 100n * scale),
@@ -758,7 +758,7 @@ scenario(
   'Comet#supplyFrom > reverts if operator not given permission',
   {
     tokenBalances: {
-      albert: { $asset0: 100 } // in units of asset, not wei
+      albert: { $base: 100 } // in units of asset, not wei
     }
   },
   async ({ comet, actors }, context) => {
@@ -1280,6 +1280,7 @@ scenario(
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
 
+    let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!(await isValidAssetIndex(context, i))) continue;
       if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
@@ -1311,7 +1312,9 @@ scenario(
       await albert.safeSupplyAsset({asset: collateralAsset.address, amount: amountToSupply});
 
       expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(amountToSupply);
+      checkedAssets++;
     }
+    expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
   }
 );
 
@@ -1328,6 +1331,7 @@ scenario(
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
 
+    let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
       if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
@@ -1359,7 +1363,9 @@ scenario(
       await albert.safeSupplyAssetTo({dst: betty.address, asset: collateralAsset.address, amount: amountToSupply});
 
       expect(await comet.collateralBalanceOf(betty.address, collateralAsset.address)).to.be.equal(amountToSupply);
+      checkedAssets++;
     }
+    expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
   }
 );
 
@@ -1376,6 +1382,7 @@ scenario(
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
 
+    let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
       if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
@@ -1409,7 +1416,9 @@ scenario(
       await betty.safeSupplyAssetFrom({src: albert.address, dst: betty.address, asset: collateralAsset.address, amount: amountToSupply});
 
       expect(await comet.collateralBalanceOf(betty.address, collateralAsset.address)).to.be.equal(amountToSupply);
+      checkedAssets++;
     }
+    expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
   }
 );
 
@@ -1430,6 +1439,7 @@ scenario(
     await fundAccount(world, admin);
     await fundAccount(world, pauseGuardian);
 
+    let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
       if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
@@ -1464,7 +1474,9 @@ scenario(
       await albert.safeSupplyAsset({asset: collateralAsset.address, amount: supplyAmount});
 
       expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(supplyAmount);
+      checkedAssets++;
     }
+    expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
   }
 );
 
@@ -1482,6 +1494,7 @@ scenario(
     await fundAccount(world, admin);
     await fundAccount(world, pauseGuardian);
 
+    let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
       if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
@@ -1516,7 +1529,9 @@ scenario(
       await albert.safeSupplyAssetTo({dst: betty.address, asset: collateralAsset.address, amount: supplyAmount});
 
       expect(await comet.collateralBalanceOf(betty.address, collateralAsset.address)).to.be.equal(supplyAmount);
+      checkedAssets++;
     }
+    expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
   }
 );
 
@@ -1537,6 +1552,7 @@ scenario(
     // Allow betty to act on behalf of albert
     await albert.allow(betty, true);
 
+    let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
       if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
@@ -1571,7 +1587,9 @@ scenario(
       await betty.safeSupplyAssetFrom({src: albert.address, dst: betty.address, asset: collateralAsset.address, amount: supplyAmount});
 
       expect(await comet.collateralBalanceOf(betty.address, collateralAsset.address)).to.be.equal(supplyAmount);
+      checkedAssets++;
     }
+    expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
   }
 );
 

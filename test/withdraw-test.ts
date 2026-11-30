@@ -661,6 +661,11 @@ describe('withdraw', function () {
         expect((await comet.userCollateral(bob.address, collateral.address)).balance).to.equal(COLLATERAL_SUPPLY_AMOUNT);
       });
 
+      it('bob has the collateral registered in assetsIn before withdrawal', async () => {
+        const offset = 1 << (await comet.getAssetInfoByAddress(collateral.address)).offset;
+        expect((await comet.userBasic(bob.address)).assetsIn & offset).to.equal(offset);
+      });
+
       it('total supply before withdraw equals supply amount', async () => {
         expect(totalSupplyBefore).to.equal(COLLATERAL_SUPPLY_AMOUNT);
       });
@@ -721,12 +726,20 @@ describe('withdraw', function () {
         expect(totalCollateralSupplyBefore.sub(totalCollateralSupplyAfter)).to.equal(COLLATERAL_SUPPLY_AMOUNT);
       });
 
-      it('assetsIn is cleared when collateral balance goes to zero', async () => {
+      it('gas used is within limit', async () => {
+        // ~113.2k on service patch v2 (~102.5k on v1, < 87k before it): withdrawCollateral accrues the account,
+        // checks the collateral withdraw pause flags and reads the asset from the asset list
+        const receipt = await withdrawTx.wait();
+        expect(Number(receipt.gasUsed)).to.be.lessThan(115000);
+      });
+
+      it("bob's assetsIn bit is cleared when his collateral balance goes to zero", async () => {
+        // bob (src) held the collateral; alice only received the tokens in her wallet (withdrawTo)
         const collateralIndex = (await comet.getAssetInfoByAddress(collateral.address)).offset;
-        const userData = await comet.userBasic(alice.address);
         const offset = 1 << collateralIndex;
 
-        expect(userData.assetsIn & offset).to.equal(0);
+        expect((await comet.userBasic(bob.address)).assetsIn & offset).to.equal(0);
+        expect((await comet.userBasic(alice.address)).assetsIn).to.equal(0);
       });
 
       it('alice principal is not changed after collateral withdrawal', async () => {
@@ -803,7 +816,8 @@ describe('withdraw', function () {
       it('baseBorrowIndex accrues correctly during collateral withdrawal', async () => {
         // baseBorrowIndex += mulFactor(baseBorrowIndex, borrowRate * timeElapsed)
         //                  = baseBorrowIndex + baseBorrowIndex * borrowRate * timeElapsed / 1e18
-        // With no borrows, getBorrowRate returns 0 and the borrow index is unchanged
+        // With no borrows (totalBorrowBase == 0), getBorrowRate returns 0 despite the non-zero base rate,
+        // so the borrow index is unchanged
         const timeElapsed = withdrawTimestamp.sub(cometUpdatedTimeBefore);
         const expectedBaseBorrowIndex = cometBorrowIndexBefore.add(
           cometBorrowIndexBefore.mul(borrowRateBefore).mul(timeElapsed).div(exp(1, 18))
@@ -1012,7 +1026,7 @@ describe('withdraw', function () {
         expect((await comet.userCollateral(alice.address, collaterals['COMP'].address)).balance).to.equal(balanceBefore);
       });
 
-      it('multiple consecutive withdraws in same block', async () => {
+      it('multiple consecutive withdraws in separate blocks', async () => {
         await baseSnapshot.restore();
 
         await baseToken.connect(bob).approve(comet.address, SUPPLY_AMOUNT);
@@ -1204,17 +1218,32 @@ describe('withdraw', function () {
         const balance1 = await baseBalanceOf(comet, alice.address);
         expect(balance1).to.equal(-borrowAmount1);
 
+        // state right after the 1st borrow: the borrow index and rate the next day accrues with
+        const alicePrincipal = (await comet.userBasic(alice.address)).principal.toBigInt();
+        const { baseBorrowIndex: borrowIndex1, lastAccrualTime: accrualTime1 } = await comet.totalsBasic();
+        const borrowRate = (await comet.getBorrowRate(await comet.getUtilization())).toBigInt();
+        expect(borrowRate).to.be.greaterThan(0n);
+
         await fastForward(86400);
         await ethers.provider.send('evm_mine', []);
 
+        // the debt grew by exactly one day of interest at that rate
+        const now = (await ethers.provider.getBlock('latest')).timestamp;
+        const index1 = borrowIndex1.toBigInt();
+        const accruedIndex = index1 + index1 * borrowRate * BigInt(now - accrualTime1) / exp(1, 18);
         const balanceAfterTime = await baseBalanceOf(comet, alice.address);
-        expect(balanceAfterTime).to.be.lte(balance1);
+        expect(balanceAfterTime).to.be.lessThan(balance1);
+        expect(balanceAfterTime).to.equal(alicePrincipal * accruedIndex / exp(1, 15));
 
         const borrowAmount2 = exp(50, 6);
         await comet.connect(alice).withdraw(baseToken.address, borrowAmount2);
 
+        // 2nd borrow adds exactly borrowAmount2 on top of the debt accrued up to that block
+        const indexAtBorrow2 = (await comet.totalsBasic()).baseBorrowIndex.toBigInt();
+        const debtBeforeBorrow2 = alicePrincipal * indexAtBorrow2 / exp(1, 15);
         const finalBalance = await baseBalanceOf(comet, alice.address);
-        expect(finalBalance).to.be.lte(-(borrowAmount1 + borrowAmount2));
+        expect(finalBalance).to.be.lessThan(-(borrowAmount1 + borrowAmount2));
+        expect(finalBalance).to.be.approximately(debtBeforeBorrow2 - borrowAmount2, 1n); // 1 wei rounding
       });
 
       it('borrows to withdraw if necessary/possible', async () => {
@@ -1246,7 +1275,7 @@ describe('withdraw', function () {
       await baseSnapshot.restore();
     });
 
-    it('withdraws to sender by default', async () => {
+    it('withdraw() sends tokens to the sender', async () => {
       await baseToken.connect(bob).approve(comet.address, SUPPLY_AMOUNT);
       await comet.connect(bob).supply(baseToken.address, SUPPLY_AMOUNT);
 
@@ -2096,7 +2125,7 @@ describe('withdraw', function () {
       ).to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(collateralToken.address);
     });
 
-    it('should not revert when withdrawing base token if base token is lending and user has deactivated collateral', async function() {
+    it('should not revert when withdrawing base token if the user is a base lender and has deactivated collateral', async function() {
       const bobBaseBalanceBefore = await comet.balanceOf(bob.address);
 
       expect((await comet.userBasic(bob.address)).principal).to.be.greaterThanOrEqual(0);
@@ -2218,7 +2247,7 @@ describe('withdraw', function () {
       ).to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(collateralToken.address);
     });
 
-    it('should not revert when withdrawing base token if base token is lending and user has deactivated collateral', async function() {
+    it('should not revert when withdrawing base token if the user is a base lender and has deactivated collateral', async function() {
       const bobBaseBalanceBefore = await comet.balanceOf(bob.address);
 
       expect((await comet.userBasic(bob.address)).principal).to.be.greaterThanOrEqual(0);
@@ -2343,7 +2372,7 @@ describe('withdraw', function () {
       ).to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(collateralToken.address);
     });
 
-    it('should not revert when withdrawing base token if base token is lending and user has deactivated collateral', async function() {
+    it('should not revert when withdrawing base token if the user is a base lender and has deactivated collateral', async function() {
       const bobBaseBalanceBefore = await comet.balanceOf(bob.address);
 
       expect((await comet.userBasic(bob.address)).principal).to.be.greaterThanOrEqual(0);
