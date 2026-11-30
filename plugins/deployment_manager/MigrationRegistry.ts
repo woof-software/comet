@@ -1,4 +1,5 @@
-import { readFile } from 'fs/promises';
+import { randomUUID } from 'crypto';
+import { open, readFile, rename, rm, writeFile } from 'fs/promises';
 
 const statuses = [
   'pending', 'proposed', 'queued', 'pending-l2', 'executed',
@@ -13,6 +14,7 @@ export interface MigrationRegistryEntry {
   proposeTx?: string;
   executeTx?: string;
   destinationProposals?: DestinationProposal[];
+  expectedDestinationActions?: number[];
 }
 
 export interface DestinationProposal {
@@ -25,8 +27,18 @@ export interface DestinationProposal {
   executeTx?: string;
 }
 
+export function validDestinationActions(value: unknown): value is number[] {
+  return Array.isArray(value) &&
+    value.every(index => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0) &&
+    new Set(value).size === value.length;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
 }
 
 function isHex(value: unknown, bytes: number): boolean {
@@ -62,7 +74,7 @@ export async function readMigrationRegistry(file: string): Promise<ReadonlyMap<s
   try {
     raw = await readFile(file, 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') return new Map();
+    if (hasErrorCode(error, 'ENOENT')) return new Map();
     throw error;
   }
 
@@ -70,7 +82,8 @@ export async function readMigrationRegistry(file: string): Promise<ReadonlyMap<s
   try {
     registry = JSON.parse(raw);
   } catch (error) {
-    throw new Error(`Invalid migration registry ${file}: ${error.message}`);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Invalid migration registry ${file}: ${message}`);
   }
   if (!isRecord(registry) || registry.version !== 1 || !isRecord(registry.migrations)) {
     throw new Error(`Invalid migration registry ${file}: expected version 1 and a migrations object`);
@@ -95,8 +108,35 @@ export async function readMigrationRegistry(file: string): Promise<ReadonlyMap<s
     if (entry.destinationProposals !== undefined && !validDestinations(entry.destinationProposals)) {
       throw new Error(`Invalid migration registry ${file}: invalid destination proposals for ${name}`);
     }
+    if (entry.expectedDestinationActions !== undefined && !validDestinationActions(entry.expectedDestinationActions)) {
+      throw new Error(`Invalid migration registry ${file}: invalid expected destination actions for ${name}`);
+    }
 
     entries.set(name, entry as unknown as MigrationRegistryEntry);
   }
   return entries;
+}
+
+export async function updateMigrationRegistry(
+  file: string, update: (entries: Map<string, MigrationRegistryEntry>) => void
+): Promise<void> {
+  const lockPath = `${file}.lock`;
+  // Exclusive creation prevents concurrent read-modify-write updates to this file.
+  const lock = await open(lockPath, 'wx').catch((error: unknown) => {
+    if (hasErrorCode(error, 'EEXIST')) throw new Error(`Migration registry is locked: ${lockPath}`);
+    throw error;
+  });
+  const temporary = `${file}.tmp.${randomUUID()}`;
+  try {
+    const entries = new Map(await readMigrationRegistry(file));
+    update(entries);
+    await writeFile(temporary, JSON.stringify({ version: 1, migrations: Object.fromEntries(entries) }, null, 2) + '\n');
+    // Validate the complete replacement before readers can see it.
+    await readMigrationRegistry(temporary);
+    await rename(temporary, file);
+  } finally {
+    await lock.close();
+    await rm(lockPath, { force: true });
+    await rm(temporary, { force: true });
+  }
 }

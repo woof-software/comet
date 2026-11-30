@@ -1,7 +1,11 @@
 import { task } from 'hardhat/config';
 import { resolve } from 'path';
+import { ContractTransaction, providers } from 'ethers';
+import { isDeepStrictEqual } from 'util';
 import { Migration, loadMigration } from '../../plugins/deployment_manager/Migration';
-import { readMigrationRegistry } from '../../plugins/deployment_manager/MigrationRegistry';
+import { MigrationRegistryEntry, readMigrationRegistry, updateMigrationRegistry, validDestinationActions } from '../../plugins/deployment_manager/MigrationRegistry';
+import { migrationJournal, MigrationAttempt } from '../../plugins/deployment_manager/MigrationJournal';
+import { confirmedProposal, syncMigrationProposal } from '../../plugins/deployment_manager/MigrationProposal';
 import { writeEnacted } from '../../plugins/deployment_manager/Enacted';
 import { HardhatRuntimeEnvironment, HardhatConfig } from 'hardhat/types';
 import { DeploymentManager, VerifyArgs } from '../../plugins/deployment_manager';
@@ -27,7 +31,9 @@ function getDefaultDeployment(config: HardhatConfig, network: string): string {
 
 async function loadTaskMigration(network: string, deployment: string, name: string, enact: boolean) {
   const directory = resolve(__dirname, '../../deployments', network, deployment);
-  const entry = enact ? (await readMigrationRegistry(resolve(directory, 'migrations.json'))).get(name) : undefined;
+  const registryFile = resolve(directory, 'migrations.json');
+  // Only enactment is gated by status. Prepare-only runs can still build artifacts.
+  const entry = enact ? (await readMigrationRegistry(registryFile)).get(name) : undefined;
   if (entry && entry.status !== 'pending') {
     const message = `Migration ${name}: ${entry.status}${entry.proposalId ? ` (proposal ${entry.proposalId})` : ''}`;
     if (['proposed', 'queued', 'pending-l2', 'executed'].includes(entry.status)) {
@@ -37,7 +43,7 @@ async function loadTaskMigration(network: string, deployment: string, name: stri
     throw new Error(`${message}. Review the migration before enacting it again.`);
   }
 
-  return { migration: await loadMigration(resolve(directory, 'migrations', `${name}.ts`)), entry };
+  return { migration: await loadMigration(resolve(directory, 'migrations', `${name}.ts`)), entry, registryFile };
 }
 
 async function checkLegacyEnacted(
@@ -48,11 +54,76 @@ async function checkLegacyEnacted(
   simulate: boolean
 ): Promise<void> {
   const { migration, entry } = loaded;
-  // Until the registry has a writer, a real enact can set the legacy marker while the entry is still pending.
+  // Legacy migrations can set this marker without updating a pending registry entry.
   if (enact && (!entry || !simulate) && await migration.actions.enacted?.(dm, govDm)) {
     const detail = entry ? ' The registry still says pending. Review the existing submission.' : '';
     throw new Error(`Migration ${migration.name} is already marked as enacted.${detail}`);
   }
+}
+
+async function beginProposalAttempt(
+  loaded: NonNullable<Awaited<ReturnType<typeof loadTaskMigration>>>,
+  name: string,
+  dm: DeploymentManager,
+  govDm: DeploymentManager,
+  enact: boolean,
+  simulate: boolean
+) {
+  const proposal = loaded.migration.actions.proposal;
+  // Only opted-in live submissions use the shared journal.
+  if (!enact || simulate || !proposal) {
+    await checkLegacyEnacted(loaded, dm, govDm, enact, simulate);
+    return { stop: false };
+  }
+  if (!validDestinationActions(proposal.destinationActions)) throw new Error('Invalid proposal destination actions');
+
+  const journal = migrationJournal(dm.network, dm.deployment, name);
+  const provider = govDm.hre.ethers.provider;
+  const governanceChainId = (await provider.getNetwork()).chainId;
+  const existing = await journal.read();
+
+  async function save(attempt: MigrationAttempt, hash: string) {
+    const entry = confirmedProposal(attempt, await provider.getTransactionReceipt(hash));
+    await updateMigrationRegistry(loaded.registryFile, entries => {
+      const previous = entries.get(name);
+      if (!previous || previous.status === 'pending') entries.set(name, entry);
+      else if (previous.proposeTx?.toLowerCase() !== hash.toLowerCase()) {
+        throw new Error(`Migration ${name} is linked to a different submission. Review the registry before retrying.`);
+      }
+    });
+    console.log(`Migration ${name}: recorded proposal ${entry.proposalId}`);
+  }
+
+  // Recover the registry from a known transaction instead of submitting again.
+  if (existing) {
+    if (existing.governanceChainId !== governanceChainId || !existing.transactionHash) {
+      throw new Error(`Unresolved submission attempt for ${name}. Review the shared journal before retrying.`);
+    }
+    await save(existing, existing.transactionHash);
+    return { stop: true };
+  }
+
+  await checkLegacyEnacted(loaded, dm, govDm, enact, simulate);
+  const governor = await govDm.getContractOrThrow('governor');
+  const attempt = {
+    governanceChainId, governor: governor.address, startedAt: new Date().toISOString(),
+    expectedDestinationActions: proposal.destinationActions,
+  };
+  // Reserve the migration before any deploy, prepare, or enact work begins.
+  const revision = await journal.reserve(attempt);
+  return {
+    stop: false,
+    async record(tx: void | ContractTransaction) {
+      if (!tx || !/^0x[0-9a-f]{64}$/i.test(tx.hash)) {
+        throw new Error(`Migration ${name} did not return the submission transaction. Review the shared journal before retrying.`);
+      }
+      console.log(`Migration ${name}: submitted transaction ${tx.hash}`);
+      // Save the hash before waiting so a retry can look up the same transaction.
+      await journal.recordHash(attempt, revision, tx.hash);
+      await tx.wait(1);
+      await save({ ...attempt, transactionHash: tx.hash }, tx.hash);
+    },
+  };
 }
 
 async function runMigration<T>(
@@ -63,7 +134,8 @@ async function runMigration<T>(
   migration: Migration<T>,
   overwrite: boolean,
   tenderly: boolean = false,
-  tenderlyVnet: boolean = false
+  tenderlyVnet: boolean = false,
+  recordSubmission?: (tx: void | ContractTransaction) => Promise<void>
 ) {
   await deploymentManager.cleanCache();
   console.log(`Reading artifact for migration: ${migration.name}`);
@@ -94,11 +166,13 @@ async function runMigration<T>(
     } = await govDeploymentManager.getContracts();
 
     console.log('Running enact...');
-    await migration.actions.enact(
+    const tx = await migration.actions.enact(
       deploymentManager,
       govDeploymentManager,
       artifact
     );
+    if (recordSubmission) await recordSubmission(tx);
+    else if (tx) await tx.wait();
     console.log('Enactment complete');
 
     if (tenderly) {
@@ -112,6 +186,44 @@ async function runMigration<T>(
     await govDeploymentManager.cleanCache();
   }
 }
+
+task('migrations:sync', 'Read proposal outcomes and show registry updates')
+  .addParam('deployment', 'The deployment whose registry to synchronize')
+  .addFlag('writeRegistry', 'Apply verified updates to the local registry')
+  .setAction(async ({ deployment, writeRegistry }, env) => {
+    const file = resolve(__dirname, '../../deployments', env.network.name, deployment, 'migrations.json');
+    const registry = await readMigrationRegistry(file);
+    const chainProviders = new Map<number, providers.Provider>();
+    const providerForChain = async (chainId: number) => {
+      const cached = chainProviders.get(chainId);
+      if (cached) return cached;
+      const network = Object.values(env.config.networks).find(config => config.chainId === chainId && 'url' in config && config.url);
+      if (!network || !('url' in network)) throw new Error(`No RPC configured for chain ${chainId}`);
+      const provider = new providers.JsonRpcProvider(network.url);
+      if ((await provider.getNetwork()).chainId !== chainId) throw new Error(`RPC does not match chain ${chainId}`);
+      chainProviders.set(chainId, provider);
+      return provider;
+    };
+    const updates = new Map<string, MigrationRegistryEntry>();
+    for (const [name, entry] of registry) {
+      const next = await syncMigrationProposal(entry, providerForChain);
+      if (!isDeepStrictEqual(entry, next)) updates.set(name, next);
+    }
+    if (!updates.size) {
+      console.log('No registry changes');
+      return;
+    }
+    console.log(JSON.stringify(Object.fromEntries(updates), null, 2));
+    if (writeRegistry) await updateMigrationRegistry(file, entries => {
+      // RPC reads take place outside the lock. Recheck the entries before saving.
+      for (const [name, entry] of updates) {
+        if (!isDeepStrictEqual(entries.get(name), registry.get(name))) {
+          throw new Error(`Registry entry ${name} changed during sync. Run sync again.`);
+        }
+        entries.set(name, entry);
+      }
+    });
+  });
 
 task('deploy', 'Deploys market')
   .addFlag('simulate', 'only simulates the blockchain effects')
@@ -166,9 +278,9 @@ task('deploy', 'Deploys market')
         // Don't even try if --no-verify-impl
       } else {
         // Maybe verify the comet impl too
-        const comet = await dm.contract('comet');
-        const cometImpl = await dm.contract('comet:implementation');
-        const configurator = await dm.contract('configurator');
+        const comet = await dm.getContractOrThrow('comet');
+        const cometImpl = await dm.getContractOrThrow('comet:implementation');
+        const configurator = await dm.getContractOrThrow('configurator');
         const config = await configurator.getConfiguration(comet.address);
         const args: VerifyArgs = {
           via: 'artifacts',
@@ -267,6 +379,7 @@ task('migrate', 'Runs migration')
 
       let governanceDm: DeploymentManager;
       const base = env.config.scenario.bases.find(b => b.network === network && b.deployment === deployment);
+      if (!base) throw new Error(`No scenario base for ${network}/${deployment}`);
       const isBridgedDeployment = base.auxiliaryBase !== undefined;
       const governanceBase = isBridgedDeployment ? env.config.scenario.bases.find(b => b.name === base.auxiliaryBase) : undefined;
 
@@ -301,12 +414,13 @@ task('migrate', 'Runs migration')
         governanceDm.setVerificationStrategy('lazy');
       }
 
-      await checkLegacyEnacted(loaded, dm, governanceDm, enact, simulate);
+      const attempt = await beginProposalAttempt(loaded, migrationName, dm, governanceDm, enact, simulate);
+      if (attempt.stop) return;
       if (!prepare && !enact) {
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
+      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet, attempt.record);
 
       if (enact && !simulate && !noEnacted) {
         await writeEnacted(migration, dm, true);
@@ -346,6 +460,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
       );
 
       const base = env.config.scenario.bases.find(b => b.network === network && b.deployment === deployment);
+      if (!base) throw new Error(`No scenario base for ${network}/${deployment}`);
       const governanceBase = base.auxiliaryBase === undefined
         ? undefined
         : env.config.scenario.bases.find(b => b.name === base.auxiliaryBase);
@@ -355,7 +470,8 @@ task('deploy_and_migrate', 'Runs deploy and migration')
           verificationStrategy: 'eager',
         })
         : dm;
-      await checkLegacyEnacted(loaded, dm, governanceDm, enact, simulate);
+      const attempt = await beginProposalAttempt(loaded, migrationName, dm, governanceDm, enact, simulate);
+      if (attempt.stop) return;
 
       if (noDeploy) {
         // Don't run the deploy script
@@ -389,9 +505,9 @@ task('deploy_and_migrate', 'Runs deploy and migration')
           // Don't even try if --no-verify-impl
         } else {
           // Maybe verify the comet impl too
-          const comet = await dm.contract('comet');
-          const cometImpl = await dm.contract('comet:implementation');
-          const configurator = await dm.contract('configurator');
+          const comet = await dm.getContractOrThrow('comet');
+          const cometImpl = await dm.getContractOrThrow('comet:implementation');
+          const configurator = await dm.getContractOrThrow('configurator');
           const config = await configurator.getConfiguration(comet.address);
           const args: VerifyArgs = {
             via: 'artifacts',
@@ -420,7 +536,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite);
+      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, false, false, attempt.record);
 
       if (enact && !simulate && !noEnacted) {
         await writeEnacted(migration, dm, true);

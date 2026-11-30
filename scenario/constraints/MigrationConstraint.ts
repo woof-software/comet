@@ -26,6 +26,7 @@ async function getMigrations<T>(world: World): Promise<Migration<T>[]> {
     }
 
     const migration = await loadMigration(resolve(path));
+    // During the transition, older migrations can still rely on their script marker.
     if (!entry && await migration.actions.enacted?.(dm, govDm)) continue;
     migrations.push(migration);
   }
@@ -65,7 +66,9 @@ export class MigrationConstraint<T extends CometContext> implements StaticConstr
           debug(`${label} Prepared migration ${migration.name}.\n  Artifact\n-------\n\n${JSON.stringify(artifact, null, 2)}\n-------\n`);
           migrationData.preMigrationBlockNumber = await ctx.world.deploymentManager.hre.ethers.provider.getBlockNumber();
           const lastProposalBefore = await governor.proposalCount();
-          await migration.actions.enact(ctx.world.deploymentManager, govDeploymentManager, artifact);
+          const tx = await migration.actions.enact(ctx.world.deploymentManager, govDeploymentManager, artifact);
+          // A tracked migration can return before mining. Wait before reading the proposal count.
+          if (tx) await tx.wait();
           const lastProposalAfter = await governor.proposalCount();
           // Store the latest proposal id if one was created by this migration
           if (lastProposalAfter > lastProposalBefore) {

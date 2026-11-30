@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import assert from 'node:assert/strict';
-import { readMigrationRegistry } from '../MigrationRegistry';
+import { DestinationProposal, readMigrationRegistry } from '../MigrationRegistry';
 
 describe('Migration registry', () => {
   let directory: string;
@@ -60,7 +60,9 @@ describe('Migration registry', () => {
     const receiver = '0x' + '1'.repeat(40);
     const createTx = '0x' + '2'.repeat(64);
     const executeTx = '0x' + '3'.repeat(64);
-    const proposal = { chainId: 42161, receiver, createTx, status: 'executed', executeTx };
+    const proposal: Omit<DestinationProposal, 'actionIndex' | 'proposalId'> = {
+      chainId: 42161, receiver, createTx, status: 'executed', executeTx,
+    };
     const entry = {
       status: 'pending-l2', governanceChainId: 1, governor: receiver, proposalId: '584', proposeTx: createTx,
       destinationProposals: [

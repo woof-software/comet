@@ -1,0 +1,34 @@
+# Recording governance proposals
+
+Opt in a new migration by adding `proposal: { destinationActions: [] }` and
+returning the `governor.propose(...)` transaction from `enact` before waiting
+for its receipt. For a bridged proposal, list the zero-based indexes of all
+bridge actions in `destinationActions`. The CLI waits for confirmation and
+records the proposal. Older migrations keep using the legacy marker.
+
+## Shared submission journal
+
+Before enabling tracked migrations, provision a dedicated GitHub branch for
+the journal. Set the repository variable `MIGRATION_JOURNAL_REF` to that
+branch. Enact Migration uses the workflow token with Contents write access.
+For local runs, set `MIGRATION_JOURNAL_REPOSITORY` to the same owner/repository,
+`MIGRATION_JOURNAL_REF` to the same branch, and `MIGRATION_JOURNAL_TOKEN` to a
+token with Contents write access. Keep its value out of Git.
+
+The CLI creates a journal entry before preparing or deploying for a tracked
+enact. It adds the transaction hash as soon as the sender returns it. A later
+run with a recorded hash can recover the registry entry from the confirmed
+receipt without submitting again. If the hash is missing or the receipt
+cannot be verified, reconcile the attempt manually before trying again.
+The workflow uploads the updated registry as an artifact for review.
+
+## Synchronizing status
+
+Run `yarn hardhat migrations:sync --network mainnet --deployment usdc` to
+preview changes. Add `--write-registry` to save them locally. The task reads
+chain state and execution events. For bridge actions with a known destination
+proposal and creation transaction in `destinationProposals`, it verifies the
+payload and checks execution. It does not discover new destination proposals.
+Keep a migration pending on L2 until every declared action has execution
+evidence. The preview uses the configured RPC providers, including historical
+state when locating execution events.
