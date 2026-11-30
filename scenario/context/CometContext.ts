@@ -71,8 +71,8 @@ export interface CometProperties {
   rewards: CometRewards;
   bulker: BaseBulker;
   bridgeReceiver: BaseBridgeReceiver;
+  assetList: AssetList;
   cometExt?: CometExt;
-  assetList?: AssetList;
 }
 
 export class CometContext {
@@ -444,7 +444,7 @@ async function getContextProperties(context: CometContext): Promise<CometPropert
     comet,
     configurator: await context.getConfigurator(),
     proxyAdmin: await context.getCometAdmin(),
-    assetList: await context.getAssetList(),
+    assetList: await context.getAssetList() as AssetList,
     timelock: await context.getTimelock(),
     governor: await context.getGovernor(),
     rewards: await context.getRewards(),
