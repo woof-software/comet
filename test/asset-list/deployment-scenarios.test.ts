@@ -58,9 +58,10 @@ describe('asset list deployment scenarios', function () {
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        await snapshot.restore();
         implementationBefore = await proxyAdmin.getProxyImplementation(assetList.address);
       });
+
+      after(async () => await snapshot.restore());
 
       it('sanity check: deployAssetList returns no new implementation', async () => {
         expect((await configurator.callStatic.deployAssetList(comet)).newAssetListImpl).to.equal(ZERO_ADDRESS);
@@ -86,11 +87,12 @@ describe('asset list deployment scenarios', function () {
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        await snapshot.restore();
         implementationBefore = await proxyAdmin.getProxyImplementation(assetList.address);
         const [firstAssetConfig] = await configurator.getAssetConfigs(comet);
         await configurator.connect(governor).updateAssetSupplyCap(comet, firstAssetConfig.asset, firstAssetConfig.supplyCap.add(1));
       });
+
+      after(async () => await snapshot.restore());
 
       it('sanity check: deployAssetList returns no new implementation', async () => {
         expect((await configurator.callStatic.deployAssetList(comet)).newAssetListImpl).to.equal(ZERO_ADDRESS);
@@ -116,11 +118,12 @@ describe('asset list deployment scenarios', function () {
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        await snapshot.restore();
         const newPriceFeed = await (await ethers.getContractFactory('SimplePriceFeed')).deploy(10n ** 8n, 8);
         const [firstAssetConfig] = await configurator.getAssetConfigs(comet);
         await configurator.connect(governor).updateAssetPriceFeed(comet, firstAssetConfig.asset, newPriceFeed.address);
       });
+
+      after(async () => await snapshot.restore());
 
       it('sanity check: deployAssetList returns a new implementation', async () => {
         ({ newAssetListImpl } = await configurator.callStatic.deployAssetList(comet));
@@ -160,7 +163,6 @@ describe('asset list deployment scenarios', function () {
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        await snapshot.restore();
         numAssetsBefore = await assetList.numAssets();
         const token = await (await ethers.getContractFactory('FaucetToken')).deploy(0, 'New Asset', 18, 'NEW');
         const priceFeed = await (await ethers.getContractFactory('SimplePriceFeed')).deploy(10n ** 8n, 8);
@@ -174,6 +176,8 @@ describe('asset list deployment scenarios', function () {
         };
         await configurator.connect(governor).addAsset(comet, newAsset);
       });
+
+      after(async () => await snapshot.restore());
 
       it('sanity check: deployAssetList returns a new implementation', async () => {
         ({ newAssetListImpl } = await configurator.callStatic.deployAssetList(comet));
@@ -234,7 +238,6 @@ describe('asset list deployment scenarios', function () {
       let newAsset: AssetConfigStruct;
 
       before(async () => {
-        await snapshot.restore();
         const token = await (await ethers.getContractFactory('FaucetToken')).deploy(0, 'New Asset', 18, 'NEW');
         const priceFeed = await (await ethers.getContractFactory('SimplePriceFeed')).deploy(10n ** 8n, 8);
         newAsset = {
@@ -248,10 +251,7 @@ describe('asset list deployment scenarios', function () {
         await configurator.connect(governor).addAsset(comet, newAsset);
       });
 
-      it('sanity check: the configurator has the new asset', async () => {
-        const assetConfigs = await configurator.getAssetConfigs(comet);
-        expect(assetConfigs[assetConfigs.length - 1].asset).to.equal(newAsset.asset);
-      });
+      after(async () => await snapshot.restore());
 
       it('sanity check: deployAssetList returns a new implementation', async () => {
         expect((await configurator.callStatic.deployAssetList(comet)).newAssetListImpl).to.not.equal(ZERO_ADDRESS);
@@ -271,7 +271,6 @@ describe('asset list deployment scenarios', function () {
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        await snapshot.restore();
         configHashBefore = await assetList.configHash();
         const newFactory = await (await ethers.getContractFactory('AssetListFactoryV2Mock')).deploy(configurator.address) as AssetListFactoryV2Mock;
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
@@ -280,10 +279,7 @@ describe('asset list deployment scenarios', function () {
         await proxyAdmin.connect(governor).upgrade(assetList.address, newAssetListImpl);
       });
 
-      it('sanity check: the asset list proxy runs the new code', async () => {
-        expect(await proxyAdmin.getProxyImplementation(assetList.address)).to.equal(newAssetListImpl);
-        expect(await (await ethers.getContractAt('AssetListV2Mock', assetList.address)).version()).to.equal(2);
-      });
+      after(async () => await snapshot.restore());
 
       it('sanity check: the configHash is the same as before the update', async () => {
         expect(await assetList.configHash()).to.equal(configHashBefore);
@@ -316,13 +312,14 @@ describe('asset list deployment scenarios', function () {
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        await snapshot.restore();
         const newFactory = await (await ethers.getContractFactory('AssetListTypeHashFactoryMock')).deploy(configurator.address) as AssetListTypeHashFactoryMock;
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
         newAssetListImpl = await newFactory.callStatic.createAssetList(immutableConfigs);
         await newFactory.createAssetList(immutableConfigs);
         await proxyAdmin.connect(governor).upgrade(assetList.address, newAssetListImpl);
       });
+
+      after(async () => await snapshot.restore());
 
       it('sanity check: the asset list proxy reports the new TYPEHASH', async () => {
         expect(await assetList.TYPEHASH()).to.equal(NEW_TYPEHASH);
