@@ -10,25 +10,21 @@ import { exp } from '../../test/helpers';
 async function getMigrations<T>(world: World): Promise<Migration<T>[]> {
   // TODO: make this configurable from cli params/env var?
   const dm = world.deploymentManager;
-  const govDm = world.auxiliaryDeploymentManager || dm;
   const pattern = new RegExp(`deployments/${dm.network}/${dm.deployment}/migrations/.*.ts`);
   const registry = await readMigrationRegistry(dm.cache.getFilePath({ rel: 'migrations.json' }));
   const migrations: Migration<T>[] = [];
   for (const path of await modifiedPaths(pattern)) {
     const name = basename(path, '.ts');
     const entry = registry.get(name);
-    if (entry?.status === 'needs-review') {
-      throw new Error(`Migration ${name} needs review before running its scenario`);
+    if (!entry || entry.status === 'needs-review') {
+      throw new Error(`Migration ${name} needs manual review before running its scenario: ${entry?.status ?? 'no registry entry'}.`);
     }
-    if (entry && entry.status !== 'pending') {
+    if (entry.status !== 'pending') {
       debug(`[${world.base.name}] Skipping migration ${name}: ${entry.status}`);
       continue;
     }
 
-    const migration = await loadMigration(resolve(path));
-    // During the transition, older migrations can still rely on their script marker.
-    if (!entry && await migration.actions.enacted?.(dm, govDm)) continue;
-    migrations.push(migration);
+    migrations.push(await loadMigration(resolve(path)));
   }
   return migrations;
 }

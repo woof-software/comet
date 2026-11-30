@@ -6,7 +6,6 @@ import { Migration, loadMigration } from '../../plugins/deployment_manager/Migra
 import { MigrationRegistryEntry, readMigrationRegistry, updateMigrationRegistry, validDestinationActions } from '../../plugins/deployment_manager/MigrationRegistry';
 import { migrationJournal, MigrationAttempt } from '../../plugins/deployment_manager/MigrationJournal';
 import { confirmedProposal, syncMigrationProposal } from '../../plugins/deployment_manager/MigrationProposal';
-import { writeEnacted } from '../../plugins/deployment_manager/Enacted';
 import { HardhatRuntimeEnvironment, HardhatConfig } from 'hardhat/types';
 import { DeploymentManager, VerifyArgs } from '../../plugins/deployment_manager';
 import { impersonateAddress } from '../../plugins/scenario/utils';
@@ -29,11 +28,14 @@ function getDefaultDeployment(config: HardhatConfig, network: string): string {
   return base.deployment;
 }
 
-async function loadTaskMigration(network: string, deployment: string, name: string, enact: boolean) {
+async function loadTaskMigration(network: string, deployment: string, name: string, enact: boolean, simulate: boolean) {
   const directory = resolve(__dirname, '../../deployments', network, deployment);
   const registryFile = resolve(directory, 'migrations.json');
   // Only enactment is gated by status. Prepare-only runs can still build artifacts.
   const entry = enact ? (await readMigrationRegistry(registryFile)).get(name) : undefined;
+  if (enact && (!entry || entry.status === 'needs-review')) {
+    throw new Error(`Migration ${name} needs manual review before enact: ${entry?.status ?? 'no registry entry'}.`);
+  }
   if (entry && entry.status !== 'pending') {
     const message = `Migration ${name}: ${entry.status}${entry.proposalId ? ` (proposal ${entry.proposalId})` : ''}`;
     if (['proposed', 'queued', 'pending-l2', 'executed'].includes(entry.status)) {
@@ -43,39 +45,25 @@ async function loadTaskMigration(network: string, deployment: string, name: stri
     throw new Error(`${message}. Review the migration before enacting it again.`);
   }
 
-  return { migration: await loadMigration(resolve(directory, 'migrations', `${name}.ts`)), entry, registryFile };
-}
+  const migration = await loadMigration(resolve(directory, 'migrations', `${name}.ts`));
+  if (!enact || simulate) return { migration, registryFile };
 
-async function checkLegacyEnacted(
-  loaded: NonNullable<Awaited<ReturnType<typeof loadTaskMigration>>>,
-  dm: DeploymentManager,
-  govDm: DeploymentManager,
-  enact: boolean,
-  simulate: boolean
-): Promise<void> {
-  const { migration, entry } = loaded;
-  // Legacy migrations can set this marker without updating a pending registry entry.
-  if (enact && (!entry || !simulate) && await migration.actions.enacted?.(dm, govDm)) {
-    const detail = entry ? ' The registry still says pending. Review the existing submission.' : '';
-    throw new Error(`Migration ${migration.name} is already marked as enacted.${detail}`);
+  // Every live enact must be tracked so retries can recover instead of resubmitting.
+  const destinationActions = migration.actions.proposal?.destinationActions;
+  if (!validDestinationActions(destinationActions)) {
+    throw new Error(`Migration ${name} needs valid proposal.destinationActions before a live enact.`);
   }
+  return { migration, registryFile, destinationActions };
 }
 
 async function beginProposalAttempt(
   loaded: NonNullable<Awaited<ReturnType<typeof loadTaskMigration>>>,
   name: string,
   dm: DeploymentManager,
-  govDm: DeploymentManager,
-  enact: boolean,
-  simulate: boolean
+  govDm: DeploymentManager
 ) {
-  const proposal = loaded.migration.actions.proposal;
-  // Only opted-in live submissions use the shared journal.
-  if (!enact || simulate || !proposal) {
-    await checkLegacyEnacted(loaded, dm, govDm, enact, simulate);
-    return { stop: false };
-  }
-  if (!validDestinationActions(proposal.destinationActions)) throw new Error('Invalid proposal destination actions');
+  const { destinationActions, registryFile } = loaded;
+  if (!destinationActions) return { stop: false };
 
   const journal = migrationJournal(dm.network, dm.deployment, name);
   const provider = govDm.hre.ethers.provider;
@@ -84,7 +72,7 @@ async function beginProposalAttempt(
 
   async function save(attempt: MigrationAttempt, hash: string) {
     const entry = confirmedProposal(attempt, await provider.getTransactionReceipt(hash));
-    await updateMigrationRegistry(loaded.registryFile, entries => {
+    await updateMigrationRegistry(registryFile, entries => {
       const previous = entries.get(name);
       if (!previous || previous.status === 'pending') entries.set(name, entry);
       else if (previous.proposeTx?.toLowerCase() !== hash.toLowerCase()) {
@@ -103,11 +91,10 @@ async function beginProposalAttempt(
     return { stop: true };
   }
 
-  await checkLegacyEnacted(loaded, dm, govDm, enact, simulate);
   const governor = await govDm.getContractOrThrow('governor');
   const attempt = {
     governanceChainId, governor: governor.address, startedAt: new Date().toISOString(),
-    expectedDestinationActions: proposal.destinationActions,
+    expectedDestinationActions: destinationActions,
   };
   // Reserve the migration before any deploy, prepare, or enact work begins.
   const revision = await journal.reserve(attempt);
@@ -337,7 +324,6 @@ task('migrate', 'Runs migration')
   .addParam('deployment', 'The deployment to apply the migration to')
   .addFlag('prepare', 'runs preparation [defaults to true if enact not specified]')
   .addFlag('enact', 'enacts migration [implies prepare]')
-  .addFlag('noEnacted', 'do not write enacted to the migration script')
   .addFlag('simulate', 'only simulates the blockchain effects')
   .addFlag('tenderly', 'use tenderly to simulate the migration')
   .addFlag('tenderlyVnet', 'use a Tenderly Virtual TestNet to execute the migration as real transactions')
@@ -348,7 +334,6 @@ task('migrate', 'Runs migration')
         migration: migrationName,
         prepare,
         enact,
-        noEnacted,
         simulate,
         tenderly,
         tenderlyVnet,
@@ -359,7 +344,7 @@ task('migrate', 'Runs migration')
       env
     ) => {
       const network = env.network.name;
-      const loaded = await loadTaskMigration(network, deployment, migrationName, enact);
+      const loaded = await loadTaskMigration(network, deployment, migrationName, enact, simulate);
       if (!loaded) return;
       const { migration } = loaded;
 
@@ -414,17 +399,13 @@ task('migrate', 'Runs migration')
         governanceDm.setVerificationStrategy('lazy');
       }
 
-      const attempt = await beginProposalAttempt(loaded, migrationName, dm, governanceDm, enact, simulate);
+      const attempt = await beginProposalAttempt(loaded, migrationName, dm, governanceDm);
       if (attempt.stop) return;
       if (!prepare && !enact) {
         prepare = true;
       }
 
       await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet, attempt.record);
-
-      if (enact && !simulate && !noEnacted) {
-        await writeEnacted(migration, dm, true);
-      }
     }
   );
 
@@ -438,12 +419,11 @@ task('deploy_and_migrate', 'Runs deploy and migration')
   .addFlag('overwrite', 'overwrites cache')
   .addFlag('prepare', 'runs preparation [defaults to true if enact not specified]')
   .addFlag('enact', 'enacts migration [implies prepare]')
-  .addFlag('noEnacted', 'do not write enacted to the migration script')
   .addParam('deployment', 'The deployment to deploy')
   .setAction(
-    async ({ migration: migrationName, prepare, enact, noEnacted, simulate, overwrite, deployment, impersonate, noDeploy, noVerify, noVerifyImpl }, env) => {
+    async ({ migration: migrationName, prepare, enact, simulate, overwrite, deployment, impersonate, noDeploy, noVerify, noVerifyImpl }, env) => {
       const network = env.network.name;
-      const loaded = await loadTaskMigration(network, deployment, migrationName, enact);
+      const loaded = await loadTaskMigration(network, deployment, migrationName, enact, simulate);
       if (!loaded) return;
       const { migration } = loaded;
 
@@ -470,7 +450,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
           verificationStrategy: 'eager',
         })
         : dm;
-      const attempt = await beginProposalAttempt(loaded, migrationName, dm, governanceDm, enact, simulate);
+      const attempt = await beginProposalAttempt(loaded, migrationName, dm, governanceDm);
       if (attempt.stop) return;
 
       if (noDeploy) {
@@ -537,9 +517,4 @@ task('deploy_and_migrate', 'Runs deploy and migration')
       }
 
       await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, false, false, attempt.record);
-
-      if (enact && !simulate && !noEnacted) {
-        await writeEnacted(migration, dm, true);
-      }
-
     });
