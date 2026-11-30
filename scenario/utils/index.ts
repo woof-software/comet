@@ -25,7 +25,8 @@ import relayMessage from './relayMessage';
 import { mineBlocks, setEtherBalance, setNextBaseFeeToZero, setNextBlockTimestamp } from './hreUtils';
 import { vnetHreForBase } from '../../plugins/scenario/utils/hreForBase';
 import { getOrCreateVirtualTestnet, getTenderlyCreds } from './tenderlyVnet';
-import { AssetList, BaseBridgeReceiver, CometInterface, CometProxyAdmin, Configurator, FaucetToken } from '../../build/types';
+import { AssetList, BaseBridgeReceiver, CometInterface, CometProxyAdmin, Configurator, ERC20, FaucetToken } from '../../build/types';
+import { servicePatch2 } from './versionControl';
 import CometActor from './../context/CometActor';
 import { isBridgeProposal } from './isBridgeProposal';
 import { Interface } from 'ethers/lib/utils';
@@ -39,6 +40,7 @@ import { isConfiguratorMigrated } from './versionControl';
 
 export * from './hreUtils';
 export * from './versionControl';
+export * from './userOperations';
 
 /** Convert a per-year interest factor to per-second (Comet constructor truncation). */
 export function perSecond(perYear: BigNumber): BigNumber {
@@ -520,6 +522,16 @@ export async function isFreshMarket(ctx: CometContext): Promise<boolean> {
   } catch (error) {
     return false;
   }
+}
+
+/**
+ * @notice Whether interest takes utilization of the market above its limit: debt grows faster than supply only while
+ *         the borrow rate is above the supply rate
+ */
+export async function utilizationGrowsAboveLimit(ctx: CometContext): Promise<boolean> {
+  const comet = await ctx.getComet();
+  const maxSupportedUtilization = await comet.maxSupportedUtilization();
+  return (await comet.getBorrowRate(maxSupportedUtilization)).gt(await comet.getSupplyRate(maxSupportedUtilization));
 }
 
 /**
@@ -2137,25 +2149,44 @@ export async function getMinimumBorrowAmounts(context: CometContext, collateralI
 }
 
 // TEMP SOLUTION: remove as soon as the real asset list migration is prepared or executed on chain.
-// Moves a live market from the V1 Configurator to the asset list, the same steps as the migration scenario but called
-// directly by the governor instead of through proposals: the Configurator is upgraded through the intermediate
-// version that migrates the asset configs, an asset list factory and an asset list are deployed, and the Comet is
-// rebuilt on the list. The new contracts are deployed under the aliases deployComet reads, so that a following
-// deployComet finds them and does not roll the Configurator back to the old implementation.
+// Moves a live market from the V1 Configurator to the asset list, the same steps as
+// forge/test/upgrades/ProtocolUpgradeFork.t.sol but called directly by the governor instead of through proposals:
+//  - the live proxy admin can't deploy or upgrade asset lists, so the Configurator and the Comet move to a new one
+//  - the Configurator is upgraded through the intermediate version that migrates the asset configs
+//  - an asset list factory and an asset list are deployed, and the Comet is rebuilt on the list
+//  - the live extension predates the extended pause functions, so the Comet gets a new one
+//  - V1 has no maxSupportedUtilization, which reads as zero after the migration and blocks every borrow
+// The new contracts are deployed under the aliases deployComet and the spider read, and the deployment is crawled again
+// at the end, so every contract the scenarios get (configurator, cometAdmin, comet) has the new address and ABI
 // A market whose Configurator is already migrated, but whose Comet is not upgraded yet, is only rebuilt on its list
 export async function migrateToAssetList(ctx: CometContext, admin: SignerWithAddress) {
   const dm = ctx.world.deploymentManager;
   const ethers = dm.hre.ethers;
   const comet = await ctx.getComet();
-  const configurator = (await ethers.getContractAt('Configurator', (await ctx.getConfigurator()).address, admin)) as Configurator;
-  const proxyAdmin = (await ethers.getContractAt('CometProxyAdmin', (await ctx.getCometAdmin()).address, admin)) as CometProxyAdmin;
+  const configuratorAddress = (await ctx.getConfigurator()).address;
+  const configurator = (await ethers.getContractAt('Configurator', configuratorAddress, admin)) as Configurator;
 
   if (await isConfiguratorMigrated(ctx)) {
-    await (await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address)).wait();
+    // The migration already moved the Comet to its new proxy admin, which the cometAdmin alias points to
+    const cometAdmin = (await ethers.getContractAt('CometProxyAdmin', (await ctx.getCometAdmin()).address, admin)) as CometProxyAdmin;
+    if ((await configurator.getConfiguration(comet.address)).maxSupportedUtilization.isZero()) {
+      await (await configurator.setMaxSupportedUtilization(comet.address, exp(2, 18))).wait();
+    }
+    await (await cometAdmin.deployAndUpgradeTo(configurator.address, comet.address)).wait();
     return;
   }
 
-  // A Configurator that stores the market admin permission checker has its own storage layout, so its own versions
+  // The live proxy admins of the Comet and of the Configurator, read from their EIP-1967 admin slots
+  const adminSlot = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
+  const adminOf = async (proxy: string) => (await ethers.getContractAt(
+    'CometProxyAdmin',
+    utils.getAddress('0x' + (await ethers.provider.getStorageAt(proxy, adminSlot)).slice(26)),
+  )) as CometProxyAdmin;
+  const oldCometAdmin = await adminOf(comet.address);
+  const oldConfiguratorAdmin = await adminOf(configurator.address);
+  const proxyAdminOwner = await ctx.world.impersonateAddress(await oldCometAdmin.owner(), { value: exp(1, 18) });
+
+  // A Configurator that stores the market admin permission checker has its own storage layout and proxy admin
   const withMarketAdmin = await supportsMarketAdminPermissionChecker(ctx);
   const configuratorIntermediate = await dm.deploy(
     'test:configuratorIntermediate',
@@ -2169,22 +2200,45 @@ export async function migrateToAssetList(ctx: CometContext, admin: SignerWithAdd
     [],
     true
   );
+  const proxyAdmin = (await dm.deploy(
+    'cometAdmin',
+    withMarketAdmin ? 'marketupdates/CometProxyAdminOptimism.sol' : 'CometProxyAdmin.sol',
+    [proxyAdminOwner.address],
+    true
+  )).connect(proxyAdminOwner) as CometProxyAdmin;
+  const cometExt = await dm.deploy(
+    'comet:implementation:implementation',
+    'CometExt.sol',
+    [{
+      name32: utils.formatBytes32String(await comet.name()),
+      symbol32: utils.formatBytes32String(await comet.symbol()),
+    }],
+    true
+  );
   const assetListFactory = await dm.deploy('assetListFactory', 'test/assetList/AssetListFactory.sol', [configurator.address], true);
   const cometFactory = await dm.deploy('cometFactory', 'test/CometFactoryWithExtendedAssetList.sol', [], true);
 
-  // The Configurator proxy is upgraded by its own admin, read from the EIP-1967 admin slot
-  const adminSlot = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
-  const configuratorAdmin = proxyAdmin.attach(
-    utils.getAddress('0x' + (await ethers.provider.getStorageAt(configurator.address, adminSlot)).slice(26))
-  );
+  // The new proxy admin keeps the live market admin permission checker
+  if (withMarketAdmin) {
+    const oldAdminOptimism = await ethers.getContractAt('CometProxyAdminOptimism', oldCometAdmin.address);
+    const newAdminOptimism = await ethers.getContractAt('CometProxyAdminOptimism', proxyAdmin.address, proxyAdminOwner);
+    await newAdminOptimism.setMarketAdminPermissionChecker(await oldAdminOptimism.marketAdminPermissionChecker());
+  }
+
+  // The Configurator and the Comet move to the new proxy admin, each from its own live one
+  const configuratorAdminOwner = await ctx.world.impersonateAddress(await oldConfiguratorAdmin.owner(), { value: exp(1, 18) });
+  await oldConfiguratorAdmin.connect(configuratorAdminOwner).changeProxyAdmin(configurator.address, proxyAdmin.address);
+  await oldCometAdmin.connect(proxyAdminOwner).changeProxyAdmin(comet.address, proxyAdmin.address);
+
+  // Move the asset configs out of the Configuration into their own mapping, then switch to the final Configurator
   const intermediate = await ethers.getContractAt('ConfiguratorIntermediate', configurator.address, admin);
+  await proxyAdmin.upgrade(configurator.address, configuratorIntermediate.address);
+  await intermediate.migrateAssetConfig([comet.address]);
+  await proxyAdmin.upgrade(configurator.address, configuratorImplementation.address);
+  await configurator.setAssetListFactory(comet.address, assetListFactory.address);
 
-  await (await configuratorAdmin.upgrade(configurator.address, configuratorIntermediate.address)).wait();
-  await (await intermediate.migrateAssetConfig([comet.address])).wait();
-  await (await configuratorAdmin.upgrade(configurator.address, configuratorImplementation.address)).wait();
-  await (await configurator.setAssetListFactory(comet.address, assetListFactory.address)).wait();
-
-  // The list is built from the immutable part of the migrated configs, and its proxy keeps the factors and caps
+  // The list is built from the immutable part of the migrated configs, and its proxy, owned by the new proxy admin so
+  // later deploys can upgrade it, keeps the factors and caps
   const assetListImplementation = (await dm.deploy(
     'assetList:implementation',
     'AssetList.sol',
@@ -2206,7 +2260,70 @@ export async function migrateToAssetList(ctx: CometContext, admin: SignerWithAdd
 
   // setConfiguration sets the list proxy once, for a market that has none yet
   const configuration = await configurator.getConfiguration(comet.address);
-  await (await configurator.setConfiguration(comet.address, { ...configuration, assetList: assetListProxy.address })).wait();
-  await (await configurator.setFactory(comet.address, cometFactory.address)).wait();
-  await (await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address)).wait();
+  await configurator.setConfiguration(comet.address, {
+    ...configuration,
+    assetList: assetListProxy.address,
+    extensionDelegate: cometExt.address,
+  });
+  await configurator.setFactory(comet.address, cometFactory.address);
+  if (configuration.maxSupportedUtilization.isZero()) {
+    await configurator.setMaxSupportedUtilization(comet.address, exp(2, 18));
+  }
+  await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
+
+  // The cached configurator, cometAdmin and comet still carry the V1 addresses and ABIs, crawl them again.
+  // The deploy script run at world setup left cometFactory as a spider root pointing to the live factory, so the new
+  // one replaces it there, or the crawl finds two factories
+  await dm.spider({ cometFactory });
+}
+
+// The token of a collateral, which the asset list reads the decimals from
+export const getToken = async (context: CometContext, asset: string): Promise<ERC20> =>
+  await context.world.deploymentManager.hre.ethers.getContractAt('ERC20', asset) as ERC20;
+
+// Comet forwards an asset lookup to the market's asset list, so an unknown asset reverts with the list's
+// AssetNotFound. A market not yet on the new list still reverts with BadAsset.
+// The call is passed as a function and sent only after the expected error and contract are resolved, so nothing
+// is awaited while its revert is pending
+export async function expectUnknownAssetRevert(context: CometContext, call: () => Promise<unknown>) {
+  const [contract, error] = await servicePatch2(context)
+    ? [await context.getAssetList(), 'AssetNotFound']
+    : [await context.getComet(), 'BadAsset'];
+  await expect(call()).to.be.revertedWithCustomError(contract, error);
+}
+
+export async function deployMockERC20(context: CometContext, alias: string, force?: boolean): Promise<string> {
+  const dm = context.world.deploymentManager;
+
+  const mockERC20 = await dm.deploy(
+    `mockERC20:${alias}`,
+    'test/FaucetToken.sol',
+    [0, 'Mock Token', 18, 'MOCK'],
+    force
+  );
+
+  return mockERC20.address;
+}
+
+export async function deployTimelock(context: CometContext, force?: boolean): Promise<string> {
+  const dm = context.world.deploymentManager;
+  const admin = context.actors.admin;
+  const timelock = await dm.deploy('test:timelock', 'test/SimpleTimelock.sol', [admin.address], force);
+
+  return timelock.address;
+}
+
+export async function deployPriceFeed(context: CometContext, alias: string, force?: boolean): Promise<string> {
+  const dm = context.world.deploymentManager;
+  const PRICE_FEED_DECIMALS = 8;
+  const PRICE_FEED_ANSWER = 1 * 10 ** PRICE_FEED_DECIMALS;
+
+  const priceFeed = await dm.deploy(
+    `test:${alias}PriceFeed`,
+    'test/SimplePriceFeed.sol',
+    [PRICE_FEED_ANSWER, PRICE_FEED_DECIMALS],
+    force
+  );
+
+  return priceFeed.address;
 }
