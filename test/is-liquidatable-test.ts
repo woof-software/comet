@@ -244,8 +244,10 @@ describe('isLiquidatable', function () {
       const basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
       const baseScale = await comet.baseScale();
 
-      // Get debt value in USD
-      const debtUSD = mulPrice(presentValuePrincipal, basePrice, baseScale);
+      // Get debt value in USD: presentValue keeps the sign, so a borrower's debt value is negative
+      const debtUSDSigned = mulPrice(presentValuePrincipal, basePrice, baseScale);
+      expect(debtUSDSigned).to.be.lessThan(0n);
+      const debtUSD = -debtUSDSigned; // positive magnitude
 
       // Get collateral data
       const collateralPrice = await comet.getPrice((await comet.getAssetInfo(0)).priceFeed);
@@ -257,10 +259,8 @@ describe('isLiquidatable', function () {
       // Calculate weighted collateral value
       const weightedCollateral = mulFactor(collateralUSD, (await comet.getAssetInfo(0)).liquidateCollateralFactor);
 
-      // liquidity = debtUSD (negative) + weightedCollateral (positive)
-      // not liquidatable when liquidity >= 0, meaning weighted collateral covers the debt
-      const liquidity = debtUSD + weightedCollateral;
-      expect(liquidity).to.be.gte(0n);
+      // Check if weighted collateral value exceeds the debt magnitude
+      expect(weightedCollateral).to.be.greaterThan(debtUSD);
     });
 
     it('user should not be liquidatable', async () => {
@@ -1183,7 +1183,7 @@ describe('isLiquidatable', function () {
       // With positive liquidateCF and ample collateral, not liquidatable
       expect(await comet.isLiquidatable(alice.address)).to.be.false;
 
-      await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n);
+      await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
     });
 
     it('liquidity calculation includes collateral with positive liquidateCF', async () => {
@@ -1206,8 +1206,6 @@ describe('isLiquidatable', function () {
 
     it('position becomes liquidatable when liquidateCF is set to 0', async () => {
       expect(await comet.isLiquidatable(alice.address)).to.be.true;
-
-      await snapshot.restore();
     });
 
     it('liquidateCF can be restored back', async function () {
@@ -1219,6 +1217,10 @@ describe('isLiquidatable', function () {
     });
 
     it('position is not liquidatable when liquidateCF is restored back', async function () {
+      // the same position is still open: alice holds the collateral and the debt
+      expect((await comet.userCollateral(alice.address, collateralToken.address)).balance).to.equal(supplyAmount);
+      expect((await comet.userBasic(alice.address)).principal).to.be.lessThan(0);
+
       expect(await comet.isLiquidatable(alice.address)).to.be.false;
     });
 
@@ -1228,6 +1230,9 @@ describe('isLiquidatable', function () {
     });
 
     it('isLiquidatable with mixed liquidate factors counts only positive CF assets', async () => {
+      // start from an empty account (the position above is still open)
+      await snapshot.restore();
+
       // Supply equal collateral in all 5 assets
       const supplyAmount = exp(1, 18);
       const symbols = ['ASSET0', 'ASSET1', 'ASSET2', 'ASSET3', 'ASSET4'];
@@ -1252,7 +1257,7 @@ describe('isLiquidatable', function () {
       // Zero liquidateCF for three assets: ASSET1, ASSET3, ASSET4
       const zeroLcfSymbols = ['ASSET1', 'ASSET3', 'ASSET4'];
       for (const sym of zeroLcfSymbols) {
-        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, tokens[sym].address, 0n);
+        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, tokens[sym].address, 0n, governor);
         await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, comet.address, tokens[sym].address, 0n, governor);
       }
 
@@ -1286,7 +1291,7 @@ describe('isLiquidatable', function () {
         await targetToken.connect(alice).approve(comet.address, supplyAmount);
         await comet.connect(alice).supply(targetToken.address, supplyAmount);
 
-        // Borrow amount collateralized by the single supplied asset under liquidation values (160 USDC)
+        // Borrow amount collateralized by the single supplied asset under liquidation value (1 × $200 × 0.8 liquidateCF = 160 USDC)
         const borrowAmount = exp(150, 6);
         await baseToken.allocateTo(comet.address, borrowAmount);
         await comet.connect(alice).withdraw(baseToken.address, borrowAmount);
@@ -1294,9 +1299,9 @@ describe('isLiquidatable', function () {
         // Initially not liquidatable with positive liquidateCF
         expect(await comet.isLiquidatable(alice.address)).to.be.false;
 
-        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, targetToken.address, 0n);
+        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, targetToken.address, 0n, governor);
 
-        // Zero liquidateCF for target asset (last one)
+        // Zero liquidateCF for the target asset (the only supplied asset)
         await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, comet.address, targetToken.address, 0n, governor);
 
         expect((await comet.getAssetInfoByAddress(targetToken.address)).liquidateCollateralFactor).to.equal(0);
@@ -1311,8 +1316,8 @@ describe('isLiquidatable', function () {
     describe('edge cases', function () {
       /*
        * Tests two resolution paths for price-feed paralysis in isLiquidatable: restoring the
-       * original feed, and setting liquidateCF to 0. Each path proves that the Reverted error
-       * from a broken feed can be unblocked without restoring the feed itself.
+       * original feed, and setting liquidateCF to 0. Either path removes the Reverted error from a
+       * broken feed: restoring the feed, or zeroing liquidateCF so the broken feed is never read.
        */
       describe('revert on price feed side', function () {
         let originalPriceFeed: string;
@@ -1405,7 +1410,7 @@ describe('isLiquidatable', function () {
 
         it('governance sets liquidateCollateralFactor to 0 for the affected asset', async () => {
           // set borrowCF to 0 first, as we have check in AssetList BCF < LCF
-          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n);
+          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
           await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
         });
 
@@ -1528,7 +1533,7 @@ describe('isLiquidatable', function () {
 
         it('governance sets liquidateCollateralFactor to 0 for the affected asset', async () => {
           // zero borrowCF first — AssetList validates borrowCF < liquidateCF
-          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n);
+          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
           await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
         });
 
