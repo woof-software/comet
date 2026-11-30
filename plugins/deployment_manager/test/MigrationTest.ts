@@ -1,5 +1,8 @@
 import hre from 'hardhat';
 import { expect } from 'chai';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { basename, join, resolve } from 'path';
 import { getArtifactSpec, loadMigration, migration } from '../Migration';
 import { DeploymentManager } from '../../deployment_manager/DeploymentManager';
 
@@ -40,4 +43,50 @@ describe('Migration', () => {
 
     expect(getArtifactSpec(m)).to.eql({ rel: ['artifacts', 'test.json'] });
   });
+});
+
+describe('Migration enactment registry guard', () => {
+  const name = 'test_migration';
+  let directory: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(resolve(__dirname, '../../../deployments', hre.network.name, 'test-cutover-'));
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  for (const taskName of ['migrate', 'deploy_and_migrate']) {
+    it(`${taskName} stops before loading unresolved or already submitted migrations`, async () => {
+      const run = () => hre.run(taskName, { deployment: basename(directory), migration: name, enact: true });
+      const registry = join(directory, 'migrations.json');
+
+      await assert.rejects(run, /needs manual review before enact: no registry entry/);
+      await writeFile(registry, JSON.stringify({ version: 1, migrations: { [name]: { status: 'needs-review' } } }));
+      await assert.rejects(run, /needs manual review before enact: needs-review/);
+
+      const submitted = {
+        status: 'proposed', governanceChainId: 1, governor: '0x' + '1'.repeat(40),
+        proposalId: '123', proposeTx: '0x' + '2'.repeat(64),
+      };
+      await writeFile(registry, JSON.stringify({ version: 1, migrations: { [name]: submitted } }));
+      await run();
+    });
+
+    it(`${taskName} rejects a live enact without proposal tracking`, async () => {
+      const migrationDirectory = join(directory, 'migrations');
+      await mkdir(migrationDirectory);
+      const fixture = resolve(__dirname, 'migration');
+      await writeFile(join(migrationDirectory, `${name}.ts`), `export { default } from ${JSON.stringify(fixture)};\n`);
+      await writeFile(join(directory, 'migrations.json'), JSON.stringify({
+        version: 1, migrations: { [name]: { status: 'pending' } },
+      }));
+
+      await assert.rejects(
+        () => hre.run(taskName, { deployment: basename(directory), migration: name, enact: true }),
+        /needs valid proposal\.destinationActions before a live enact/,
+      );
+    });
+  }
 });
