@@ -132,6 +132,8 @@ Per-chain implementations exist for Polygon (FxRoot state sync), Arbitrum (retry
 
 Which L2s are involved is derived from the proposal's own targets (`isBridgeProposal.ts`), matched against the market's bridge roots; a migration can register additional ones with `addBridgedDeploymentManager`.
 
+The relay always executes what it delivers, so it can't leave a proposal queued on the L2, and it can't relay an [ordered batch](../bridge-receiver.md#3-ordered-batches), whose proposals only execute once all of them have arrived. `scenario/BridgeReceiverOrderingScenario.ts` delivers its batches on the L2 itself with `queueBridgedProposal` (in `scenario/utils`), by impersonating the bridge's L2 caller, which it implements for Polygon, Arbitrum and the local development base. What the receiver does with a message is described in [Bridge Receiver](../bridge-receiver.md).
+
 A dedicated guide for this is planned; today the mechanics are summarised here and in [`MIGRATIONS.md`](../../MIGRATIONS.md#multichain-proposals).
 
 ---
