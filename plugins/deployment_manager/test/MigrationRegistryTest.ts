@@ -56,6 +56,21 @@ describe('Migration registry', () => {
     await assert.rejects(() => readMigrationRegistry(file), /missing proposal data for bad/);
   });
 
+  it('requires an L1 execution transaction for an executed migration', async () => {
+    const entry = {
+      status: 'executed', governanceChainId: 1, governor: '0x' + '1'.repeat(40),
+      proposalId: '123', proposeTx: '0x' + '2'.repeat(64),
+    };
+    const write = (migration: typeof entry) =>
+      writeFile(file, JSON.stringify({ version: 1, migrations: { l1: migration } }));
+
+    await write(entry);
+    await assert.rejects(() => readMigrationRegistry(file), /missing L1 execution transaction for l1/);
+    const executed = { ...entry, executeTx: '0x' + '3'.repeat(64) };
+    await write(executed);
+    expect((await readMigrationRegistry(file)).get('l1')).to.deep.equal(executed);
+  });
+
   it('retains separate evidence for two actions on the same destination chain', async () => {
     const receiver = '0x' + '1'.repeat(40);
     const createTx = '0x' + '2'.repeat(64);
@@ -81,5 +96,33 @@ describe('Migration registry', () => {
     delete entry.destinationProposals[1].executeTx;
     await write();
     await assert.rejects(() => readMigrationRegistry(file), /invalid destination proposals for bridged/);
+  });
+
+  it('requires execution evidence for every declared bridge action', async () => {
+    const receiver = '0x' + '1'.repeat(40);
+    const proposeTx = '0x' + '2'.repeat(64);
+    const executeTx = '0x' + '3'.repeat(64);
+    const executed: DestinationProposal = {
+      actionIndex: 0, chainId: 42161, receiver, proposalId: '67',
+      createTx: '0x' + '4'.repeat(64), status: 'executed', executeTx: '0x' + '5'.repeat(64),
+    };
+    const entry = {
+      status: 'executed', governanceChainId: 1, governor: receiver, proposalId: '584', proposeTx, executeTx,
+      expectedDestinationActions: [0, 1], destinationProposals: [executed],
+    };
+    const write = () => writeFile(file, JSON.stringify({ version: 1, migrations: { bridged: entry } }));
+
+    await write();
+    await assert.rejects(() => readMigrationRegistry(file), /incomplete L2 execution evidence for bridged/);
+
+    entry.destinationProposals.push({
+      ...executed, actionIndex: 1, proposalId: '68', status: 'queued', executeTx: undefined,
+    });
+    await write();
+    await assert.rejects(() => readMigrationRegistry(file), /incomplete L2 execution evidence for bridged/);
+
+    entry.destinationProposals[1] = { ...executed, actionIndex: 1, proposalId: '68', executeTx: '0x' + '6'.repeat(64) };
+    await write();
+    expect((await readMigrationRegistry(file)).get('bridged')).to.deep.equal(entry);
   });
 });

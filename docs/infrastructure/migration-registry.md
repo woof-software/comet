@@ -32,3 +32,12 @@ payload and checks execution. It does not discover new destination proposals.
 Keep a migration pending on L2 until every declared action has execution
 evidence. The preview uses the configured RPC providers, including historical
 state when locating execution events.
+
+## Validating registry files
+
+Run `yarn ts-node scripts/validate-migration-registries.ts` to run the same
+check as the pull request workflow. A new migration can use `{ "status": "pending" }`
+without transaction data. Entries marked `executed` need the L1 execution
+transaction hash and execution evidence for every declared L2 action. The
+check validates the saved records locally. Use synchronization to compare
+proposal status with on-chain evidence.

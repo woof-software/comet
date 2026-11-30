@@ -53,7 +53,7 @@ function isProposalId(value: unknown): boolean {
   return typeof value === 'string' && /^[1-9][0-9]*$/.test(value);
 }
 
-function validDestinations(value: unknown): boolean {
+function validDestinations(value: unknown): value is DestinationProposal[] {
   if (!Array.isArray(value)) return false;
   const actionIndexes = new Set<number>();
   for (const proposal of value) {
@@ -105,11 +105,23 @@ export async function readMigrationRegistry(file: string): Promise<ReadonlyMap<s
     ) {
       throw new Error(`Invalid migration registry ${file}: invalid or missing proposal data for ${name}`);
     }
-    if (entry.destinationProposals !== undefined && !validDestinations(entry.destinationProposals)) {
+    const destinations = entry.destinationProposals === undefined ? [] : entry.destinationProposals;
+    if (!validDestinations(destinations)) {
       throw new Error(`Invalid migration registry ${file}: invalid destination proposals for ${name}`);
     }
-    if (entry.expectedDestinationActions !== undefined && !validDestinationActions(entry.expectedDestinationActions)) {
+    const expected = entry.expectedDestinationActions === undefined ? [] : entry.expectedDestinationActions;
+    if (!validDestinationActions(expected)) {
       throw new Error(`Invalid migration registry ${file}: invalid expected destination actions for ${name}`);
+    }
+    if (entry.status === 'executed') {
+      if (entry.executeTx === undefined) {
+        throw new Error(`Invalid migration registry ${file}: missing L1 execution transaction for ${name}`);
+      }
+      if (destinations.some(proposal => proposal.status !== 'executed') ||
+          (entry.expectedDestinationActions !== undefined &&
+            (destinations.length !== expected.length || destinations.some(proposal => !expected.includes(proposal.actionIndex))))) {
+        throw new Error(`Invalid migration registry ${file}: incomplete L2 execution evidence for ${name}`);
+      }
     }
 
     entries.set(name, entry as unknown as MigrationRegistryEntry);
