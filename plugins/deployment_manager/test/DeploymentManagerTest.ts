@@ -202,7 +202,7 @@ describe('DeploymentManager', () => {
                   alias: '.name',
                 },
                 pups: {
-                  field: async (dog) => (await dog.callStatic.puppers()).map(({ pup }) => pup),
+                  field: async (dog) => (await dog.callStatic.puppers()).map(({ pup }: { pup: string }) => pup),
                   alias: ['.name'],
                 },
               },
@@ -213,7 +213,7 @@ describe('DeploymentManager', () => {
 
       await deploymentManager.spider({ finn });
 
-      let check = {};
+      let check: { [alias: string]: string } = {};
       for (let [alias, contract] of await deploymentManager.contracts()) {
         // Just make sure these contracts are working, too.
         let name = contract.hasOwnProperty('name') ? await contract.name() : null;
