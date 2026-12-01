@@ -111,7 +111,6 @@ Ordered by how central each file is, not alphabetically.
 | `VerifyArgs.ts`                                | Read/write the lazy-verification queue `verify/args.json`.                                                              |
 | **Migrations**                                 |                                                                                                                         |
 | `Migration.ts`                                 | `Migration` class, `migration()` constructor, loading migration files.                                                  |
-| `Enacted.ts`                                   | Rewrites a migration file to add `enacted() { return true }` after it has been executed.                                |
 | `MigrationTemplate.ts`                         | Template used by `gen:migration`.                                                                                       |
 | **Infrastructure**                             |                                                                                                                         |
 | `Cache.ts`                                     | Two-level (memory + disk) key/value store rooted at `deployments/`. Handles every file path the plugin touches.         |
@@ -142,7 +141,6 @@ Ordered by how central each file is, not alphabetically.
 | `VerifyArgs.ts`        | Read/write the lazy-verification queue `verify/args.json`.                                                              |
 | `Migration.ts`         | `Migration` class, `migration()` constructor, loading migration files.                                                  |
 | `MigrationTemplate.ts` | Template used by `gen:migration`.                                                                                       |
-| `Enacted.ts`           | Rewrites a migration file to add `enacted() { return true }` after it has been executed.                                |
 | `NonceManager.ts`      | ethers `NonceManager` subclass: adds EIP-712 signing and resets the nonce on a failed send.                             |
 | `DiffState.ts`         | Snapshot and diff a Comet's configuration between two blocks.                                                           |
 | `Utils.ts`             | ABI merging, build-file helpers, timeouts, `debug` logging, tx cost.                                                    |
@@ -402,11 +400,10 @@ export default migration('1778758319_my_change', {
   // Deploy/compute anything the proposal needs. Return value is stored as the artifact.
   async prepare(dm, govDm) { return { newThing: '0x…' }; },
 
-  // Build and submit the proposal (usually through govDm's governor).
-  async enact(dm, govDm, artifact) { /* ... */ },
+  proposal: { destinationActions: [] }, // L1-only proposal
 
-  // Optional: true once governance executed it. Written automatically after a real enact.
-  async enacted(dm, govDm) { return false; },
+  // Build and submit the proposal. Return the submission transaction.
+  async enact(dm, govDm, artifact) { /* ... */ },
 
   // Optional: assertions run by scenarios after the proposal executes.
   async verify(dm, govDm, preMigrationBlockNumber) { /* ... */ },
@@ -427,20 +424,20 @@ npx hardhat migrate --network base --deployment usdc 1778758319_my_change --simu
 npx hardhat migrate --network base --deployment usdc 1778758319_my_change --enact              # real
 ```
 
-Flags: `--prepare` (default when `--enact` is absent), `--enact`, `--overwrite` (replace an existing artifact), `--impersonate <addr>` (simulate only: proposer), `--no-enacted` (don't rewrite the file), `--tenderly` / `--tenderly-vnet` (execute the proposal on Tenderly). `deploy_and_migrate` chains the deploy task and a migration in one run.
+Flags: `--prepare` (default when `--enact` is absent), `--enact`, `--overwrite` (replace an existing artifact), `--impersonate <addr>` (simulate only: proposer), `--tenderly` / `--tenderly-vnet` (execute the proposal on Tenderly). `deploy_and_migrate` chains the deploy task and a migration in one run.
 
 What the task does:
 
-1. Builds the market DM and, if the base has an `auxiliaryBase`, the governance DM; spiders both.
-2. Loads the migration (`loadMigrations`) - **migrations whose** `enacted()` **returns true are filtered out**.
-3. `runMigration`: clears `cache/relay.json`, `cache/currentProposal.json`, `cache/bytecodes.json`; runs `prepare` (refuses to overwrite an existing artifact without `--overwrite`); runs `enact`; optionally executes on Tenderly.
-4. After a real enact, `writeEnacted` rewrites the migration file to add `enacted() { return true; }`.
+1. For `--enact`, checks the migration's registry entry before loading the script. Only `pending` migrations can run.
+2. Builds the market and governance deployment managers and reserves live submissions in the shared journal.
+3. Runs the requested migration steps. An existing preparation artifact is replaced only with `--overwrite`.
+4. Records a confirmed live submission in `migrations.json`. See the [migration registry guide](migration-registry.md).
 
 
 
 ### 10.4 How scenarios use migrations
 
-`scenario/constraints/MigrationConstraint.ts` loads every migration **modified on the current branch** for the base, runs `prepare` + `enact` on the fork with a COMP whale as proposer, then `ProposalConstraint` executes the proposal and calls `verify`. So every scenario runs against the protocol as it will be after your proposal.
+`scenario/constraints/MigrationConstraint.ts` selects modified migrations with a `pending` registry entry for the base. It runs `prepare` and `enact` on a fork with a COMP whale as proposer. Then `ProposalConstraint` executes the proposal and calls `verify`.
 
 ---
 
@@ -486,7 +483,7 @@ L2 markets always involve two DMs: the L2 market DM and the mainnet governance D
 | `yarn hardhat scenario:spider [--bases a,b]`                                                                                                                                        | Spider several bases in parallel; fails after all finish, naming each failure. |
 | `npx hardhat deploy --network <n> --deployment <d> [--simulate] [--no-deploy] [--no-verify] [--no-verify-impl] [--overwrite]`                                                       | Run the market deploy script and verify.                                       |
 | `npx hardhat gen:migration --network <n> --deployment <d> <name>`                                                                                                                   | Scaffold a migration.                                                          |
-| `npx hardhat migrate --network <n> --deployment <d> <migration> [--prepare] [--enact] [--simulate] [--overwrite] [--impersonate <a>] [--no-enacted] [--tenderly] [--tenderly-vnet]` | Run a migration.                                                               |
+| `npx hardhat migrate --network <n> --deployment <d> <migration> [--prepare] [--enact] [--simulate] [--overwrite] [--impersonate <a>] [--tenderly] [--tenderly-vnet]` | Run a migration.                                                               |
 | `npx hardhat deploy_and_migrate ...`                                                                                                                                                | Deploy + migrate in one run.                                                   |
 | `npx hardhat publish --network <n> --address <a> [args...]`                                                                                                                         | Verify one contract.                                                           |
 | `yarn test`                                                                                                                                                                         | Includes `plugins/deployment_manager/test/*.ts`.                               |
@@ -541,7 +538,6 @@ const comet = await dm.getContractOrThrow('comet');
 - `contracts()` **spiders implicitly** on first use; unexpected explorer/RPC traffic usually comes from here.
 - **Spider rewrites** `roots.json` on every run. With `deployed` contracts passed in, they are added permanently (that is how deploys record new roots). Don't commit an accidental change.
 - **Aliases are unique, addresses are not** - the same contract under two aliases is crawled twice.
-- `loadMigrations` **calls** `enacted(undefined, undefined)` and drops enacted migrations. An `enacted` that uses its DM arguments will crash there, and `migrate` on an enacted migration reports "Unknown migration".
 - `deploy` **task swallows deploy-script errors** (logs `Failed to deploy with error`) and continues to verification; the process still exits successfully.
 - `Deploy.ts` **module-level** `retry` **uses** `this.resetSignersPendingCounts()`, but `this` is undefined there, so the retry path throws a `TypeError` instead of retrying. It only wraps verification bookkeeping, which rarely throws, so it is latent.
 - `raiseOnVerificationFailure` **is never set** by the DM, so verification failures are always logged and ignored.
@@ -696,20 +692,17 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `getVerifyArgs(cache)` / `storeVerifyArgs(cache, map)` | Read / write the lazy-verification queue `verify/args.json`. |
 | `putVerifyArgs(cache, address, args)` / `deleteVerifyArgs(cache, address)` | Add / remove one queue entry. |
 
-### `Migration.ts`, `MigrationTemplate.ts`, `Enacted.ts`
+### `Migration.ts` and `MigrationTemplate.ts`
 
 | Function | What it does |
 | --- | --- |
 | `migration(name, actions)` | Creates a `Migration`. Every migration file default-exports one. |
 | `loadMigration(path)` | Imports a file and checks its default export is a `Migration`. |
-| `loadMigrations(paths)` | Loads several migrations, skipping any whose `enacted()` returns true (called with no DM arguments). |
 | `getArtifactSpec(migration)` | Cache path of a migration's artifact: `artifacts/<name>.json`. |
 | `generateMigration(cache, name, timestamp?)` | Writes a new migration file from the template; throws if the file already exists. Returns the file name. |
 | `migrationTemplate({ timestamp, name })` | The source text of a new, empty migration. |
 | `migrationName({ timestamp, name })` | File name `<timestamp>_<name>.ts`. |
 | `now()` *(internal)* | Current Unix time in seconds. |
-| `writeEnacted(migration, dm, writeToFile = true)` | Reads the migration file and adds (or replaces) `enacted() { return true; }`, writing it back unless told not to. Returns the new source. |
-| `addEnactedToMigration(sourceFile)` | The text edit behind `writeEnacted`: inserts or replaces `enacted` right after `enact`, keeping the original formatting. |
 
 ### `Roots.ts`, `Aliases.ts`, `ContractMap.ts`
 

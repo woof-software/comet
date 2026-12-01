@@ -15,6 +15,10 @@ This will create a new file, such as `deployments/mainnet/usdc/migrations/164443
  1. Prepare: steps used to create artifacts, such as new on-chain contracts. The output from this step is stored (e.g. "NewCometImplementation: 0x...")
  2. Enact: steps used to make these artifacts current, such as upgrading the proxy to the address from the previous step.
 
+Add a `pending` registry entry for a new migration before running `--enact`
+or staging it for scenarios. For a live governance submission, declare
+`proposal.destinationActions` and return the submission transaction from `enact`.
+
 ## Running a Migration Locally
 
 You can run the preparation for a migration locally via:
@@ -34,6 +38,34 @@ or both preparation and enactment via:
 ```sh
 yarn hardhat migrate --network mainnet --deployment usdc --prepare --enact 164443237_my_migration
 ```
+
+## Migration status registry
+
+Migration status is tracked in `deployments/<network>/<deployment>/migrations.json`.
+Use version 1 and key each entry under `migrations` by the migration filename without `.ts`.
+
+```json
+{
+  "version": 1,
+  "migrations": {
+    "164443237_my_migration": { "status": "pending" }
+  }
+}
+```
+
+Supported statuses are `pending`, `proposed`, `queued`, `pending-l2`, `executed`,
+`defeated`, `cancelled`, `expired`, `failed-on-l2`, and `needs-review`.
+Proposal statuses require `governanceChainId`, `governor`, `proposalId` (a decimal string),
+and `proposeTx` (a transaction hash). An `executed` entry also requires an
+`executeTx` hash and evidence of execution for any declared destination actions.
+`needs-review` is for cases where the historical status could not be confirmed.
+
+The CLI and scenarios use the registry to select pending migrations. A missing
+entry or `needs-review` blocks enactment and scenario runs for that migration.
+For a historical migration, verify what happened before setting its status.
+Prepare-only commands can still run. The CLI records live submissions in the
+registry, and GitHub Actions uploads the updated file for review. See the
+[migration registry guide](docs/infrastructure/migration-registry.md) for setup.
 
 ## Simulating a Migration
 
@@ -96,7 +128,9 @@ After preparation, a migration stores some artifacts under `deployments/mainnet/
 
 Migrations can be tested using Comet's [scenario framework](https://github.com/compound-finance/comet/blob/main/SCENARIO.md).
 
-Migrations that have been staged to a branch but not enacted yet will automatically be picked up and run by the scenarios framework (in the [MigrationConstraint](https://github.com/compound-finance/comet/blob/main/scenario/constraints/MigrationConstraint.ts)). This ensures that any new migrations are checked against all existing scenarios and any issues with a migration can be proactively caught. Remember, migrations **need to be staged in git** before it can be picked up by scenarios.
+Scenarios pick up migration scripts staged in git with a `pending` registry entry.
+The [MigrationConstraint](scenario/constraints/MigrationConstraint.ts) runs
+these migrations on a fork before checking their effects.
 
 Migrations should also include a `verify` function to check that the correct state-changes are made by it. This `verify` block is also run as part of the scenario framework.
 
