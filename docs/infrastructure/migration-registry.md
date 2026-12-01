@@ -27,9 +27,37 @@ token with Contents write access. Keep its value out of Git.
 The CLI creates a journal entry before preparing or deploying for a tracked
 enact. It adds the transaction hash as soon as the sender returns it. A later
 run with a recorded hash can recover the registry entry from the confirmed
-receipt without submitting again. If the hash is missing or the receipt
-cannot be verified, reconcile the attempt manually before trying again.
-The workflow uploads the updated registry as an artifact for review.
+receipt without submitting again.
+
+### Recovering an interrupted enactment
+
+Wait for the original run to finish and coordinate with anyone else running
+the migration. Open `migration-attempts/<network>/<deployment>/<migration>.json`
+on the branch configured by `MIGRATION_JOURNAL_REF`. Use the governance chain
+and governor in that record when looking up a transaction. These can differ
+from the migration's deployment network.
+
+- **A hash is available.** If the journal lacks it, look for
+  `Migration <name>: submitted transaction <hash>` in the workflow logs, then
+  check the signer's transaction history on the governance chain. Verify the
+  hash belongs to this attempt and the confirmed receipt contains the expected
+  `ProposalCreated` event from the recorded governor. Add the verified hash to
+  `transactionHash` in the existing journal file if it is missing. Keep the
+  other fields. Run the same migration with `--enact` using the same journal
+  and a checkout where its registry entry is still `pending`. The CLI
+  recovers the registry entry from the receipt, then stops before preparing,
+  deploying or submitting. In GitHub Actions, keep **Simulate** off for
+  receipt recovery and review the uploaded registry artifact.
+- **The attempt stopped before submission.** If the logs and signer records
+  establish that submission never started, review any preparation or deployment
+  completed by the original run before retrying. Remove that attempt file in a
+  commit on the journal branch so its history remains available. Run again only
+  after confirming the registry entry is still `pending` and that no other
+  operator is handling the attempt.
+- **The outcome is unclear.** Leave the attempt in the journal and coordinate
+  a review. A missing log line or receipt alone gives insufficient evidence to
+  retry. For a known pending transaction, wait for its outcome. Reverted or
+  replaced transactions and receipts that fail verification require manual review.
 
 ## Synchronizing status
 
