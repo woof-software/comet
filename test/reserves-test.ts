@@ -435,9 +435,11 @@ describe('reserves', function () {
         await comet.connect(dave).withdraw(baseToken.address, maxBorrow);
 
         // At the max borrow the debt equals collateral value times the borrow collateral factor.
-        // Liquidation starts once collateral value times the liquidate collateral factor falls below the debt,
-        // so scaling the price by borrowCF / liquidateCF (rounded down) is the smallest drop that makes it liquidatable.
-        const droppedPrice = wethPrice.mul(wethInfo.borrowCollateralFactor).div(wethInfo.liquidateCollateralFactor);
+        // Liquidation starts once collateral value times the liquidate collateral factor falls below the debt.
+        // The liquidation factor must be above the liquidate collateral factor, so the price is dropped further, by
+        // borrowCF / liquidationFactor (rounded down, minus 1): then even the seized collateral times the liquidation
+        // factor does not cover the debt, absorb leaves the borrower no credit, and the whole debt is paid by reserves.
+        const droppedPrice = wethPrice.mul(wethInfo.borrowCollateralFactor).div(wethInfo.liquidationFactor).sub(1);
         await priceFeeds.WETH.setPrice(droppedPrice);
 
         await comet.accrueAccount(dave.address);
@@ -448,15 +450,27 @@ describe('reserves', function () {
         expect(isLiquidatable).to.equal(true);
       });
 
-      it('reserves should decrease by liquidatedAmount minus accrued interest spread', async function () {
+      it('absorb lowers reserves by the absorbed debt plus the supply credited to the borrower', async function () {
         const totalsBefore = await comet.totalsBasic();
         totalBorrowBefore = totalsBefore.totalBorrowBase;
         totalSupplyBefore = totalsBefore.totalSupplyBase;
+        const reservesBefore = await comet.getReserves();
+        // getReserves() is computed at this block's time; absorb runs 1s later, so allow one second of borrow interest
+        const oneSecondOfInterest = (await comet.totalBorrow())
+          .mul(await comet.getBorrowRate(await comet.getUtilization())).div(exp(1, 18)).add(2);
 
         const liquidateTx = await comet.connect(alice).absorb(alice.address, [dave.address]);
         const receipt = await liquidateTx.wait();
         liquidatedAmount = receipt.events?.filter((x) => x.event === 'AbsorbDebt')[0].args.basePaidOut;
+        // the debt includes the interest accrued since the borrow
         expect(liquidatedAmount).to.be.gt(borrowedAmount);
+
+        // reserves = balance + total borrow - total supply: absorb leaves the balance as it is, removes the debt
+        // from total borrow and adds the borrower's leftover credit to total supply.
+        // basePaidOut = newBalance - oldBalance already covers both
+        const reservesAfter = await comet.getReserves();
+        expect(reservesAfter).to.be.lt(reservesBefore);
+        expect(reservesBefore.sub(reservesAfter)).to.be.closeTo(liquidatedAmount, oneSecondOfInterest);
       });
 
       it('total borrow should decrease after liquidation', async function () {
@@ -465,11 +479,9 @@ describe('reserves', function () {
         expect(totalBorrowAfter).to.be.equal(0);
       });
 
-      it('total supply should grow only by the collateral value left to the borrower', async function () {
-        // The liquidation factor is above the liquidate collateral factor, so the seized collateral is worth
-        // more than the debt and the rest is credited to the borrower as supply
+      it('total supply should not change after liquidation', async function () {
         const { totalSupplyBase: totalSupplyAfter } = await comet.totalsBasic();
-        expect(totalSupplyAfter.sub(totalSupplyBefore)).to.be.equal((await comet.userBasic(dave.address)).principal);
+        expect(totalSupplyAfter).to.be.equal(totalSupplyBefore);
       });
 
       let newReserves: BigNumber;
@@ -508,7 +520,7 @@ describe('reserves', function () {
           await baseToken.connect(alice).approve(comet.address, reserves);
           await comet.connect(alice).supply(baseToken.address, reserves);
 
-          // Charlie supplies just enough WETH to borrow the whole balance, with 1 base unit of headroom for rounding
+          // Charlie supplies just enough WETH to borrow the whole balance, with 1 USDC of headroom for rounding
           const currentBalance = await baseToken.balanceOf(comet.address);
           const wethInfo = await comet.getAssetInfoByAddress(collaterals.WETH.address);
           const wethPrice = await comet.getPrice(wethInfo.priceFeed);
@@ -531,11 +543,14 @@ describe('reserves', function () {
         });
 
         it('total borrow should exceed total supply', async function () {
-          const { totalSupplyBase, totalBorrowBase } = await comet.totalsBasic();
+          // present values (principal * index), the same units getReserves() uses
+          const totalSupply_ = await comet.totalSupply();
+          const totalBorrow_ = await comet.totalBorrow();
           const reserves = await comet.getReserves();
-          expect(totalBorrowBase).to.be.gt(totalSupplyBase);
+          expect(totalBorrow_).to.be.gt(totalSupply_);
           expect(await baseToken.balanceOf(comet.address)).to.equal(0);
-          expect(reserves).to.be.greaterThan(totalBorrowBase.sub(totalSupplyBase));
+          // with no tokens on the comet, reserves = 0 + total borrow - total supply
+          expect(reserves).to.equal(totalBorrow_.sub(totalSupply_));
         });
       });
 
@@ -585,7 +600,7 @@ describe('reserves', function () {
           const priceWETH = await comet.getPrice((await comet.getAssetInfoByAddress(collaterals.WETH.address)).priceFeed);
           const priceBase = await comet.getPrice(await comet.baseTokenPriceFeed());
 
-          const amountToPay = availableCollateral.mul(priceWETH).div(priceBase).div(exp(1, 12)); // adjust for price feed decimals
+          const amountToPay = availableCollateral.mul(priceWETH).div(priceBase).div(exp(1, 12)); // adjust for token decimals (WETH 18 -> USDC 6)
           await baseToken.connect(dave).allocateTo(dave.address, amountToPay);
           await baseToken.connect(dave).approve(comet.address, amountToPay);
 
