@@ -59,14 +59,18 @@ describe('Migration registry', () => {
   it('requires an L1 execution transaction for an executed migration', async () => {
     const entry = {
       status: 'executed', governanceChainId: 1, governor: '0x' + '1'.repeat(40),
-      proposalId: '123', proposeTx: '0x' + '2'.repeat(64),
+      proposalId: '123', proposeTx: '0x' + '2'.repeat(64), expectedDestinationActions: [],
     };
-    const write = (migration: typeof entry) =>
+    const write = (migration: Omit<typeof entry, 'expectedDestinationActions'>) =>
       writeFile(file, JSON.stringify({ version: 1, migrations: { l1: migration } }));
 
     await write(entry);
     await assert.rejects(() => readMigrationRegistry(file), /missing L1 execution transaction for l1/);
-    const executed = { ...entry, executeTx: '0x' + '3'.repeat(64) };
+    const { expectedDestinationActions, ...proposal } = entry;
+    const withL1Execution = { ...proposal, executeTx: '0x' + '3'.repeat(64) };
+    await write(withL1Execution);
+    await assert.rejects(() => readMigrationRegistry(file), /missing expected destination actions for l1/);
+    const executed = { ...withL1Execution, expectedDestinationActions };
     await write(executed);
     expect((await readMigrationRegistry(file)).get('l1')).to.deep.equal(executed);
   });
@@ -124,5 +128,12 @@ describe('Migration registry', () => {
     entry.destinationProposals[1] = { ...executed, actionIndex: 1, proposalId: '68', executeTx: '0x' + '6'.repeat(64) };
     await write();
     expect((await readMigrationRegistry(file)).get('bridged')).to.deep.equal(entry);
+
+    entry.status = 'failed-on-l2';
+    await write();
+    await assert.rejects(() => readMigrationRegistry(file), /missing expired destination evidence for bridged/);
+    entry.destinationProposals[1] = { ...entry.destinationProposals[1], status: 'expired', executeTx: undefined };
+    await write();
+    expect((await readMigrationRegistry(file)).get('bridged')?.status).to.equal('failed-on-l2');
   });
 });

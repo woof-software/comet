@@ -177,7 +177,8 @@ async function runMigration<T>(
 task('migrations:sync', 'Read proposal outcomes and show registry updates')
   .addParam('deployment', 'The deployment whose registry to synchronize')
   .addFlag('writeRegistry', 'Apply verified updates to the local registry')
-  .setAction(async ({ deployment, writeRegistry }, env) => {
+  .addFlag('verifyFinal', 'Check recorded execution outcomes against chain evidence')
+  .setAction(async ({ deployment, writeRegistry, verifyFinal }, env) => {
     const file = resolve(__dirname, '../../deployments', env.network.name, deployment, 'migrations.json');
     const registry = await readMigrationRegistry(file);
     const chainProviders = new Map<number, providers.Provider>();
@@ -193,8 +194,12 @@ task('migrations:sync', 'Read proposal outcomes and show registry updates')
     };
     const updates = new Map<string, MigrationRegistryEntry>();
     for (const [name, entry] of registry) {
-      const next = await syncMigrationProposal(entry, providerForChain);
-      if (!isDeepStrictEqual(entry, next)) updates.set(name, next);
+      const next = await syncMigrationProposal(entry, providerForChain, verifyFinal);
+      if (isDeepStrictEqual(entry, next)) continue;
+      if (entry.status === 'executed' || entry.status === 'failed-on-l2') {
+        throw new Error(`Recorded execution evidence for ${name} differs from chain evidence. Review the registry.`);
+      }
+      updates.set(name, next);
     }
     if (!updates.size) {
       console.log('No registry changes');

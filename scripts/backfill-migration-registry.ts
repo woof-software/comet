@@ -168,6 +168,7 @@ async function main() {
         throw new NeedsReview('L1 execution does not match the proposal');
       }
       entry.executeTx = executeTx;
+      entry.expectedDestinationActions = proposalId === '584' ? destinations.map(destination => destination.actionIndex) : [];
 
       if (proposalId === '584') {
         entry.destinationProposals = await Promise.all(destinations.map(async destination => {

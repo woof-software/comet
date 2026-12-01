@@ -18,6 +18,10 @@ const bridgeSignatures = [
   ['sendMessage(address,bytes,uint32)', 1],
   ['sendMessage(address,uint256,bytes)', 2],
 ] as const;
+const bridgeSelectors = new Set(
+  [...bridgeSignatures.map(([signature]) => signature), 'sendMessageToChild(address,bytes)']
+    .map(signature => utils.id(signature).slice(0, 10))
+);
 
 function events(receipt: providers.TransactionReceipt | null, address: string, abi: utils.Interface, name: string) {
   if (receipt?.status !== 1) return [];
@@ -39,9 +43,7 @@ export function confirmedProposal(attempt: MigrationAttempt, receipt: providers.
     throw new Error('The submission receipt is unavailable or does not match the attempt. Review before retrying.');
   }
   const proposal = proposalCreated(receipt, attempt.governor);
-  if (attempt.expectedDestinationActions.some(index => index >= proposal.targets.length)) {
-    throw new Error('A declared destination action is outside the submitted proposal. Review before retrying.');
-  }
+  checkDestinationActions(proposal, attempt.expectedDestinationActions);
   return {
     status: 'proposed',
     governanceChainId: attempt.governanceChainId,
@@ -78,11 +80,27 @@ async function executionHash(
   return matches[0].transactionHash;
 }
 
-function matchesBridgeAction(proposal: utils.Result, index: number, event: utils.Result, receiver: string) {
+function actionCalldata(proposal: utils.Result, index: number): string {
   const signature = proposal.signatures[index];
-  const calldata = signature
+  return signature
     ? utils.id(signature).slice(0, 10) + proposal.calldatas[index].slice(2)
     : proposal.calldatas[index];
+}
+
+function checkDestinationActions(proposal: utils.Result, expected: number[]) {
+  if (expected.some(index => index >= proposal.targets.length)) {
+    throw new Error('A declared destination action is outside the submitted proposal. Review before retrying.');
+  }
+  const missing = (proposal.targets as string[])
+    .map((_, index) => index)
+    .filter(index => bridgeSelectors.has(actionCalldata(proposal, index).slice(0, 10)) && !expected.includes(index));
+  if (missing.length) {
+    throw new Error(`Missing destination action indexes: ${missing.join(', ')}. Review the submitted proposal.`);
+  }
+}
+
+function matchesBridgeAction(proposal: utils.Result, index: number, event: utils.Result, receiver: string) {
+  const calldata = actionCalldata(proposal, index);
   const method = bridgeSignatures.find(([sig]) => utils.id(sig).slice(0, 10) === calldata?.slice(0, 10));
   if (!method) return false;
   const [methodSignature, payloadIndex] = method;
@@ -92,8 +110,12 @@ function matchesBridgeAction(proposal: utils.Result, index: number, event: utils
   return decoded[0].toLowerCase() === receiver.toLowerCase() && decoded[payloadIndex] === payload;
 }
 
-export async function syncMigrationProposal(entry: MigrationRegistryEntry, providerForChain: ProviderForChain): Promise<MigrationRegistryEntry> {
-  if (!['proposed', 'queued', 'pending-l2'].includes(entry.status)) return entry;
+export async function syncMigrationProposal(
+  entry: MigrationRegistryEntry, providerForChain: ProviderForChain, verifyFinal = false
+): Promise<MigrationRegistryEntry> {
+  const active = ['proposed', 'queued', 'pending-l2'].includes(entry.status);
+  const verifyExecution = verifyFinal && ['executed', 'failed-on-l2'].includes(entry.status);
+  if (!active && !verifyExecution) return entry;
   const { governanceChainId, governor, proposalId, proposeTx } = entry;
   if (governanceChainId === undefined || !governor || !proposalId || !proposeTx) {
     throw new Error(`Migration with status ${entry.status} is missing governance proposal data`);
@@ -102,6 +124,8 @@ export async function syncMigrationProposal(entry: MigrationRegistryEntry, provi
   const receipt = await provider.getTransactionReceipt(proposeTx);
   const created = proposalCreated(receipt, governor);
   if (created.proposalId.toString() !== proposalId) throw new Error(`Submission receipt does not match proposal ${proposalId}`);
+  const expected = entry.expectedDestinationActions;
+  if (expected) checkDestinationActions(created, expected);
   const contract = new Contract(governor, governorAbi, provider);
   const latest = await provider.getBlockNumber();
   const state = await contract.state(proposalId, { blockTag: latest });
@@ -113,7 +137,6 @@ export async function syncMigrationProposal(entry: MigrationRegistryEntry, provi
     return next;
   }
   const executeTx = await executionHash(provider, contract, proposalId, receipt.blockNumber, latest, 7, false);
-  const expected = entry.expectedDestinationActions;
   // A missing declaration is not proof that a historical proposal was L1-only.
   if (!expected) return { ...entry, status: 'pending-l2', executeTx };
   if (!expected.length) return { ...entry, status: 'executed', executeTx };

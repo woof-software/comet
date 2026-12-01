@@ -7,7 +7,8 @@
       "governor": "0x309a862bbC1A00e45506cB8A802D1ff10004c8C0",
       "proposalId": "578",
       "proposeTx": "0xff1ff2eb5de738da33fd80dd2e6b21b92ec47ba6b397f30f53a55c44cd24bfde",
-      "executeTx": "0x54a5496444fdd9a6c7cdcbb712c4027aa77acba1b25626b2c1532e1680555c65"
+      "executeTx": "0x54a5496444fdd9a6c7cdcbb712c4027aa77acba1b25626b2c1532e1680555c65",
+      "expectedDestinationActions": []
     },
     "1778758319_update_supply_caps_on_l2": {
       "status": "failed-on-l2",
@@ -16,6 +17,7 @@
       "proposalId": "584",
       "proposeTx": "0x3c22c8cb6367849775c9d19f71c750434e13e595f46fb36f09719f1268c1daf0",
       "executeTx": "0x870306a7ecea68f409b1465fdab0b46a954eaabd86a7dcc69d9206fc06bd171a",
+      "expectedDestinationActions": [0, 1, 2, 3, 4],
       "destinationProposals": [
         {
           "actionIndex": 0,

@@ -113,15 +113,22 @@ export async function readMigrationRegistry(file: string): Promise<ReadonlyMap<s
     if (!validDestinationActions(expected)) {
       throw new Error(`Invalid migration registry ${file}: invalid expected destination actions for ${name}`);
     }
-    if (entry.status === 'executed') {
-      if (entry.executeTx === undefined) {
-        throw new Error(`Invalid migration registry ${file}: missing L1 execution transaction for ${name}`);
-      }
-      if (destinations.some(proposal => proposal.status !== 'executed') ||
-          (entry.expectedDestinationActions !== undefined &&
-            (destinations.length !== expected.length || destinations.some(proposal => !expected.includes(proposal.actionIndex))))) {
-        throw new Error(`Invalid migration registry ${file}: incomplete L2 execution evidence for ${name}`);
-      }
+    const hasExecutionOutcome = entry.status === 'executed' || entry.status === 'failed-on-l2';
+    if (hasExecutionOutcome && entry.expectedDestinationActions === undefined) {
+      throw new Error(`Invalid migration registry ${file}: missing expected destination actions for ${name}`);
+    }
+    if (hasExecutionOutcome && entry.executeTx === undefined) {
+      throw new Error(`Invalid migration registry ${file}: missing L1 execution transaction for ${name}`);
+    }
+    if (entry.expectedDestinationActions !== undefined && destinations.some(proposal => !expected.includes(proposal.actionIndex))) {
+      throw new Error(`Invalid migration registry ${file}: unexpected destination evidence for ${name}`);
+    }
+    if (entry.status === 'executed' &&
+        (destinations.length !== expected.length || destinations.some(proposal => proposal.status !== 'executed'))) {
+      throw new Error(`Invalid migration registry ${file}: incomplete L2 execution evidence for ${name}`);
+    }
+    if (entry.status === 'failed-on-l2' && !destinations.some(proposal => proposal.status === 'expired')) {
+      throw new Error(`Invalid migration registry ${file}: missing expired destination evidence for ${name}`);
     }
 
     entries.set(name, entry as unknown as MigrationRegistryEntry);

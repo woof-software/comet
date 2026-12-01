@@ -82,13 +82,25 @@ describe('Migration proposal evidence', () => {
     const result = await syncMigrationProposal(entry, providerForChain);
     assert.equal(result.status, 'executed');
     assert.equal(result.executeTx, hash(2));
+    const stale = { ...result, executeTx: hash(99) };
+    assert.deepEqual(await syncMigrationProposal(stale, providerForChain), stale);
+    assert.deepEqual(await syncMigrationProposal(stale, providerForChain, true), result);
   });
 
   it('keeps a bridge migration pending until both actions on the same chain execute', async () => {
     const actions = [address(7), address(8)].map(target => [[target], [0], [''], ['0x']]);
     const payloads = actions.map(action => utils.defaultAbiCoder.encode(['address[]', 'uint256[]', 'string[]', 'bytes[]'], action));
     const f = fixture(payloads);
+    assert.throws(() => confirmedProposal(attempt, f.submission), /Missing destination action indexes: 0, 1/);
+    assert.throws(
+      () => confirmedProposal({ ...attempt, expectedDestinationActions: [0] }, f.submission),
+      /Missing destination action indexes: 1/
+    );
     const entry = confirmedProposal({ ...attempt, expectedDestinationActions: [0, 1] }, f.submission);
+    await assert.rejects(
+      () => syncMigrationProposal({ ...entry, expectedDestinationActions: [] }, f.providerForChain),
+      /Missing destination action indexes: 0, 1/
+    );
     const destinations: DestinationProposal[] = actions.map((action, actionIndex) => {
       const id = 67 + actionIndex;
       const creation = log(receiverAbi, 'ProposalCreated', receiver, 3 + actionIndex, [timelock, id, ...action, 1]);

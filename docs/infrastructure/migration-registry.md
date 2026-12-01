@@ -5,7 +5,9 @@ For a live governance submission, declare `proposal: { destinationActions: [] }`
 and return the `governor.propose(...)` transaction from `enact` before waiting
 for its receipt. For a bridged proposal, list the zero-based indexes of all
 bridge actions in `destinationActions`. The CLI waits for confirmation and
-records the proposal.
+checks the declaration against recognized bridge calls in the proposal
+before recording it. Include actions for any other bridges in the declaration
+and review their execution evidence manually.
 
 A missing entry or `needs-review` blocks the CLI's enact command and scenario
 runs for that migration. Verify historical migrations before assigning a status.
@@ -39,12 +41,17 @@ payload and checks execution. It does not discover new destination proposals.
 Keep a migration pending on L2 until every declared action has execution
 evidence. The preview uses the configured RPC providers, including historical
 state when locating execution events.
+Pass `--verify-final` to check the stored `executed` and `failed-on-l2` outcomes
+against chain evidence. A discrepancy stops the command for manual review.
 
 ## Validating registry files
 
 Run `yarn ts-node scripts/validate-migration-registries.ts` to run the same
 check as the pull request workflow. A new migration can use `{ "status": "pending" }`
-without transaction data. Entries marked `executed` need the L1 execution
-transaction hash and execution evidence for every declared L2 action. The
+without transaction data. Entries marked `executed` or `failed-on-l2` need
+the L1 execution transaction hash and an explicit `expectedDestinationActions` list.
+Use `[]` for L1-only proposals. An `executed` entry needs execution evidence
+for every listed action, and a `failed-on-l2` entry needs evidence of at least
+one expired action. The
 check validates the saved records locally. Use synchronization to compare
 proposal status with on-chain evidence.
