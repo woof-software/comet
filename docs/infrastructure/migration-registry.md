@@ -1,10 +1,17 @@
 # Recording governance proposals
 
-Opt in a new migration by adding `proposal: { destinationActions: [] }` and
-returning the `governor.propose(...)` transaction from `enact` before waiting
+For a new migration, add a `pending` entry to the deployment's `migrations.json`.
+For a live governance submission, declare `proposal: { destinationActions: [] }`
+and return the `governor.propose(...)` transaction from `enact` before waiting
 for its receipt. For a bridged proposal, list the zero-based indexes of all
 bridge actions in `destinationActions`. The CLI waits for confirmation and
-records the proposal. Older migrations keep using the legacy marker.
+records the proposal.
+
+A missing entry or `needs-review` blocks the CLI's enact command and scenario
+runs for that migration. Verify historical migrations before assigning a status.
+Historical `enacted()` markers are retained in source files for reference. The
+CLI and scenarios use the registry, and the CLI leaves migration scripts unchanged.
+Prepare-only commands still work for migrations without a registry entry.
 
 ## Shared submission journal
 
