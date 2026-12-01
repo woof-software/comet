@@ -47,19 +47,25 @@ describe('Migration', () => {
 
 describe('Migration enactment registry guard', () => {
   const name = 'test_migration';
-  let directory: string;
+  let directory: string | undefined;
 
   beforeEach(async () => {
-    directory = await mkdtemp(resolve(__dirname, '../../../deployments', hre.network.name, 'test-cutover-'));
+    const networkDirectory = resolve(__dirname, '../../../deployments', hre.network.name);
+    await mkdir(networkDirectory, { recursive: true });
+    directory = await mkdtemp(join(networkDirectory, 'test-cutover-'));
   });
 
   afterEach(async () => {
+    if (!directory) return;
     await rm(directory, { recursive: true, force: true });
+    directory = undefined;
   });
 
   for (const taskName of ['migrate', 'deploy_and_migrate']) {
     it(`${taskName} stops before loading unresolved or already submitted migrations`, async () => {
-      const run = () => hre.run(taskName, { deployment: basename(directory), migration: name, enact: true });
+      assert.ok(directory);
+      const deployment = basename(directory);
+      const run = () => hre.run(taskName, { deployment, migration: name, enact: true });
       const registry = join(directory, 'migrations.json');
 
       await assert.rejects(run, /needs manual review before enact: no registry entry/);
@@ -75,6 +81,8 @@ describe('Migration enactment registry guard', () => {
     });
 
     it(`${taskName} rejects a live enact without proposal tracking`, async () => {
+      assert.ok(directory);
+      const deployment = basename(directory);
       const migrationDirectory = join(directory, 'migrations');
       await mkdir(migrationDirectory);
       const fixture = resolve(__dirname, 'migration');
@@ -84,7 +92,7 @@ describe('Migration enactment registry guard', () => {
       }));
 
       await assert.rejects(
-        () => hre.run(taskName, { deployment: basename(directory), migration: name, enact: true }),
+        () => hre.run(taskName, { deployment, migration: name, enact: true }),
         /needs valid proposal\.destinationActions before a live enact/,
       );
     });

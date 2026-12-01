@@ -5,43 +5,11 @@ import * as path from 'path';
 import { verifyContract } from '../Verify';
 import { deployBuild } from '../Deploy';
 import { buildToken, faucetTokenBuildFile, tokenArgs } from './DeployHelpers';
-import { MockAgent, setGlobalDispatcher } from 'undici';
+import { getGlobalDispatcher, MockAgent, setGlobalDispatcher } from 'undici';
 
-export function mockVerifySuccess(hre: HardhatRuntimeEnvironment) {
-  // We use undici's intercepter to mock the HTTP requests because the Hardhat Etherscan plugin now uses
-  // undici instead of node-fetch
+export async function withVerifyMock(hre: HardhatRuntimeEnvironment, verify: () => Promise<void>) {
   const mockAgent = new MockAgent();
-  mockAgent.disableNetConnect();
-  setGlobalDispatcher(mockAgent);
-
-  let solcList = JSON.parse(fs.readFileSync(path.join(__dirname, './SolcList.json'), 'utf8'));
-
-  // Note: we need to convince the prober task that this is goerli, which it's not.
-  // So we'll fake the network name and the chain ID
-  hre.config.etherscan.apiKey = {
-    goerli: 'GOERLI_KEY',
-  };
-  hre.network.name = 'goerli';
-
-  // verify:verify compiles the whole project before verifying unless told not to. Tests already run against
-  // compiled artifacts, and hardhat-etherscan mutates the in-memory solc config while verifying, which makes
-  // Hardhat's compile cache look stale, so each compile here is a full viaIR rebuild that can exceed the mocha timeout.
-  let runOld = hre.run.bind(hre);
-  (hre as { run: typeof hre.run }).run = function (taskIdentifier, taskArguments, ...rest) {
-    if (taskIdentifier === 'verify:verify') {
-      taskArguments = { ...taskArguments, noCompile: true };
-    }
-    return runOld(taskIdentifier, taskArguments, ...rest);
-  } as typeof hre.run;
-
-  let sendOld = hre.network.provider.send.bind(hre.network.provider);
-  hre.network.provider.send = function (...args) {
-    if (args.length === 1 && args[0] === 'eth_chainId') {
-      return Promise.resolve(5);
-    } else {
-      return sendOld(...args);
-    }
-  };
+  const solcList = JSON.parse(fs.readFileSync(path.join(__dirname, './SolcList.json'), 'utf8'));
 
   const solcMockPool = mockAgent.get('https://solc-bin.ethereum.org');
   const etherscanMockPool = mockAgent.get('https://api-goerli.etherscan.io');
@@ -85,30 +53,64 @@ export function mockVerifySuccess(hre: HardhatRuntimeEnvironment) {
     message: 'OK',
     result: 'Source code not found',
   });
+
+  const dispatcher = getGlobalDispatcher();
+  const { name, provider } = hre.network;
+  const { apiKey } = hre.config.etherscan;
+  const { run } = hre;
+  const { send } = provider;
+  const taskRunner = hre as { run: typeof hre.run };
+  try {
+    mockAgent.disableNetConnect();
+    setGlobalDispatcher(mockAgent);
+    // The Etherscan plugin probes the Goerli name and chain ID.
+    hre.config.etherscan.apiKey = { goerli: 'GOERLI_KEY' };
+    hre.network.name = 'goerli';
+    provider.send = (...args) => args.length === 1 && args[0] === 'eth_chainId'
+      ? Promise.resolve(5)
+      : send.apply(provider, args);
+
+    // The test already uses compiled artifacts. Skip the verification task's project compile.
+    taskRunner.run = (taskIdentifier, taskArguments, ...rest) =>
+      run.call(hre, taskIdentifier, taskIdentifier === 'verify:verify'
+        ? { ...taskArguments, noCompile: true }
+        : taskArguments, ...rest);
+
+    await verify();
+  } finally {
+    taskRunner.run = run;
+    provider.send = send;
+    hre.network.name = name;
+    hre.config.etherscan.apiKey = apiKey;
+    setGlobalDispatcher(dispatcher);
+    await mockAgent.close();
+  }
 }
 
 describe('Verify', () => {
   describe('via artifacts', () => {
     it('verify from artifacts [success]', async () => {
-      mockVerifySuccess(hre);
-      let token = await buildToken();
-      await verifyContract(
-        { via: 'artifacts', address: token.address, constructorArguments: tokenArgs },
-        hre,
-        true
-      );
+      await withVerifyMock(hre, async () => {
+        const token = await buildToken();
+        await verifyContract(
+          { via: 'artifacts', address: token.address, constructorArguments: tokenArgs },
+          hre,
+          true
+        );
+      });
     });
   });
 
   describe('via buildfile', () => {
     it('verify from build file', async () => {
-      mockVerifySuccess(hre);
-      let contract = await deployBuild(faucetTokenBuildFile, tokenArgs, hre, { network: 'test-network' });
-      await verifyContract(
-        { via: 'buildfile', contract, buildFile: faucetTokenBuildFile, deployArgs: tokenArgs },
-        hre,
-        true
-      );
+      await withVerifyMock(hre, async () => {
+        const contract = await deployBuild(faucetTokenBuildFile, tokenArgs, hre, { network: 'test-network' });
+        await verifyContract(
+          { via: 'buildfile', contract, buildFile: faucetTokenBuildFile, deployArgs: tokenArgs },
+          hre,
+          true
+        );
+      });
     });
   });
 });

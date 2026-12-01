@@ -16,7 +16,7 @@ import { buildToken, faucetTokenBuildFile, tokenArgs } from './DeployHelpers';
 import { tempDir } from './TestHelpers';
 import { VerifyArgs } from '../Verify';
 import { getVerifyArgs, putVerifyArgs } from '../VerifyArgs';
-import { mockVerifySuccess } from './VerifyTest';
+import { withVerifyMock } from './VerifyTest';
 import { objectFromMap } from '../Utils';
 
 export interface TestContracts {
@@ -140,8 +140,7 @@ describe('DeploymentManager', () => {
         [token.address]: verifyArgs
       });
 
-      mockVerifySuccess(hre);
-      await deploymentManager.verifyContracts();
+      await withVerifyMock(hre, () => deploymentManager.verifyContracts());
 
       // VerifyArgs cache should be cleared upon successful verification
       expect(objectFromMap(await getVerifyArgs(deploymentManager.cache))).to.eql({});
