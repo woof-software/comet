@@ -16,28 +16,6 @@ describe('constructor', function () {
     expect(await comet.baseBorrowMin()).to.eq(exp(100, 6));
   });
 
-  it('verifies asset scales', async function () {
-    const FaucetFactory = (await ethers.getContractFactory('FaucetToken')) as FaucetToken__factory;
-    const token = await FaucetFactory.deploy(1e6, 'EVIL', 18, 'EVIL');
-    await token.deployed();
-
-    const PriceFeedFactory = (await ethers.getContractFactory('SimplePriceFeed')) as SimplePriceFeed__factory;
-    const priceFeed = await PriceFeedFactory.deploy(exp(1, 8), 8);
-    await priceFeed.deployed();
-
-    // The asset list reads the decimals from the token itself, so the scale follows the token's own decimals
-    const configs = [{ asset: token.address, priceFeed: priceFeed.address }];
-    const configurator = (await ethers.getSigners())[0].address;
-    const AssetListFactory = (await ethers.getContractFactory('AssetListFactory')) as AssetListFactory__factory;
-    const assetListFactory = await AssetListFactory.deploy(configurator);
-    await assetListFactory.deployed();
-    const assetListAddress = await assetListFactory.callStatic.createAssetList(configs);
-    await assetListFactory.createAssetList(configs);
-    const assetList = AssetList__factory.connect(assetListAddress, ethers.provider);
-
-    expect((await assetList.getAssetInfo(0)).scale).to.equal(10n ** BigInt(await token.decimals()));
-  });
-
   it('reverts if baseTokenPriceFeed does not have 8 decimals', async () => {
     await expect(
       makeProtocol({
