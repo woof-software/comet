@@ -14,6 +14,7 @@ import {
 import { execSync } from 'child_process';
 import { existsSync, unlinkSync } from 'fs';
 import { CometContext } from '../context/CometContext';
+import { getConfigForScenario } from './scenarioHelper';
 import CometAsset from '../context/CometAsset';
 import { exp } from '../../test/helpers';
 import { DeploymentManager } from '../../plugins/deployment_manager';
@@ -24,8 +25,9 @@ import { COMP_WHALES } from '../../src/deploy';
 import relayMessage from './relayMessage';
 import { mineBlocks, setEtherBalance, setNextBaseFeeToZero, setNextBlockTimestamp } from './hreUtils';
 import { vnetHreForBase } from '../../plugins/scenario/utils/hreForBase';
-import { getOrCreateVirtualTestnet } from './tenderlyVnet';
-import { BaseBridgeReceiver, CometInterface, FaucetToken } from '../../build/types';
+import { getOrCreateVirtualTestnet, getTenderlyCreds } from './tenderlyVnet';
+import { AssetList, BaseBridgeReceiver, CometInterface, CometProxyAdmin, Configurator, ERC20, FaucetToken } from '../../build/types';
+import { servicePatch2 } from './versionControl';
 import CometActor from './../context/CometActor';
 import { isBridgeProposal } from './isBridgeProposal';
 import { Interface } from 'ethers/lib/utils';
@@ -35,8 +37,11 @@ import { readFileSync } from 'fs';
 import path from 'path';
 export { MAX_ASSETS, UINT256_MAX, SECONDS_PER_YEAR } from './constants';
 import { MAX_ASSETS, SECONDS_PER_YEAR } from './constants';
+import { isConfiguratorMigrated } from './versionControl';
 
 export * from './hreUtils';
+export * from './versionControl';
+export * from './userOperations';
 
 /** Convert a per-year interest factor to per-second (Comet constructor truncation). */
 export function perSecond(perYear: BigNumber): BigNumber {
@@ -501,44 +506,8 @@ export async function isRewardSupported(ctx: CometContext): Promise<boolean> {
   return true;
 }
 
-export async function usesAssetList(ctx: CometContext): Promise<boolean> {
-  const comet = await ctx.getComet();
-  return await comet.maxAssets() === MAX_ASSETS;
-}
-
 export function isBridgedDeployment(ctx: CometContext): boolean {
   return ctx.world.auxiliaryDeploymentManager !== undefined;
-}
-
-export async function supportUtilizationLimit(ctx: CometContext): Promise<boolean> {
-  try {
-    const comet = await ctx.getComet();
-    const ethers = ctx.world.deploymentManager.hre.ethers;
-    
-    const iface = new ethers.utils.Interface([
-      'function MAX_SUPPORTED_UTILIZATION() external view returns (uint)',
-    ]);
-    const functionSelector = iface.getSighash('MAX_SUPPORTED_UTILIZATION');
-    
-    // Try to call the function using a low-level static call
-    // If the function doesn't exist, this will revert
-    const result = await ethers.provider.call({
-      to: comet.address,
-      data: functionSelector
-    });
-    
-    // If the call succeeds (doesn't revert), the function exists
-    // Decode the result to verify it's a valid bool response
-    if (result && result !== '0x') {
-      return true;
-    }
-    return false;
-  } catch (e) {
-    // A missing function makes the call return '0x' (handled above); a provider that throws on the revert instead
-    // reports CALL_EXCEPTION. Anything else (RPC down, rate limit, getComet failing) must fail the run, not skip it.
-    if (e?.code === 'CALL_EXCEPTION') return false;
-    throw e;
-  }
 }
 
 /**
@@ -554,6 +523,16 @@ export async function isFreshMarket(ctx: CometContext): Promise<boolean> {
   } catch (error) {
     return false;
   }
+}
+
+/**
+ * @notice Whether interest takes utilization of the market above its limit: debt grows faster than supply only while
+ *         the borrow rate is above the supply rate
+ */
+export async function utilizationGrowsAboveLimit(ctx: CometContext): Promise<boolean> {
+  const comet = await ctx.getComet();
+  const maxSupportedUtilization = await comet.maxSupportedUtilization();
+  return (await comet.getBorrowRate(maxSupportedUtilization)).gt(await comet.getSupplyRate(maxSupportedUtilization));
 }
 
 /**
@@ -651,7 +630,7 @@ export async function updateCCIPStats(
     },
     {
       network: 'ronin',
-      commitStore: '0x28c66d9693b2634b2f3b170f6d9584eec2f72ff0',
+      commitStore: '0xd154a8ce39b93098f3C55FFD94418deF75B33627',
       priceRegistry: '0xefCEa3CFA330adcDdeCe99219C57fd45cd166ac1'
     }
   ];
@@ -1163,12 +1142,9 @@ async function simulateBundle(
 ): Promise<any> {
   const rollingStateChanges = {};
   const results = [];
+  const { account: username, project, accessKey } = getTenderlyCreds();
 
   for (const sim of simulations) {
-    const project = 'comet';
-    const username = process.env.TENDERLY_USERNAME || '';
-    const accessKey = process.env.TENDERLY_ACCESS_KEY || '';
-
     // Merge rolling state changes with simulation's own state_objects
     const stateObjects = sim.state_objects
       ? { ...rollingStateChanges, ...sim.state_objects }
@@ -1224,9 +1200,7 @@ async function simulateBundle(
 }
 
 async function shareSimulation(dm: DeploymentManager, simulationId: string) {
-  const project = 'comet';
-  const username = process.env.TENDERLY_USERNAME || '';
-  const accessKey = process.env.TENDERLY_ACCESS_KEY || '';
+  const { account: username, project, accessKey } = getTenderlyCreds();
 
   return axios.post(
     `https://api.tenderly.co/api/v1/account/${username}/project/${project}/simulations/${simulationId}/share`,
@@ -1291,9 +1265,6 @@ export async function tenderlyVnetExecute(
   const governanceVnet = await getOrCreateVirtualTestnet(governanceDm);
   console.log(`Virtual TestNet ready for ${governanceDm.network}`);
   console.log(`  Public RPC: ${governanceVnet.publicRpcUrl}`);
-  if (governanceVnet.dashboardUrl) {
-    console.log(`  Dashboard:  ${governanceVnet.dashboardUrl}`);
-  }
 
   const governanceVnetEnv = await vnetHreForBase(governanceDm.network, governanceVnet.adminRpcUrl);
   const governanceVnetDm = new DeploymentManager(governanceDm.network, governanceDm.deployment, governanceVnetEnv, {
@@ -1303,6 +1274,9 @@ export async function tenderlyVnetExecute(
 
   const governanceVnetProvider = governanceVnetDm.hre.ethers.provider;
   const vnetGovernor = governor.connect(governanceVnetProvider);
+
+  const sentVnetTxs: SentVnetTxs = new Map();
+  trackVnetTxs(governanceVnetDm, sentVnetTxs);
 
   const proposalArgs = loadCachedProposal();
   proposalArgs.pop(); // drop signatures; governor.propose(targets, values, calldatas, description)
@@ -1347,8 +1321,12 @@ export async function tenderlyVnetExecute(
     await governanceVnetProvider.send('evm_mine', []);
   }
 
-  console.log('Updating CCIP prices...');
-  await updateCCIPStats(governanceVnetDm);
+  // Only CCIP sends (to Ronin) need fresh prices; skipping saves the CommitStore setCode pair on the vnet
+  const roninAsATarget = [marketDm, ...governanceDm.bridgedDeploymentManagers.values()].some(dm => dm.network === 'ronin');
+  if (roninAsATarget) {
+    console.log('Updating CCIP prices...');
+    await updateCCIPStats(governanceVnetDm);
+  }
 
   console.log(`Executing proposal ${proposalId.toString()}...`);
   const executeTx = await vnetGovernor.connect(proposerSigner)['execute(uint256)'](proposalId, { gasLimit: 30_000_000 });
@@ -1356,9 +1334,6 @@ export async function tenderlyVnetExecute(
 
   console.log(`\n >>> PROPOSAL EXECUTED ${proposalId.toString()} \n`);
   console.log(`Public RPC: ${governanceVnet.publicRpcUrl}`);
-  if (governanceVnet.dashboardUrl) {
-    console.log(`Dashboard:  ${governanceVnet.dashboardUrl}`);
-  }
 
   // Collect every L2 this proposal touches: marketDm plus whatever the migration registered via
   // addBridgedDeploymentManager() (multichain proposals)
@@ -1382,15 +1357,13 @@ export async function tenderlyVnetExecute(
       const l2Vnet = await getOrCreateVirtualTestnet(l2Dm);
       console.log(`\nVirtual TestNet ready for ${l2Dm.network}`);
       console.log(`  Public RPC: ${l2Vnet.publicRpcUrl}`);
-      if (l2Vnet.dashboardUrl) {
-        console.log(`  Dashboard:  ${l2Vnet.dashboardUrl}`);
-      }
 
       const l2VnetEnv = await vnetHreForBase(l2Dm.network, l2Vnet.adminRpcUrl);
       const l2VnetDm = new DeploymentManager(l2Dm.network, l2Dm.deployment, l2VnetEnv, {
         writeCacheToDisk: false,
         verificationStrategy: 'lazy',
       });
+      trackVnetTxs(l2VnetDm, sentVnetTxs);
       await l2VnetDm.spider();
       await l2VnetDm.getSigner(proposerAddress);
 
@@ -1398,15 +1371,58 @@ export async function tenderlyVnetExecute(
 
       console.log(`\n >>> PROPOSAL RELAYED to ${l2Dm.network} \n`);
       console.log(`Public RPC: ${l2Vnet.publicRpcUrl}`);
-      if (l2Vnet.dashboardUrl) {
-        console.log(`Dashboard:  ${l2Vnet.dashboardUrl}`);
-      }
     } catch (e) {
       console.log(`\n >>> FAILED to relay to ${l2Dm.network}: ${e.message} \n`);
     }
   }
 
+  const failedVnetTxs = await getFailedVnetTxs(sentVnetTxs);
+  console.log(`Checked ${sentVnetTxs.size} Virtual TestNet txs, ${failedVnetTxs.length} failed`);
+
   console.log(`\n================================================================\n`);
+
+  if (failedVnetTxs.length > 0) {
+    throw new Error(`Virtual TestNet txs reverted:\n${failedVnetTxs.join('\n')}`);
+  }
+}
+
+// tx hash -> the vnet DeploymentManager it was sent through
+type SentVnetTxs = Map<string, DeploymentManager>;
+
+function isSendTxMethod(method: string): boolean {
+  return method === 'eth_sendTransaction' || method === 'eth_sendRawTransaction';
+}
+
+// Records every tx sent to a vnet so the run can fail if any of them reverted. Some calls
+// (e.g. bridged executeProposal) are sent without awaiting the receipt, so reverts go unnoticed otherwise.
+// hre.ethers.provider is a read-only proxy, so this hooks the underlying hardhat provider instead.
+function trackVnetTxs(dm: DeploymentManager, sentTxs: SentVnetTxs) {
+  const hhProvider: any = dm.hre.network.provider;
+  const originalSend = hhProvider.send.bind(hhProvider);
+  const originalRequest = hhProvider.request.bind(hhProvider);
+
+  hhProvider.send = async function (method: string, params?: any[]) {
+    const result = await originalSend(method, params);
+    if (isSendTxMethod(method)) sentTxs.set(result, dm);
+    return result;
+  };
+
+  hhProvider.request = async function (args: { method: string, params?: any[] }) {
+    const result = await originalRequest(args);
+    if (isSendTxMethod(args.method)) sentTxs.set(result, dm);
+    return result;
+  };
+}
+
+async function getFailedVnetTxs(sentTxs: SentVnetTxs): Promise<string[]> {
+  const failed: string[] = [];
+  for (const [hash, dm] of sentTxs) {
+    const receipt = await dm.hre.ethers.provider.getTransactionReceipt(hash);
+    if (!receipt || receipt.status !== 1) {
+      failed.push(`[${dm.network}] ${hash} (status: ${receipt?.status ?? 'no receipt'})`);
+    }
+  }
+  return failed;
 }
 
 export async function voteForOpenProposal(
@@ -1479,11 +1495,16 @@ function loadCachedBytecodes() {
 export async function executeOpenProposal(
   dm: DeploymentManager,
   { id, startBlock, endBlock }: OpenProposal
-) {
+): Promise<boolean> {
   const governor = await dm.getContractOrThrow('governor');
   const blockNow = await dm.hre.ethers.provider.getBlockNumber();
+  // Late quorum can extend voting past the endBlock recorded at creation; prefer the live deadline.
+  // GovernorBravo (e.g. the development clone) has no proposalDeadline, so fall back to endBlock.
+  const deadline = await governor.proposalDeadline(id)
+    .then((d) => d.toNumber())
+    .catch(() => endBlock.toNumber());
   const blocksUntilEnd =
-    endBlock.toNumber() - Math.max(startBlock.toNumber(), blockNow) + 1;
+    deadline - Math.max(startBlock.toNumber(), blockNow) + 1;
 
   if (blocksUntilEnd > 0) {
     await mineBlocks(dm, blocksUntilEnd);
@@ -1495,6 +1516,7 @@ export async function executeOpenProposal(
   }
 
   // Execute proposal (maybe, w/ gas limit so we see if exec reverts, not a gas estimation error)
+  let executed = false;
   if ((await governor.state(id)) == ProposalState.Queued) {
     const block = await dm.hre.ethers.provider.getBlock('latest');
     const eta = await (async () => {
@@ -1517,16 +1539,20 @@ export async function executeOpenProposal(
 
     const tx = await governor.execute(id, { gasPrice: 0, gasLimit: 120000000 });
     const receipt = await tx.wait();
+    console.log(`GAS_MEASURE proposal ${id} gasUsed ${receipt.gasUsed.toString()}`);
 
     if (receipt.gasUsed.toNumber() >= 16_777_215) {
       throw new Error('Execution may have failed due to hitting gas limit');
     }
+    executed = true;
   }
 
   await redeployRenzoOracle(dm);
 
   // mine a block
   await dm.hre.ethers.provider.send('evm_mine', []);
+
+  return executed;
 }
 
 async function testnetPropose(
@@ -1849,6 +1875,27 @@ export async function createCrossChainProposal(
   );
 }
 
+// Runs the actions as one governance proposal: the governor executes it on mainnet, and on an L2 it is relayed to the
+// bridge receiver, whose timelock governs the market there
+export async function executeProposal(
+  context: CometContext,
+  bridgeReceiver: BaseBridgeReceiver,
+  targets: string[],
+  signatures: string[],
+  calldatas: string[]
+) {
+  const values = targets.map(() => 0);
+  if (isBridgedDeployment(context)) {
+    const l2ProposalData = utils.defaultAbiCoder.encode(
+      ['address[]', 'uint256[]', 'string[]', 'bytes[]'],
+      [targets, values, signatures, calldatas]
+    );
+    await createCrossChainProposal(context, l2ProposalData, bridgeReceiver);
+  } else {
+    await context.fastGovernanceExecute(targets, values, signatures, calldatas);
+  }
+}
+
 export async function executeOpenProposalAndRelay(
   governanceDeploymentManager: DeploymentManager,
   bridgeDeploymentManager: DeploymentManager,
@@ -1856,7 +1903,13 @@ export async function executeOpenProposalAndRelay(
 ) {
   const startingBlockNumber =
     await governanceDeploymentManager.hre.ethers.provider.getBlockNumber();
-  await executeOpenProposal(governanceDeploymentManager, openProposal);
+  const executed = await executeOpenProposal(governanceDeploymentManager, openProposal);
+  if (!executed) {
+    const governor = await governanceDeploymentManager.getContractOrThrow('governor');
+    const state = await governor.state(openProposal.id);
+    console.log(`Proposal ${openProposal.id} not executed on ${governanceDeploymentManager.network} (state ${ProposalState[state]}), skipping relay`);
+    return;
+  }
 
   console.log(`Executed proposal ${openProposal.id} on ${governanceDeploymentManager.network}, checking if relay to ${bridgeDeploymentManager.network} is needed...`);
 
@@ -2015,6 +2068,30 @@ export async function supportsExtendedPause(ctx: CometContext): Promise<boolean>
   }
 }
 
+/**
+ * Check if Comet rejects zero-amount supply, transfer and withdraw with ZeroAmount
+ * @param ctx The Comet context
+ * @returns true if a zero base withdraw from an empty account reverts with ZeroAmount, false otherwise
+ */
+export async function rejectsZeroAmounts(ctx: CometContext): Promise<boolean> {
+  const comet = await ctx.getComet();
+  const ethers = ctx.world.deploymentManager.hre.ethers;
+
+  // Local ABI, so the custom error is decoded even if the deployment's ABI predates it
+  const cometWithZeroAmount = new ethers.Contract(
+    comet.address,
+    ['function withdraw(address asset, uint amount)', 'error ZeroAmount()'],
+    ethers.provider
+  );
+
+  try {
+    await cometWithZeroAmount.callStatic.withdraw(await comet.baseToken(), 0, { from: ethers.Wallet.createRandom().address });
+    return false;
+  } catch (e) {
+    return e.errorName === 'ZeroAmount';
+  }
+}
+
 // returns indices of collaterals that have a supply cap and all collateral factors above zero.
 // pass `amount` to get only the first N of them, omit it to get all.
 export async function getUsableCollateralIndices(ctx: CometContext, amount?: number): Promise<number[]> {
@@ -2048,11 +2125,12 @@ export async function getMinimumBorrowAmounts(context: CometContext, collateralI
   const factorScale = (await comet.factorScale()).toBigInt();
 
   // baseBorrowMin is an amount of the base token, not USD. Some markets set it to almost nothing (1 wei of USDC),
-  // which makes a meaningless borrow, so below $10 borrow $100 worth of base instead.
+  // which makes a meaningless borrow, so below the threshold (USD on most markets) borrow a fixed value of base instead.
+  const { minBorrowValueThreshold, minBorrowValue } = getConfigForScenario(context, collateralIndex);
   const baseBorrowMin = (await comet.baseBorrowMin()).toBigInt();
-  const baseBorrowMinUsd = (baseBorrowMin * basePrice) / baseScale;
-  const borrowAmount = baseBorrowMinUsd < 10n * priceScale
-    ? (100n * priceScale * baseScale) / basePrice
+  const baseBorrowMinValue = (baseBorrowMin * basePrice) / baseScale;
+  const borrowAmount = baseBorrowMinValue < BigInt(minBorrowValueThreshold) * priceScale
+    ? (BigInt(minBorrowValue) * priceScale * baseScale) / basePrice
     : (baseBorrowMin * 3n) / 2n;
 
   const {
@@ -2070,4 +2148,184 @@ export async function getMinimumBorrowAmounts(context: CometContext, collateralI
   supplyAmount = (supplyAmount * 11n) / 10n;
 
   return { collateralAsset, supplyAmount, borrowAmount };
+}
+
+// TEMP SOLUTION: remove as soon as the real asset list migration is prepared or executed on chain.
+// Moves a live market from the V1 Configurator to the asset list, the same steps as
+// forge/test/upgrades/ProtocolUpgradeFork.t.sol but called directly by the governor instead of through proposals:
+//  - the live proxy admin can't deploy or upgrade asset lists, so the Configurator and the Comet move to a new one
+//  - the Configurator is upgraded through the intermediate version that migrates the asset configs
+//  - an asset list factory and an asset list are deployed, and the Comet is rebuilt on the list
+//  - the live extension predates the extended pause functions, so the Comet gets a new one
+//  - V1 has no maxSupportedUtilization, which reads as zero after the migration and blocks every borrow
+// The new contracts are deployed under the aliases deployComet and the spider read, and the deployment is crawled again
+// at the end, so every contract the scenarios get (configurator, cometAdmin, comet) has the new address and ABI
+// A market whose Configurator is already migrated, but whose Comet is not upgraded yet, is only rebuilt on its list
+export async function migrateToAssetList(ctx: CometContext, admin: SignerWithAddress) {
+  const dm = ctx.world.deploymentManager;
+  const ethers = dm.hre.ethers;
+  const comet = await ctx.getComet();
+  const configuratorAddress = (await ctx.getConfigurator()).address;
+  const configurator = (await ethers.getContractAt('Configurator', configuratorAddress, admin)) as Configurator;
+
+  if (await isConfiguratorMigrated(ctx)) {
+    // The migration already moved the Comet to its new proxy admin, which the cometAdmin alias points to
+    const cometAdmin = (await ethers.getContractAt('CometProxyAdmin', (await ctx.getCometAdmin()).address, admin)) as CometProxyAdmin;
+    if ((await configurator.getConfiguration(comet.address)).maxSupportedUtilization.isZero()) {
+      await (await configurator.setMaxSupportedUtilization(comet.address, exp(2, 18))).wait();
+    }
+    await (await cometAdmin.deployAndUpgradeTo(configurator.address, comet.address)).wait();
+    return;
+  }
+
+  // The live proxy admins of the Comet and of the Configurator, read from their EIP-1967 admin slots
+  const adminSlot = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
+  const adminOf = async (proxy: string) => (await ethers.getContractAt(
+    'CometProxyAdmin',
+    utils.getAddress('0x' + (await ethers.provider.getStorageAt(proxy, adminSlot)).slice(26)),
+  )) as CometProxyAdmin;
+  const oldCometAdmin = await adminOf(comet.address);
+  const oldConfiguratorAdmin = await adminOf(configurator.address);
+  const proxyAdminOwner = await ctx.world.impersonateAddress(await oldCometAdmin.owner(), { value: exp(1, 18) });
+
+  // A Configurator that stores the market admin permission checker has its own storage layout and proxy admin
+  const withMarketAdmin = await supportsMarketAdminPermissionChecker(ctx);
+  const configuratorIntermediate = await dm.deploy(
+    'test:configuratorIntermediate',
+    withMarketAdmin ? 'migration/ConfiguratorIntermediateOptimism.sol' : 'migration/ConfiguratorIntermediate.sol',
+    [],
+    true
+  );
+  const configuratorImplementation = await dm.deploy(
+    'configurator:implementation',
+    withMarketAdmin ? 'marketupdates/ConfiguratorOptimism.sol' : 'Configurator.sol',
+    [],
+    true
+  );
+  const proxyAdmin = (await dm.deploy(
+    'cometAdmin',
+    withMarketAdmin ? 'marketupdates/CometProxyAdminOptimism.sol' : 'CometProxyAdmin.sol',
+    [proxyAdminOwner.address],
+    true
+  )).connect(proxyAdminOwner) as CometProxyAdmin;
+  const cometExt = await dm.deploy(
+    'comet:implementation:implementation',
+    'CometExt.sol',
+    [{
+      name32: utils.formatBytes32String(await comet.name()),
+      symbol32: utils.formatBytes32String(await comet.symbol()),
+    }],
+    true
+  );
+  const assetListFactory = await dm.deploy('assetListFactory', 'test/assetList/AssetListFactory.sol', [configurator.address], true);
+  const cometFactory = await dm.deploy('cometFactory', 'test/CometFactoryWithExtendedAssetList.sol', [], true);
+
+  // The new proxy admin keeps the live market admin permission checker
+  if (withMarketAdmin) {
+    const oldAdminOptimism = await ethers.getContractAt('CometProxyAdminOptimism', oldCometAdmin.address);
+    const newAdminOptimism = await ethers.getContractAt('CometProxyAdminOptimism', proxyAdmin.address, proxyAdminOwner);
+    await newAdminOptimism.setMarketAdminPermissionChecker(await oldAdminOptimism.marketAdminPermissionChecker());
+  }
+
+  // The Configurator and the Comet move to the new proxy admin, each from its own live one
+  const configuratorAdminOwner = await ctx.world.impersonateAddress(await oldConfiguratorAdmin.owner(), { value: exp(1, 18) });
+  await oldConfiguratorAdmin.connect(configuratorAdminOwner).changeProxyAdmin(configurator.address, proxyAdmin.address);
+  await oldCometAdmin.connect(proxyAdminOwner).changeProxyAdmin(comet.address, proxyAdmin.address);
+
+  // Move the asset configs out of the Configuration into their own mapping, then switch to the final Configurator
+  const intermediate = await ethers.getContractAt('ConfiguratorIntermediate', configurator.address, admin);
+  await proxyAdmin.upgrade(configurator.address, configuratorIntermediate.address);
+  await intermediate.migrateAssetConfig([comet.address]);
+  await proxyAdmin.upgrade(configurator.address, configuratorImplementation.address);
+  await configurator.setAssetListFactory(comet.address, assetListFactory.address);
+
+  // The list is built from the immutable part of the migrated configs, and its proxy, owned by the new proxy admin so
+  // later deploys can upgrade it, keeps the factors and caps
+  const assetListImplementation = (await dm.deploy(
+    'assetList:implementation',
+    'AssetList.sol',
+    [await configurator.getImmutableAssetConfig(comet.address), configurator.address],
+    true
+  )) as AssetList;
+  const assetListProxy = await dm.deploy(
+    'assetList',
+    'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
+    [
+      assetListImplementation.address,
+      proxyAdmin.address,
+      assetListImplementation.interface.encodeFunctionData('initialize', [
+        await configurator.getStorageAssetConfig(comet.address),
+      ]),
+    ],
+    true
+  );
+
+  // setConfiguration sets the list proxy once, for a market that has none yet
+  const configuration = await configurator.getConfiguration(comet.address);
+  await configurator.setConfiguration(comet.address, {
+    ...configuration,
+    assetList: assetListProxy.address,
+    extensionDelegate: cometExt.address,
+  });
+  await configurator.setFactory(comet.address, cometFactory.address);
+  if (configuration.maxSupportedUtilization.isZero()) {
+    await configurator.setMaxSupportedUtilization(comet.address, exp(2, 18));
+  }
+  await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
+
+  // The cached configurator, cometAdmin and comet still carry the V1 addresses and ABIs, crawl them again.
+  // The deploy script run at world setup left cometFactory as a spider root pointing to the live factory, so the new
+  // one replaces it there, or the crawl finds two factories
+  await dm.spider({ cometFactory });
+}
+
+// The token of a collateral, which the asset list reads the decimals from
+export const getToken = async (context: CometContext, asset: string): Promise<ERC20> =>
+  await context.world.deploymentManager.hre.ethers.getContractAt('ERC20', asset) as ERC20;
+
+// Comet forwards an asset lookup to the market's asset list, so an unknown asset reverts with the list's
+// AssetNotFound. A market not yet on the new list still reverts with BadAsset.
+// The call is passed as a function and sent only after the expected error and contract are resolved, so nothing
+// is awaited while its revert is pending
+export async function expectUnknownAssetRevert(context: CometContext, call: () => Promise<unknown>) {
+  const [contract, error] = await servicePatch2(context)
+    ? [await context.getAssetList(), 'AssetNotFound']
+    : [await context.getComet(), 'BadAsset'];
+  await expect(call()).to.be.revertedWithCustomError(contract, error);
+}
+
+export async function deployMockERC20(context: CometContext, alias: string, force?: boolean): Promise<string> {
+  const dm = context.world.deploymentManager;
+
+  const mockERC20 = await dm.deploy(
+    `mockERC20:${alias}`,
+    'test/FaucetToken.sol',
+    [0, 'Mock Token', 18, 'MOCK'],
+    force
+  );
+
+  return mockERC20.address;
+}
+
+export async function deployTimelock(context: CometContext, force?: boolean): Promise<string> {
+  const dm = context.world.deploymentManager;
+  const admin = context.actors.admin;
+  const timelock = await dm.deploy('test:timelock', 'test/SimpleTimelock.sol', [admin.address], force);
+
+  return timelock.address;
+}
+
+export async function deployPriceFeed(context: CometContext, alias: string, force?: boolean): Promise<string> {
+  const dm = context.world.deploymentManager;
+  const PRICE_FEED_DECIMALS = 8;
+  const PRICE_FEED_ANSWER = 1 * 10 ** PRICE_FEED_DECIMALS;
+
+  const priceFeed = await dm.deploy(
+    `test:${alias}PriceFeed`,
+    'test/SimplePriceFeed.sol',
+    [PRICE_FEED_ANSWER, PRICE_FEED_DECIMALS],
+    force
+  );
+
+  return priceFeed.address;
 }

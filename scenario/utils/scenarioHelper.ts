@@ -33,6 +33,12 @@ const defaultConfig = {
   supplyCollateral: 100,
   supplyBase: 1000,
   reservesBase: 5000,
+  // Minimum borrow in collateral scenarios, in units of the market's price feeds (USD for most markets):
+  // below minBorrowValueThreshold of baseBorrowMin, minBorrowValue worth of base is borrowed instead
+  minBorrowValueThreshold: 10,
+  minBorrowValue: 100,
+  // Collateral that base borrows are made against when a scenario does not pick one itself
+  borrowCollateralIndex: 0,
 };
 
 export function getConfigForScenario(ctx: CometContext, i?: number) {
@@ -42,11 +48,11 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.bulkerAsset = 200;
     config.bulkerAsset1 = 200;
     config.bulkerComet = 50;
-    config.bulkerBorrowBase = 25;
+    config.bulkerBorrowBase = 5;
     config.withdrawBase = 25;
     config.withdrawAsset = 200;
-    config.bulkerBorrowAsset = 50;
-    config.liquidationBase = 1000;
+    config.bulkerBorrowAsset = 1;
+    config.liquidationBase = 20;
     config.liquidationBase1 = 500;
     config.liquidationAsset = 100;
     config.rewardsAsset = 100;
@@ -55,14 +61,21 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.transferAsset = 500;
     config.transferAsset1 = 500;
     config.interestSeconds = 70;
+    // Prices are in BTC, so the USD fallback would borrow 100 WBTC and exceed the supported utilization
+    config.minBorrowValueThreshold = 0;
   }
 
   if (ctx.world.base.network === 'mainnet' && ctx.world.base.deployment === 'wsteth') {
-    config.liquidationBase = 10000;
+    config.liquidationBase = 100;
     config.liquidationBase1 = 1000;
     config.liquidationAsset = 100;
     config.liquidationDenominator = 84;
     config.interestSeconds = 70;
+    // The market holds ~160 wstETH, so larger borrows exceed the supported utilization
+    config.withdrawBase = 100;
+    config.rewardsBase = 100;
+    // rsETH (asset 0) has a borrow collateral factor and supply cap of 0, so borrows are made against WETH
+    config.borrowCollateralIndex = 5;
   }
 
   if (ctx.world.base.network === 'mainnet' && ctx.world.base.deployment === 'weth') {
@@ -72,6 +85,9 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
 
   if (ctx.world.base.network === 'mainnet' && ctx.world.base.deployment === 'usds') {
     config.liquidationAsset = 100;
+    if(i == 2) {
+      config.bulkerAsset = 10;
+    }
   }
 
   if (ctx.world.base.network === 'mainnet' && ctx.world.base.deployment === 'usdc') {
@@ -83,6 +99,7 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
   }
 
   if (ctx.world.base.network === 'mainnet' && ctx.world.base.deployment === 'usdt') {
+    // Zero amounts revert with ZeroAmount, so per-asset collateral scenarios skip this asset
     if(i == 12) {
       config.supplyCollateral = 0;
       config.transferCollateral = 0;
@@ -140,7 +157,6 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
   }
 
   if (ctx.world.base.network === 'optimism' && ctx.world.base.deployment === 'usdt') {
-    config.withdrawAsset = 100000;
     config.transferAsset = 100000;
     config.transferAsset1 = 100000;
     config.rewardsAsset = 100000;
@@ -152,7 +168,6 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.bulkerBorrowBase = 5;
     config.bulkerBorrowAsset = 5;
     config.bulkerComet = 100000;
-    config.liquidationBase = 1000;
     config.withdrawBase = 20;
     config.rewardsBase = 20;
     config.liquidationBase = 20;
@@ -263,7 +278,7 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.supplyBase = 100;
     config.transferBase = 10;
     config.transferAsset = 4000000;
-    config.transferAsset1 = 800000;
+    config.transferAsset1 = 4000000;
     config.rewardsAsset = 1000000;
     config.rewardsBase = 200;
     config.withdrawBase = 10;
@@ -284,12 +299,17 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
   if (ctx.world.base.network === 'polygon' && ctx.world.base.deployment === 'usdc') {
     config.bulkerAsset = 200;
     config.bulkerAsset1 = 200;
+    config.rewardsBase = 100;
+    config.liquidationBase = 300000;
   }
 
   if (ctx.world.base.network === 'polygon' && ctx.world.base.deployment === 'usdt') {
     config.withdrawAsset = 20000;
     config.withdrawBase = 100;
+    config.withdrawAsset1 = 20000;
+    config.withdrawBase1 = 100;
     config.transferAsset = 10000000;
+    config.transferAsset1 = 20000;
     config.transferBase = 100;
     config.rewardsAsset = 10000000;
     config.rewardsBase = 1000;
@@ -331,6 +351,10 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.supplyCollateral = 10;
     config.transferCollateral = 10;
     config.withdrawCollateral = 10;
+  }
+
+  if (ctx.world.base.network === 'unichain' && ctx.world.base.deployment === 'usdc') {
+    config.liquidationBase = 10000;
   }
 
   if (ctx.world.base.network === 'unichain' && ctx.world.base.deployment === 'weth') {
