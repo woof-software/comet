@@ -14,6 +14,9 @@ const CONFIGURATOR_IMPLEMENTATION = '0x46034B2D6DA09f45ff3d438b988d8637D8Db43B5'
 const ASSET_LIST_FACTORY = '0xF887A6067481146E415a383D5aAa87dBFcFdF32f';
 const COMET_FACTORY = '0x01B7e8ebf1E7a3e8E7cBc717cdb097DcA8D1028c';
 const COMET_PROXY_ADMIN = '0xd4741C7a94aE8E5D3D26DAc7f6D32Cb33557e1a4';
+// V1 has no max supported utilization, so it would read as 0 and block every borrow.
+// 200% keeps the limit the service patch Comets have as a constant
+const MAX_SUPPORTED_UTILIZATION = utils.parseUnits('2', 18);
 
 // The USDC market lives in this deployment, so it keeps the default aliases
 const MARKETS = [
@@ -161,6 +164,7 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       configurations[comet] = {
         ...Object.fromEntries(configurationFields.map((field) => [field, configurationV1[field]])),
         extensionDelegate: cometExts[comet],
+        maxSupportedUtilization: MAX_SUPPORTED_UTILIZATION,
         assetList: assetLists[comet],
       };
     }
@@ -205,7 +209,7 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       // 17-22. Set the configuration of every Comet with its new asset list and CometExt
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
-        signature: 'setConfiguration(address,(address,address,address,address,address,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint104,uint104,uint104,address))',
+        signature: 'setConfiguration(address,(address,address,address,address,address,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint104,uint104,uint104,uint64,address))',
         args: [comet, configurations[comet]],
       })),
       // 23-28. Set the Comet factory of every Comet
@@ -255,7 +259,7 @@ The 5th - 10th actions move cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWst
 
 The 11th - 16th actions set the asset list factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the newly deployed factory.
 
-The 17th - 22nd actions set the configurations of cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 with the newly deployed asset lists and extension delegates. The other configuration values are kept as they are.
+The 17th - 22nd actions set the configurations of cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 with the newly deployed asset lists and extension delegates, and a max supported utilization of 200%. The other configuration values are kept as they are.
 
 The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the newly deployed factory.
 `;
@@ -329,6 +333,7 @@ The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, 
       expect(await newConfigurator.cometAssetListFactories(market.comet)).to.equal(assetListFactory.address);
       expect(configuration.assetList).to.equal(assetList.address);
       expect(configuration.extensionDelegate).to.equal(cometExt.address);
+      expect(configuration.maxSupportedUtilization).to.equal(MAX_SUPPORTED_UTILIZATION);
 
       // The first 20 fields match between V1 and V2; only the extension delegate (field 4) changes
       expect(configuration.slice(0, 4)).to.deep.equal(configurationBefore.slice(0, 4));

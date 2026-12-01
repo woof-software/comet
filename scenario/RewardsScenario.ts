@@ -155,8 +155,12 @@ scenario(
     filter: async (ctx) => await isRewardSupported(ctx),
     tokenBalances: async (ctx) => (
       {
-        albert: { [`$asset${getConfigForScenario(ctx).borrowCollateralIndex}`]: ` == ${getConfigForScenario(ctx).rewardsAsset}` }, // in units of asset, not wei
-        $comet: { $base: ` >= ${getConfigForScenario(ctx).rewardsBase} ` }
+        albert: { $asset0: ` == ${getConfigForScenario(ctx).rewardsAsset}` }, // in units of asset, not wei
+      }
+    ),
+    cometBalances: async (ctx) => (
+      {
+        charles: { $base: ` >= ${getConfigForScenario(ctx).rewardsBase} ` }
       }
     )
   },
