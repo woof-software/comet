@@ -1,17 +1,11 @@
 import { utils } from 'ethers';
 
-// Compares two addresses regardless of letter case (checksummed, lowercase or mixed).
-// Use it for every comparison against an entry below instead of === / ==, which depend on how each side is cased.
+// Case-insensitive address comparison; throws on malformed input. Use instead of === / ==.
 export function sameAddress(a: string, b: string): boolean {
-  return BigInt(a) === BigInt(b);
+  return utils.getAddress(a) === utils.getAddress(b);
 }
 
-// NOTE: self-check of this file. It confirms that every address below is a valid address written in its
-// EIP-55 checksummed form; it does not check that a contract lives there or on which network.
-// The exact-match test is needed because ethers' getAddress only verifies the checksum of mixed-case input
-// and accepts an all-lowercase address as is, so a typo in a lowercase entry would otherwise pass.
-// It runs when the file is loaded, so a typo stops any scenario, spider or deploy before it reaches the network.
-// ADDRESSES is wrapped in this call, so the object is checked as it is defined and returned unchanged.
+// Runs on load: every address must be EIP-55 checksummed (getAddress alone accepts lowercase, hiding typos).
 function assertAddressesAreValid<T>(addresses: T): T {
   for (const address of collectAddresses(addresses)) {
     const checksummed = utils.getAddress(address);
