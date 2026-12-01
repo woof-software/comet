@@ -30,7 +30,9 @@
       "@nomiclabs/hardhat-etherscan",
       "./types/tenderly"
     ],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "noImplicitAny": true,
+    "noImplicitThis": true
   },
 
   "include": [

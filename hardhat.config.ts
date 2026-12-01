@@ -1,6 +1,7 @@
 import 'dotenv/config';
 
 import { HardhatUserConfig, subtask, task } from 'hardhat/config';
+import { HardhatNetworkChainsUserConfig } from 'hardhat/types';
 import '@compound-finance/hardhat-import';
 import '@nomiclabs/hardhat-etherscan';
 import '@nomiclabs/hardhat-ethers';
@@ -86,7 +87,7 @@ function* deriveAccounts(pk: string, n: number = 20) {
   }
 }
 
-export function requireEnv(varName, msg?: string): string {
+export function requireEnv(varName: string, msg?: string): string {
   const varVal = process.env[varName];
   if (!varVal) {
     throw new Error(msg ?? `Missing required environment variable '${varName}'`);
@@ -233,7 +234,7 @@ const config: HardhatUserConfig = {
       // this should only be relied upon for test harnesses and coverage (which does not use viaIR flag)
       allowUnlimitedContractSize: true,
       //hardfork: 'london',
-      chains: networkConfigs.reduce((acc, { chainId }) => {
+      chains: networkConfigs.reduce<HardhatNetworkChainsUserConfig>((acc, { chainId }) => {
         if (chainId === 1) {
           acc[chainId] = {
             hardforkHistory: {
@@ -415,6 +416,8 @@ const config: HardhatUserConfig = {
   typechain: {
     outDir: 'build/types',
     target: 'ethers-v5',
+    // generated code is not ours to fix; keeps it out of `yarn tsc` checks
+    tsNocheck: true,
   },
 
   deploymentManager: {

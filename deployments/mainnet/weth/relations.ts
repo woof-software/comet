@@ -1,7 +1,7 @@
 import { RelationConfigMap } from '../../../plugins/deployment_manager/RelationConfig';
 import baseRelationConfig from '../../relations';
 
-export default {
+const relationConfigMap: RelationConfigMap = {
   ...baseRelationConfig,
   'wstETH': {
     artifact: 'contracts/bulkers/IWstETH.sol',
@@ -48,3 +48,4 @@ export default {
   },
 };
 
+export default relationConfigMap;
