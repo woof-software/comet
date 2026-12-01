@@ -9,11 +9,11 @@ import { BigNumber, constants, Contract, utils } from 'ethers';
 const ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
 
 // Deployed on Mainnet ahead of the proposal
-const CONFIGURATOR_INTERMEDIATE = '0x7b95C9c686c498C9DFCe88beCe21DAEF3522A90B';
-const CONFIGURATOR_IMPLEMENTATION = '0x46034B2D6DA09f45ff3d438b988d8637D8Db43B5';
-const ASSET_LIST_FACTORY = '0xF887A6067481146E415a383D5aAa87dBFcFdF32f';
-const COMET_FACTORY = '0x01B7e8ebf1E7a3e8E7cBc717cdb097DcA8D1028c';
-const COMET_PROXY_ADMIN = '0xd4741C7a94aE8E5D3D26DAc7f6D32Cb33557e1a4';
+const CONFIGURATOR_INTERMEDIATE = '0xbE729A861ED5D6c9932d3c6f7a105E8c5c6955aC';
+const CONFIGURATOR_IMPLEMENTATION = '0x36b81592f1Baa7547C8053E7808b6e5c641317C4';
+const ASSET_LIST_FACTORY = '0xffa5224502B319A6E7D12212598f5b83E52c33D5';
+const COMET_FACTORY = '0xf200021c99C80Cb8e315D9227ab6f85aF9db5E2c';
+const COMET_PROXY_ADMIN = '0xFC34D8BAC4B7659E0c142746F7DDc071261ff9C2';
 // V1 has no max supported utilization, so it would read as 0 and block every borrow.
 // 200% keeps the limit the service patch Comets have as a constant
 const MAX_SUPPORTED_UTILIZATION = utils.parseUnits('2', 18);
@@ -24,8 +24,8 @@ const MARKETS = [
     comet: '0xc3d688B66703497DAA19211EEdff47f25384cdc3',
     name: 'Compound USDC',
     symbol: 'cUSDCv3',
-    assetList: '0x9F53fBc6282be1e5fA2fE2e9016f537EDBe9f403',
-    cometExt: '0x954A0B49E4fe408aa216e9Dd8cFb97175A1fAD5C',
+    assetList: '0x8026b2A682dD9c19A5CC6e2dB155f8477CdB0F00',
+    cometExt: '0x5511F22B5cEd420F4eB4079dd583CDF802710bc5',
     assetListAlias: 'assetList',
     cometExtAlias: 'comet:implementation:implementation',
   },
@@ -33,8 +33,8 @@ const MARKETS = [
     comet: '0x3Afdc9BCA9213A35503b077a6072F3D0d5AB0840',
     name: 'Compound USDT',
     symbol: 'cUSDTv3',
-    assetList: '0x64F20a9544992e29b61385b4E9B836dAd2C43c72',
-    cometExt: '0x7A7Ff8bf6b8456dbba240aAA27B9ddB389076E2F',
+    assetList: '0xC7a7Ed11DabdcfE14A74501569feCc7e40F432C3',
+    cometExt: '0xFCD1bB51601b4c851a48a1196eCbb93D464b83d1',
     assetListAlias: 'usdtAssetList',
     cometExtAlias: 'usdtCometExt',
   },
@@ -42,8 +42,8 @@ const MARKETS = [
     comet: '0x5D409e56D886231aDAf00c8775665AD0f9897b56',
     name: 'Compound USDS',
     symbol: 'cUSDSv3',
-    assetList: '0x50A09C4c35a9E7497755EE900dCB0e9587b3a44f',
-    cometExt: '0x06eeAf7b459971e8548324798FF909AE26Ac041a',
+    assetList: '0xCFCf733c0895c90E1818Ec8Bf9e01C9fD13a9160',
+    cometExt: '0x43E6f9ecc1a9D7422BEFB233131E9d45C3573A68',
     assetListAlias: 'usdsAssetList',
     cometExtAlias: 'usdsCometExt',
   },
@@ -51,8 +51,8 @@ const MARKETS = [
     comet: '0xe85Dc543813B8c2CFEaAc371517b925a166a9293',
     name: 'Compound WBTC',
     symbol: 'cWBTCv3',
-    assetList: '0xC6d2B14232d2453DcC0200092131bBC1Ffe38e68',
-    cometExt: '0xE31F20F48b4E0CABC6811E26e110e71192D18eBC',
+    assetList: '0x567930eD35167039Bf4D504Bafef671451C9fedD',
+    cometExt: '0xf023e55657f47D3a4ADB2e1fD56eD37677412441',
     assetListAlias: 'wbtcAssetList',
     cometExtAlias: 'wbtcCometExt',
   },
@@ -60,8 +60,8 @@ const MARKETS = [
     comet: '0xA17581A9E3356d9A858b789D68B4d866e593aE94',
     name: 'Compound WETH',
     symbol: 'cWETHv3',
-    assetList: '0x644bfFBF154f86Cb50035531d2AEDE8b0E69d260',
-    cometExt: '0xdb850632343A23098E6FA92364EEdd14479f9C1f',
+    assetList: '0xeb1879D49d1c1334cAa5A15Fa7d08F2fa1887373',
+    cometExt: '0x05846528aa0Af8c22A52F7E8389bDC8a24E4EcBB',
     assetListAlias: 'wethAssetList',
     cometExtAlias: 'wethCometExt',
   },
@@ -69,8 +69,8 @@ const MARKETS = [
     comet: '0x3D0bb1ccaB520A66e607822fC55BC921738fAFE3',
     name: 'Compound wstETH',
     symbol: 'cWstETHv3',
-    assetList: '0x0f396D0373806f989D6E66fCD1b1daB0274846D5',
-    cometExt: '0xbC1bA6307dbbb19937F728b154f69eD909bE8e06',
+    assetList: '0x83d648d48ca51540e848078f1a0bB789d979151D',
+    cometExt: '0x41898558D9b0f1ac3ab9363751739Fa1B02715f5',
     assetListAlias: 'wstethAssetList',
     cometExtAlias: 'wstethCometExt',
   },
