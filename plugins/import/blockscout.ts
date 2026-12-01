@@ -61,7 +61,7 @@ export async function getBlockscoutRPCUrl(network: string): Promise<string> {
   return `https://${host}`;
 }
 
-export async function get(url, data) {
+export async function get(url: string, data: object) {
   const res = (await axios.get(url, { params: data }))['data'];
   return res;
 }

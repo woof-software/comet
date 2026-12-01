@@ -40,7 +40,7 @@ export function getEtherscanUrl(network: string): string {
 
 export function getEtherscanApiKey(network: string, i?: number): string {
   // Primary key for each network
-  const primaryKeys = {
+  const primaryKeys: { [network: string]: string | undefined } = {
     mainnet: process.env.ETHERSCAN_KEY,
     polygon: process.env.ETHERSCAN_KEY_FOR_POLYGON,
     arbitrum: process.env.ETHERSCAN_KEY_FOR_ARBITRUM,
@@ -84,12 +84,12 @@ export function getEtherscanApiKey(network: string, i?: number): string {
   return allKeys[keyIndex];
 }
 
-export async function get(url, data) {
+export async function get(url: string, data: object) {
   const res = (await axios.get(url, { params: data }))['data'];
   return res;
 }
 
-export async function post(url, data) {
+export async function post(url: string, data: object) {
   const res = (await axios.post(url, data))['data'];
   return res;
 }
