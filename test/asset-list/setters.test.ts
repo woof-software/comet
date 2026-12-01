@@ -36,6 +36,23 @@ describe('asset list setters', function () {
     ...Object.fromEntries(COLLATERALS.map(({ symbol, decimals }) => [symbol, { decimals }])),
   };
 
+  // One cap for every collateral with different decimals, or one cap per collateral, in its own token units. The
+  // collaterals come first in the list, so asset i of the list is collateral i of them
+  const SUPPLY_CAPS: (bigint | bigint[])[] = [
+    0n,
+    1n,
+    MAX_UINT128,
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(1, decimals) - 1n),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(1, decimals) + 1n),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(1.5, decimals)),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(0.24, decimals)),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(112.8, decimals)),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(2, decimals)),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(10.5, decimals)),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(3333.3, decimals)),
+    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(10000004.99, decimals)),
+  ];
+
   let configurator: SignerWithAddress; // the configurator the asset list is built with
   let user: SignerWithAddress; // holds no role
   let proxyAdmin: SignerWithAddress; // the admin of the asset list proxy
@@ -79,9 +96,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, NEW_BORROW_CF)).to.not.be.reverted;
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`asset ${i} has the new borrow collateral factor`, async () => {
         expect((await assetList.getAssetInfo(i)).borrowCollateralFactor).to.equal(NEW_BORROW_CF);
       });
@@ -98,9 +113,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, NEW_BORROW_CF)).to.not.be.reverted;
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`asset ${i} has the new borrow collateral factor`, async () => {
         expect((await assetList.getAssetInfo(i)).borrowCollateralFactor).to.equal(NEW_BORROW_CF);
       });
@@ -109,23 +122,19 @@ describe('asset list setters', function () {
 
   context('setBorrowCollateralFactor reverts when', function () {
     const LIQUIDATE_CF = exp(0.8, 18);
+    const BORROW_CF_EQUAL_TO_LCF = LIQUIDATE_CF;
+    const BORROW_CF_ABOVE_LCF = LIQUIDATE_CF + 1n;
 
     for (let i = 0; i < COLLATERALS.length; i++) {
       it(`BCF is set equal to LCF, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const NEW_BORROW_CF = LIQUIDATE_CF;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, NEW_BORROW_CF))
+        await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, BORROW_CF_EQUAL_TO_LCF))
           .to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`BCF is set above LCF, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const NEW_BORROW_CF = LIQUIDATE_CF + 1n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, NEW_BORROW_CF))
+        await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, BORROW_CF_ABOVE_LCF))
           .to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
     }
@@ -157,9 +166,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF)).to.not.be.reverted;
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`asset ${i} has the new liquidate collateral factor`, async () => {
         expect((await assetList.getAssetInfo(i)).liquidateCollateralFactor).to.equal(NEW_LIQUIDATE_CF);
       });
@@ -184,9 +191,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF)).to.not.be.reverted;
       });
-    }
-
-    for (let i = 0; i < COLLATERALS.length; i++) {
+      
       it(`asset ${i} has the new liquidate collateral factor`, async () => {
         expect((await assetList.getAssetInfo(i)).liquidateCollateralFactor).to.equal(NEW_LIQUIDATE_CF);
       });
@@ -194,56 +199,41 @@ describe('asset list setters', function () {
   });
 
   context('setLiquidateCollateralFactor reverts when', function () {
+    const BORROW_CF = exp(0.75, 18);
+    const LIQUIDATION_FACTOR = exp(0.9, 18);
+    const LIQUIDATE_CF_EQUAL_TO_BCF = BORROW_CF;
+    const LIQUIDATE_CF_BELOW_BCF = BORROW_CF - 1n;
+    const LIQUIDATE_CF_EQUAL_TO_LF = LIQUIDATION_FACTOR;
+    const LIQUIDATE_CF_ABOVE_LF = LIQUIDATION_FACTOR + 1n;
+
     for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set equal to BCF, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const BORROW_CF = exp(0.75, 18);
-        const NEW_LIQUIDATE_CF = BORROW_CF;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF))
+        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, LIQUIDATE_CF_EQUAL_TO_BCF))
           .to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set below BCF, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const BORROW_CF = exp(0.75, 18);
-        const NEW_LIQUIDATE_CF = BORROW_CF - 1n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF))
+        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, LIQUIDATE_CF_BELOW_BCF))
           .to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set to zero while BCF is non-zero, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const NEW_LIQUIDATE_CF = 0n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF))
+        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, 0n))
           .to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set equal to LF, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const LIQUIDATION_FACTOR = exp(0.9, 18);
-        const NEW_LIQUIDATE_CF = LIQUIDATION_FACTOR;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF))
+        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, LIQUIDATE_CF_EQUAL_TO_LF))
           .to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set above LF, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const LIQUIDATION_FACTOR = exp(0.9, 18);
-        const NEW_LIQUIDATE_CF = LIQUIDATION_FACTOR + 1n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF))
+        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, LIQUIDATE_CF_ABOVE_LF))
           .to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
     }
@@ -275,9 +265,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR)).to.not.be.reverted;
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`asset ${i} has the new liquidation factor`, async () => {
         expect((await assetList.getAssetInfo(i)).liquidationFactor).to.equal(NEW_LIQUIDATION_FACTOR);
       });
@@ -294,9 +282,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR)).to.not.be.reverted;
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`asset ${i} has the new liquidation factor`, async () => {
         expect((await assetList.getAssetInfo(i)).liquidationFactor).to.equal(NEW_LIQUIDATION_FACTOR);
       });
@@ -323,9 +309,7 @@ describe('asset list setters', function () {
         const { asset } = await assetList.getAssetInfo(i);
         await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR)).to.not.be.reverted;
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`asset ${i} has the new liquidation factor`, async () => {
         expect((await assetList.getAssetInfo(i)).liquidationFactor).to.equal(NEW_LIQUIDATION_FACTOR);
       });
@@ -334,43 +318,32 @@ describe('asset list setters', function () {
 
   context('setLiquidationFactor reverts when', function () {
     const LIQUIDATE_CF = exp(0.8, 18);
+    const LIQUIDATION_FACTOR_EQUAL_TO_LCF = LIQUIDATE_CF;
+    const LIQUIDATION_FACTOR_BELOW_LCF = LIQUIDATE_CF - 1n;
+    const LIQUIDATION_FACTOR_ABOVE_MAX = factorScale + 1n;
 
     for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LF is set equal to LCF, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const NEW_LIQUIDATION_FACTOR = LIQUIDATE_CF;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR))
+        await expect(assetList.connect(configurator).setLiquidationFactor(asset, LIQUIDATION_FACTOR_EQUAL_TO_LCF))
           .to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LF is set below LCF, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const NEW_LIQUIDATION_FACTOR = LIQUIDATE_CF - 1n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR))
+        await expect(assetList.connect(configurator).setLiquidationFactor(asset, LIQUIDATION_FACTOR_BELOW_LCF))
           .to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LF is set to zero while LCF is non-zero, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const NEW_LIQUIDATION_FACTOR = 0n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR))
+        await expect(assetList.connect(configurator).setLiquidationFactor(asset, 0n))
           .to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LF is set above the maximum, 1e18, with LiqPenaltyTooHigh for asset ${i}`, async () => {
-        const NEW_LIQUIDATION_FACTOR = factorScale + 1n;
-
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR))
+        await expect(assetList.connect(configurator).setLiquidationFactor(asset, LIQUIDATION_FACTOR_ABOVE_MAX))
           .to.be.revertedWithCustomError(assetList, 'LiqPenaltyTooHigh');
       });
     }
@@ -392,105 +365,24 @@ describe('asset list setters', function () {
                              SUPPLY CAP
   //////////////////////////////////////////////////////////////*/
 
-  // The collaterals with different decimals come first in the list, so asset i of the list is collateral i of them
-  context('supply cap can be updated to 1 wei', function () {
-    // Every collateral gets the cap in its own token units
-    const NEW_SUPPLY_CAP = 1n;
+  SUPPLY_CAPS.forEach((supplyCap) => {
+    const supplyCaps = Array.isArray(supplyCap) ? supplyCap : new Array(DIFFERENT_DECIMALS_COLLATERALS_COUNT).fill(supplyCap);
+    
+    context(`supply caps can be updated to ${supplyCap}`, function () {
+      after(async () => await snapshot.restore());
 
-    after(async () => await snapshot.restore());
+      for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
+        it(`setSupplyCap is successful for collateral ${i}`, async () => {
+          const { asset } = await assetList.getAssetInfo(i);
+          console.log(supplyCaps[i].toString());
+          await expect(assetList.connect(configurator).setSupplyCap(asset, supplyCaps[i])).to.not.be.reverted;
+        });
 
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`setSupplyCap is successful for collateral ${i}`, async () => {
-        const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setSupplyCap(asset, NEW_SUPPLY_CAP)).to.not.be.reverted;
-      });
-    }
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`collateral ${i} has its new supply cap`, async () => {
-        expect((await assetList.getAssetInfo(i)).supplyCap).to.equal(NEW_SUPPLY_CAP);
-      });
-    }
-  });
-
-  context('supply cap can be updated to one wei below a whole token', function () {
-    // Every collateral gets the cap in its own token units
-    const NEW_SUPPLY_CAPS = DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => 10n ** BigInt(decimals) - 1n);
-
-    after(async () => await snapshot.restore());
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`setSupplyCap is successful for collateral ${i}`, async () => {
-        const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setSupplyCap(asset, NEW_SUPPLY_CAPS[i])).to.not.be.reverted;
-      });
-    }
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`collateral ${i} has its new supply cap`, async () => {
-        expect((await assetList.getAssetInfo(i)).supplyCap).to.equal(NEW_SUPPLY_CAPS[i]);
-      });
-    }
-  });
-
-  context('supply cap can be updated to 10.5 tokens', function () {
-    // Every collateral gets the cap in its own token units
-    const NEW_SUPPLY_CAPS = DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => 10n ** BigInt(decimals) * 21n / 2n);
-
-    after(async () => await snapshot.restore());
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`setSupplyCap is successful for collateral ${i}`, async () => {
-        const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setSupplyCap(asset, NEW_SUPPLY_CAPS[i])).to.not.be.reverted;
-      });
-    }
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`collateral ${i} has its new supply cap`, async () => {
-        expect((await assetList.getAssetInfo(i)).supplyCap).to.equal(NEW_SUPPLY_CAPS[i]);
-      });
-    }
-  });
-
-  context('supply cap can be updated to the max uint128', function () {
-    // Every collateral gets the cap in its own token units
-    const NEW_SUPPLY_CAP = MAX_UINT128;
-
-    after(async () => await snapshot.restore());
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`setSupplyCap is successful for collateral ${i}`, async () => {
-        const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setSupplyCap(asset, NEW_SUPPLY_CAP)).to.not.be.reverted;
-      });
-    }
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`collateral ${i} has its new supply cap`, async () => {
-        expect((await assetList.getAssetInfo(i)).supplyCap).to.equal(NEW_SUPPLY_CAP);
-      });
-    }
-  });
-
-  context('supply cap can be updated to zero', function () {
-    // Every collateral gets the cap in its own token units
-    const NEW_SUPPLY_CAP = 0n;
-
-    after(async () => await snapshot.restore());
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`setSupplyCap is successful for collateral ${i}`, async () => {
-        const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setSupplyCap(asset, NEW_SUPPLY_CAP)).to.not.be.reverted;
-      });
-    }
-
-    for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
-      it(`collateral ${i} has its new supply cap`, async () => {
-        expect((await assetList.getAssetInfo(i)).supplyCap).to.equal(NEW_SUPPLY_CAP);
-      });
-    }
+        it(`collateral ${i} has its new supply cap`, async () => {
+          expect((await assetList.getAssetInfo(i)).supplyCap).to.equal(supplyCaps[i]);
+        });
+      }
+    });
   });
 
   context('setSupplyCap reverts when', function () {
@@ -564,9 +456,7 @@ describe('asset list setters', function () {
           assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
         )).to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`BCF is set above LCF, with BorrowCFTooLarge for asset ${i}`, async () => {
         const invalidStorageConfigs = [...storageConfigs];
         invalidStorageConfigs[i] = { ...storageConfigs[i], borrowCollateralFactor: ethers.BigNumber.from(storageConfigs[i].liquidateCollateralFactor).add(1) };
@@ -576,33 +466,7 @@ describe('asset list setters', function () {
           assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
         )).to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
-      it(`LCF is set equal to BCF, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const invalidStorageConfigs = [...storageConfigs];
-        invalidStorageConfigs[i] = { ...storageConfigs[i], liquidateCollateralFactor: storageConfigs[i].borrowCollateralFactor };
-
-        await expect(assetListProxy.connect(proxyAdmin).upgradeToAndCall(
-          implementation,
-          assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
-        )).to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
-      });
-    }
-
-    for (let i = 0; i < COLLATERALS.length; i++) {
-      it(`LCF is set below BCF, with BorrowCFTooLarge for asset ${i}`, async () => {
-        const invalidStorageConfigs = [...storageConfigs];
-        invalidStorageConfigs[i] = { ...storageConfigs[i], liquidateCollateralFactor: ethers.BigNumber.from(storageConfigs[i].borrowCollateralFactor).sub(1) };
-
-        await expect(assetListProxy.connect(proxyAdmin).upgradeToAndCall(
-          implementation,
-          assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
-        )).to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
-      });
-    }
-
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set to zero while BCF is non-zero, with BorrowCFTooLarge for asset ${i}`, async () => {
         const invalidStorageConfigs = [...storageConfigs];
         invalidStorageConfigs[i] = { ...storageConfigs[i], liquidateCollateralFactor: 0n };
@@ -612,9 +476,7 @@ describe('asset list setters', function () {
           assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
         )).to.be.revertedWithCustomError(assetList, 'BorrowCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set equal to LF, with LiquidateCFTooLarge for asset ${i}`, async () => {
         const invalidStorageConfigs = [...storageConfigs];
         invalidStorageConfigs[i] = { ...storageConfigs[i], liquidateCollateralFactor: storageConfigs[i].liquidationFactor };
@@ -624,9 +486,7 @@ describe('asset list setters', function () {
           assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
         )).to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LCF is set above LF, with LiquidateCFTooLarge for asset ${i}`, async () => {
         const invalidStorageConfigs = [...storageConfigs];
         invalidStorageConfigs[i] = { ...storageConfigs[i], liquidateCollateralFactor: ethers.BigNumber.from(storageConfigs[i].liquidationFactor).add(1) };
@@ -636,33 +496,7 @@ describe('asset list setters', function () {
           assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
         )).to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
-      it(`LF is set equal to LCF, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const invalidStorageConfigs = [...storageConfigs];
-        invalidStorageConfigs[i] = { ...storageConfigs[i], liquidationFactor: storageConfigs[i].liquidateCollateralFactor };
-
-        await expect(assetListProxy.connect(proxyAdmin).upgradeToAndCall(
-          implementation,
-          assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
-        )).to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
-      });
-    }
-
-    for (let i = 0; i < COLLATERALS.length; i++) {
-      it(`LF is set below LCF, with LiquidateCFTooLarge for asset ${i}`, async () => {
-        const invalidStorageConfigs = [...storageConfigs];
-        invalidStorageConfigs[i] = { ...storageConfigs[i], liquidationFactor: ethers.BigNumber.from(storageConfigs[i].liquidateCollateralFactor).sub(1) };
-
-        await expect(assetListProxy.connect(proxyAdmin).upgradeToAndCall(
-          implementation,
-          assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
-        )).to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
-      });
-    }
-
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LF is set to zero while LCF is non-zero, with LiquidateCFTooLarge for asset ${i}`, async () => {
         const invalidStorageConfigs = [...storageConfigs];
         invalidStorageConfigs[i] = { ...storageConfigs[i], liquidationFactor: 0n };
@@ -672,9 +506,7 @@ describe('asset list setters', function () {
           assetList.interface.encodeFunctionData('setAssetConfigs', [invalidStorageConfigs])
         )).to.be.revertedWithCustomError(assetList, 'LiquidateCFTooLarge');
       });
-    }
 
-    for (let i = 0; i < COLLATERALS.length; i++) {
       it(`LF is set above the maximum, 1e18, with LiqPenaltyTooHigh for asset ${i}`, async () => {
         const invalidStorageConfigs = [...storageConfigs];
         invalidStorageConfigs[i] = { ...storageConfigs[i], liquidationFactor: factorScale + 1n };
