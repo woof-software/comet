@@ -46,12 +46,17 @@ against chain evidence. A discrepancy stops the command for manual review.
 
 ## Validating registry files
 
-Run `yarn ts-node scripts/validate-migration-registries.ts` to run the same
-check as the pull request workflow. A new migration can use `{ "status": "pending" }`
-without transaction data. Entries marked `executed` or `failed-on-l2` need
+Run `yarn ts-node scripts/validate-migration-registries.ts` to validate all saved
+registries. On pull requests, CI also checks that every new migration script
+has a `{ "status": "pending" }` entry in its deployment registry and that a
+registry stays in place while that deployment still has migration scripts.
+To run the pull request check locally, stage any new scripts and set
+`MIGRATION_REGISTRY_BASE_REF` to the commit where your branch diverged from
+the target branch.
+
+A `pending` entry needs no transaction data. Entries marked `executed` or `failed-on-l2` need
 the L1 execution transaction hash and an explicit `expectedDestinationActions` list.
 Use `[]` for L1-only proposals. An `executed` entry needs execution evidence
 for every listed action, and a `failed-on-l2` entry needs evidence of at least
-one expired action. The
-check validates the saved records locally. Use synchronization to compare
-proposal status with on-chain evidence.
+one expired action. Use synchronization to compare proposal status with
+on-chain evidence.

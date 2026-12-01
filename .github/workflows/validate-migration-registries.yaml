@@ -13,6 +13,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Pull request checkouts use the test merge commit, whose first parent is the base.
+          fetch-depth: 2
 
       - uses: actions/setup-node@v4
         with:
@@ -24,3 +27,5 @@ jobs:
 
       - name: Validate migration registries
         run: yarn ts-node scripts/validate-migration-registries.ts
+        env:
+          MIGRATION_REGISTRY_BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
