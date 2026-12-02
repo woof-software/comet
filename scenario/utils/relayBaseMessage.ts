@@ -80,7 +80,7 @@ export default async function relayBaseMessage(
       applyL1ToL2Alias(baseL1CrossDomainMessenger.address)
     );
 
-    let relayMessageTxn: { events: any[] };
+    let relayMessageTxn: { events: any[], gasUsed: BigNumber };
     await setNextBaseFeeToZero(bridgeDeploymentManager);
     
     if (tenderlyLogs) {
@@ -148,9 +148,18 @@ export default async function relayBaseMessage(
         const proposalCreatedEvent = relayMessageTxn.events.find(
           (event) => event.address === bridgeReceiver.address
         );
+        // The L2 messenger catches a failed call, e.g. out of gas, and only records it
+        if (!proposalCreatedEvent) {
+          throw new Error(
+            `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Message ${messageNonce} to the BridgeReceiver failed on L2, using ${relayMessageTxn.gasUsed} of ${gasLimit} gas`
+          );
+        }
         const {
           args: { id, eta },
         } = bridgeReceiver.interface.parseLog(proposalCreatedEvent);
+        console.log(
+          `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Queued bridged proposal ${id} using ${relayMessageTxn.gasUsed} of ${gasLimit} gas`
+        );
 
         // Add the proposal to the list of open bridged proposals to be executed after all the messages have been relayed
         openBridgedProposals.push({ id, eta });
@@ -182,7 +191,11 @@ export default async function relayBaseMessage(
         await signer.getAddress()
       );
     } else {
-      await bridgeReceiver.executeProposal(id, { gasPrice: 0 });
+      const receipt = await (await bridgeReceiver.executeProposal(id, { gasPrice: 0 })).wait();
+      console.log(
+        `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Executed bridged proposal ${id} using ${receipt.gasUsed} gas`
+      );
+      continue;
     }
     console.log(
       `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Executed bridged proposal ${id}`
