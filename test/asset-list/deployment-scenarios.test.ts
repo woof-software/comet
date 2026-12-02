@@ -2,7 +2,9 @@ import { ethers, exp, expect, hashConfig, makeConfigurator, takeSnapshot, Snapsh
 import {
   AssetList,
   AssetListFactoryV2Mock,
+  AssetListV2Mock,
   AssetListTypeHashFactoryMock,
+  AssetListTypeHashMock,
   CometProxyAdminOptimism,
   ConfiguratorOptimism,
 } from '../../build/types';
@@ -15,9 +17,6 @@ import { ContractTransaction } from 'ethers';
 // Configurator.deployAssetList for a new implementation, which is deployed only when the immutable configs no longer
 // hash to the configHash of the current list, and upgrades the list proxy to it when there is one
 describe('asset list deployment scenarios', function () {
-  // AssetListTypeHashMock.TYPEHASH: the same configs under a new type
-  const NEW_TYPEHASH = ethers.utils.id('ImmutableConfigV2[](address asset,address priceFeed)');
-
   let governor: SignerWithAddress;
   let marketAdmin: SignerWithAddress;
   let proxyAdmin: CometProxyAdminOptimism;
@@ -276,28 +275,29 @@ describe('asset list deployment scenarios', function () {
     });
 
     // New AssetList code built from the same immutable configs has the same configHash, so the Configurator can't tell
-    // it apart: it is deployed and set by hand, and deployAndUpgradeAssetListTo leaves it in place
+    // it apart: deployAssetList deploys nothing, even with a factory that builds the new code
     context(`technical update (not config related) (${admin})`, function () {
-      let configHashBefore: string;
-      let newAssetListImpl: string;
+      let implementationBefore: string;
+      let newAssetListImpl: AssetListV2Mock;
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        configHashBefore = await assetList.configHash();
+        implementationBefore = await proxyAdmin.getProxyImplementation(assetList.address);
         const newFactory = await (await ethers.getContractFactory('AssetListFactoryV2Mock')).deploy(configurator.address) as AssetListFactoryV2Mock;
+        await configurator.connect(governor).setAssetListFactory(comet, newFactory.address);
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
-        newAssetListImpl = await newFactory.callStatic.createAssetList(immutableConfigs);
+        const newAssetListImplAddress = await newFactory.callStatic.createAssetList(immutableConfigs);
         await newFactory.createAssetList(immutableConfigs);
-        await proxyAdmin.connect(governor).upgrade(assetList.address, newAssetListImpl);
+        newAssetListImpl = await ethers.getContractAt('AssetListV2Mock', newAssetListImplAddress) as AssetListV2Mock;
       });
 
       after(async () => await snapshot.restore());
 
-      it('sanity check: the configHash is the same as before the update', async () => {
-        expect(await assetList.configHash()).to.equal(configHashBefore);
+      it('sanity check: the new implementation has the same configHash as the current one', async () => {
+        expect(await newAssetListImpl.configHash()).to.equal(await assetList.configHash());
       });
 
-      it('sanity check: deployAssetList returns no new implementation', async () => {
+      it('deployAssetList returns no new implementation', async () => {
         expect((await configurator.callStatic.deployAssetList(comet)).newAssetListImpl).to.equal(ZERO_ADDRESS);
       });
 
@@ -310,45 +310,49 @@ describe('asset list deployment scenarios', function () {
         await expect(upgradeTx).to.not.emit(configurator, 'AssetListDeployed');
       });
 
-      it('keeps the new implementation of the asset list proxy', async () => {
-        expect(await proxyAdmin.getProxyImplementation(assetList.address)).to.equal(newAssetListImpl);
+      it('keeps the current implementation of the asset list proxy', async () => {
+        expect(await proxyAdmin.getProxyImplementation(assetList.address)).to.equal(implementationBefore);
       });
     });
 
     // AssetListTypeHashMock is a full copy of AssetList with only the TYPEHASH changed, so it has to be kept in sync with
     // contracts/AssetList.sol by hand: after any change there, copy it into the mock as well.
-    // The structure of the immutable configs changed, so the same configs hash to a new configHash. The Configurator
-    // hashes with the TYPEHASH of the current list, so after the upgrade it sees nothing to deploy
+    // The structure of the immutable configs changed, so the same configs hash to a new configHash in the new code. The
+    // Configurator hashes with the TYPEHASH of the current list, so deployAssetList deploys nothing, even with a factory
+    // that builds the new code
     context(`typehash update (${admin})`, function () {
-      let configHashBefore: string;
-      let newAssetListImpl: string;
+      const NEW_TYPEHASH = ethers.utils.id('ImmutableConfigV2[](address asset,address priceFeed)');
+      
+      let implementationBefore: string;
+      let newAssetListImpl: AssetListTypeHashMock;
       let upgradeTx: ContractTransaction;
 
       before(async () => {
-        configHashBefore = await assetList.configHash();
+        implementationBefore = await proxyAdmin.getProxyImplementation(assetList.address);
         const newFactory = await (await ethers.getContractFactory('AssetListTypeHashFactoryMock')).deploy(configurator.address) as AssetListTypeHashFactoryMock;
+        await configurator.connect(governor).setAssetListFactory(comet, newFactory.address);
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
-        newAssetListImpl = await newFactory.callStatic.createAssetList(immutableConfigs);
+        const newAssetListImplAddress = await newFactory.callStatic.createAssetList(immutableConfigs);
         await newFactory.createAssetList(immutableConfigs);
-        await proxyAdmin.connect(governor).upgrade(assetList.address, newAssetListImpl);
+        newAssetListImpl = await ethers.getContractAt('AssetListTypeHashMock', newAssetListImplAddress) as AssetListTypeHashMock;
       });
 
       after(async () => await snapshot.restore());
 
-      it('sanity check: the asset list proxy reports the new TYPEHASH', async () => {
-        expect(await assetList.TYPEHASH()).to.equal(NEW_TYPEHASH);
+      it('sanity check: the new implementation has the new TYPEHASH', async () => {
+        expect(await newAssetListImpl.TYPEHASH()).to.equal(NEW_TYPEHASH);
       });
 
-      it('sanity check: the configHash is the immutable configs hashed with the new TYPEHASH', async () => {
+      it('sanity check: the configHash of the new implementation is the immutable configs hashed with the new TYPEHASH', async () => {
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
-        expect(await assetList.configHash()).to.equal(hashConfig(immutableConfigs, NEW_TYPEHASH));
+        expect(await newAssetListImpl.configHash()).to.equal(hashConfig(immutableConfigs, NEW_TYPEHASH));
       });
 
-      it('sanity check: the configHash differs from the one of the previous implementation', async () => {
-        expect(await assetList.configHash()).to.not.equal(configHashBefore);
+      it('sanity check: the configHash of the new implementation differs from the current one', async () => {
+        expect(await newAssetListImpl.configHash()).to.not.equal(await assetList.configHash());
       });
 
-      it('sanity check: deployAssetList returns no new implementation', async () => {
+      it('deployAssetList returns no new implementation', async () => {
         expect((await configurator.callStatic.deployAssetList(comet)).newAssetListImpl).to.equal(ZERO_ADDRESS);
       });
 
@@ -361,8 +365,8 @@ describe('asset list deployment scenarios', function () {
         await expect(upgradeTx).to.not.emit(configurator, 'AssetListDeployed');
       });
 
-      it('keeps the new implementation of the asset list proxy', async () => {
-        expect(await proxyAdmin.getProxyImplementation(assetList.address)).to.equal(newAssetListImpl);
+      it('keeps the current implementation of the asset list proxy', async () => {
+        expect(await proxyAdmin.getProxyImplementation(assetList.address)).to.equal(implementationBefore);
       });
     });
   }
