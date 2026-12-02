@@ -38,10 +38,6 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
     uint256 internal constant BASE_BORROW_MIN_USD = 350;
     uint256 internal constant BASE_BORROW_MIN = BASE_BORROW_MIN_USD * 1e6;
 
-    // dex settings
-    uint16 internal constant DEX_SLIPPAGE_BPS = 500;
-    address internal constant DEX_ROUTER = 0x111111125421cA6dc452d289314280a0f8842A65;
-
     /*//////////////////////////////////////////////////////////////
                                  ACTORS
     //////////////////////////////////////////////////////////////*/
