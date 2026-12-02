@@ -114,10 +114,12 @@ describe('asset list deployment scenarios', function () {
 
     // A new price feed is part of the immutable configs, so it needs a new implementation
     context(`immutable configs change (${admin})`, function () {
+      let configHashBefore: string;
       let newAssetListImpl: string;
       let upgradeTx: ContractTransaction;
 
       before(async () => {
+        configHashBefore = await assetList.configHash();
         const newPriceFeed = await (await ethers.getContractFactory('SimplePriceFeed')).deploy(10n ** 8n, 8);
         const [firstAssetConfig] = await configurator.getAssetConfigs(comet);
         await configurator.connect(governor).updateAssetPriceFeed(comet, firstAssetConfig.asset, newPriceFeed.address);
@@ -147,6 +149,10 @@ describe('asset list deployment scenarios', function () {
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
         expect(await assetList.configHash()).to.equal(hashConfig(immutableConfigs, await assetList.TYPEHASH()));
       });
+
+      it('the configHash of the new implementation differs from the old one', async () => {
+        expect(await assetList.configHash()).to.not.equal(configHashBefore);
+      });
     });
 
     // A new asset adds to the immutable configs, so it needs a new implementation. The upgrade also writes the storage
@@ -159,10 +165,12 @@ describe('asset list deployment scenarios', function () {
 
       let newAsset: AssetConfigStruct;
       let numAssetsBefore: number;
+      let configHashBefore: string;
       let newAssetListImpl: string;
       let upgradeTx: ContractTransaction;
 
       before(async () => {
+        configHashBefore = await assetList.configHash();
         numAssetsBefore = await assetList.numAssets();
         const token = await (await ethers.getContractFactory('FaucetToken')).deploy(0, 'New Asset', 18, 'NEW');
         const priceFeed = await (await ethers.getContractFactory('SimplePriceFeed')).deploy(10n ** 8n, 8);
@@ -200,6 +208,10 @@ describe('asset list deployment scenarios', function () {
       it('the configHash of the asset list is the hash of the new immutable configs', async () => {
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
         expect(await assetList.configHash()).to.equal(hashConfig(immutableConfigs, await assetList.TYPEHASH()));
+      });
+
+      it('the configHash of the new implementation differs from the old one', async () => {
+        expect(await assetList.configHash()).to.not.equal(configHashBefore);
       });
 
       it('the asset list has one more asset', async () => {
@@ -308,10 +320,12 @@ describe('asset list deployment scenarios', function () {
     // The structure of the immutable configs changed, so the same configs hash to a new configHash. The Configurator
     // hashes with the TYPEHASH of the current list, so after the upgrade it sees nothing to deploy
     context(`typehash update (${admin})`, function () {
+      let configHashBefore: string;
       let newAssetListImpl: string;
       let upgradeTx: ContractTransaction;
 
       before(async () => {
+        configHashBefore = await assetList.configHash();
         const newFactory = await (await ethers.getContractFactory('AssetListTypeHashFactoryMock')).deploy(configurator.address) as AssetListTypeHashFactoryMock;
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
         newAssetListImpl = await newFactory.callStatic.createAssetList(immutableConfigs);
@@ -328,6 +342,10 @@ describe('asset list deployment scenarios', function () {
       it('sanity check: the configHash is the immutable configs hashed with the new TYPEHASH', async () => {
         const immutableConfigs = await configurator.getImmutableAssetConfig(comet);
         expect(await assetList.configHash()).to.equal(hashConfig(immutableConfigs, NEW_TYPEHASH));
+      });
+
+      it('sanity check: the configHash differs from the one of the previous implementation', async () => {
+        expect(await assetList.configHash()).to.not.equal(configHashBefore);
       });
 
       it('sanity check: deployAssetList returns no new implementation', async () => {
