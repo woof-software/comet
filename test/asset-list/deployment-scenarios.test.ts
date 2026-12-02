@@ -293,6 +293,10 @@ describe('asset list deployment scenarios', function () {
 
       after(async () => await snapshot.restore());
 
+      it('sanity check: the new implementation has new code, isV2Mock() is true', async () => {
+        expect(await newAssetListImpl.isV2Mock()).to.be.true;
+      });
+
       it('sanity check: the new implementation has the same configHash as the current one', async () => {
         expect(await newAssetListImpl.configHash()).to.equal(await assetList.configHash());
       });

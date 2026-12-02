@@ -1,11 +1,8 @@
 import { DEFAULT_MAX_SUPPORTED_UTILIZATION, ethers, exp, expect, makeProtocol } from './helpers';
 import {
-  AssetList__factory,
-  AssetListFactory__factory,
   CometHarnessExtendedAssetList__factory,
   CometHarnessInterfaceExtendedAssetList,
   FaucetToken__factory,
-  SimplePriceFeed__factory,
 } from '../build/types';
 
 describe('constructor', function () {

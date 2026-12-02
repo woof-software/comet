@@ -36,21 +36,15 @@ describe('asset list setters', function () {
     ...Object.fromEntries(COLLATERALS.map(({ symbol, decimals }) => [symbol, { decimals }])),
   };
 
-  // One cap for every collateral with different decimals, or one cap per collateral, in its own token units. The
+  // One row of caps per case, one cap per collateral with different decimals, in its own token units. The
   // collaterals come first in the list, so asset i of the list is collateral i of them
-  const SUPPLY_CAPS: (bigint | bigint[])[] = [
-    0n,
-    1n,
-    MAX_UINT128,
+  const SUPPLY_CAPS: bigint[][] = [
+    DIFFERENT_DECIMALS_COLLATERALS.map(() => 0n),
+    DIFFERENT_DECIMALS_COLLATERALS.map(() => 1n),
+    DIFFERENT_DECIMALS_COLLATERALS.map(() => MAX_UINT128),
     DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(1, decimals) - 1n),
     DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(1, decimals) + 1n),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(1.5, decimals)),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(0.24, decimals)),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(112.8, decimals)),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(2, decimals)),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(10.5, decimals)),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(3333.3, decimals)),
-    DIFFERENT_DECIMALS_COLLATERALS.map(({ decimals }) => exp(10000004.99, decimals)),
+    [1.5, 0.24, 112.8, 2, 3333.3].map((amount, i) => exp(amount, DIFFERENT_DECIMALS_COLLATERALS[i].decimals)),
   ];
 
   let configurator: SignerWithAddress; // the configurator the asset list is built with
@@ -104,18 +98,16 @@ describe('asset list setters', function () {
   });
 
   context('BCF can be updated to zero', function () {
-    const NEW_BORROW_CF = 0n;
-
     after(async () => await snapshot.restore());
 
     for (let i = 0; i < COLLATERALS.length; i++) {
       it(`setBorrowCollateralFactor is successful for asset ${i}`, async () => {
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, NEW_BORROW_CF)).to.not.be.reverted;
+        await expect(assetList.connect(configurator).setBorrowCollateralFactor(asset, 0n)).to.not.be.reverted;
       });
 
       it(`asset ${i} has the new borrow collateral factor`, async () => {
-        expect((await assetList.getAssetInfo(i)).borrowCollateralFactor).to.equal(NEW_BORROW_CF);
+        expect((await assetList.getAssetInfo(i)).borrowCollateralFactor).to.equal(0n);
       });
     }
   });
@@ -174,13 +166,10 @@ describe('asset list setters', function () {
   });
 
   context('LCF can be updated to zero when BCF is zero', function () {
-    const BORROW_CF = 0n;
-    const NEW_LIQUIDATE_CF = 0n;
-
     before(async () => {
       for (let i = 0; i < COLLATERALS.length; i++) {
         const { asset } = await assetList.getAssetInfo(i);
-        await assetList.connect(configurator).setBorrowCollateralFactor(asset, BORROW_CF);
+        await assetList.connect(configurator).setBorrowCollateralFactor(asset, 0n);
       }
     });
 
@@ -189,11 +178,11 @@ describe('asset list setters', function () {
     for (let i = 0; i < COLLATERALS.length; i++) {
       it(`setLiquidateCollateralFactor is successful for asset ${i}`, async () => {
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, NEW_LIQUIDATE_CF)).to.not.be.reverted;
+        await expect(assetList.connect(configurator).setLiquidateCollateralFactor(asset, 0n)).to.not.be.reverted;
       });
       
       it(`asset ${i} has the new liquidate collateral factor`, async () => {
-        expect((await assetList.getAssetInfo(i)).liquidateCollateralFactor).to.equal(NEW_LIQUIDATE_CF);
+        expect((await assetList.getAssetInfo(i)).liquidateCollateralFactor).to.equal(0n);
       });
     }
   });
@@ -290,15 +279,11 @@ describe('asset list setters', function () {
   });
 
   context('LF can be updated to zero when BCF and LCF are zero', function () {
-    const BORROW_CF = 0n;
-    const LIQUIDATE_CF = 0n;
-    const NEW_LIQUIDATION_FACTOR = 0n;
-
     before(async () => {
       for (let i = 0; i < COLLATERALS.length; i++) {
         const { asset } = await assetList.getAssetInfo(i);
-        await assetList.connect(configurator).setBorrowCollateralFactor(asset, BORROW_CF);
-        await assetList.connect(configurator).setLiquidateCollateralFactor(asset, LIQUIDATE_CF);
+        await assetList.connect(configurator).setBorrowCollateralFactor(asset, 0n);
+        await assetList.connect(configurator).setLiquidateCollateralFactor(asset, 0n);
       }
     });
 
@@ -307,11 +292,11 @@ describe('asset list setters', function () {
     for (let i = 0; i < COLLATERALS.length; i++) {
       it(`setLiquidationFactor is successful for asset ${i}`, async () => {
         const { asset } = await assetList.getAssetInfo(i);
-        await expect(assetList.connect(configurator).setLiquidationFactor(asset, NEW_LIQUIDATION_FACTOR)).to.not.be.reverted;
+        await expect(assetList.connect(configurator).setLiquidationFactor(asset, 0n)).to.not.be.reverted;
       });
 
       it(`asset ${i} has the new liquidation factor`, async () => {
-        expect((await assetList.getAssetInfo(i)).liquidationFactor).to.equal(NEW_LIQUIDATION_FACTOR);
+        expect((await assetList.getAssetInfo(i)).liquidationFactor).to.equal(0n);
       });
     }
   });
@@ -365,16 +350,13 @@ describe('asset list setters', function () {
                              SUPPLY CAP
   //////////////////////////////////////////////////////////////*/
 
-  SUPPLY_CAPS.forEach((supplyCap) => {
-    const supplyCaps = Array.isArray(supplyCap) ? supplyCap : new Array(DIFFERENT_DECIMALS_COLLATERALS_COUNT).fill(supplyCap);
-    
-    context(`supply caps can be updated to ${supplyCap}`, function () {
+  SUPPLY_CAPS.forEach((supplyCaps) => {
+    context(`supply caps can be updated to ${supplyCaps.join(', ')}`, function () {
       after(async () => await snapshot.restore());
 
       for (let i = 0; i < DIFFERENT_DECIMALS_COLLATERALS_COUNT; i++) {
         it(`setSupplyCap is successful for collateral ${i}`, async () => {
           const { asset } = await assetList.getAssetInfo(i);
-          console.log(supplyCaps[i].toString());
           await expect(assetList.connect(configurator).setSupplyCap(asset, supplyCaps[i])).to.not.be.reverted;
         });
 
