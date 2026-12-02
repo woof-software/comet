@@ -34,13 +34,11 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
 
     uint64 internal constant FACTOR_SCALE = 1e18;
     uint8 internal constant PRICE_FEED_DECIMALS = 8;
-    uint256 internal constant TARGET_HF = 1.05e18;
 
     uint256 internal constant BASE_BORROW_MIN_USD = 350;
     uint256 internal constant BASE_BORROW_MIN = BASE_BORROW_MIN_USD * 1e6;
 
     // dex settings
-    uint16 internal constant INCENTIVE_BPS = 500;
     uint16 internal constant DEX_SLIPPAGE_BPS = 500;
     address internal constant DEX_ROUTER = 0x111111125421cA6dc452d289314280a0f8842A65;
 
@@ -54,7 +52,6 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
     address internal pauseGuardian = makeAddr("pauseGuardian");
     /// Liquidation module roles. Kept apart from the DAO, which already holds the pauser role.
     address internal multisig = makeAddr("multisig");
-    address internal executor = makeAddr("executor");
     address internal pauser = makeAddr("pauser");
     // Users
     address internal alice = makeAddr("alice");
@@ -89,7 +86,6 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
     /// Collateral in market order: `collaterals[i]` is the asset at Comet asset index `i`.
     FaucetToken[] internal collaterals;
     SimplePriceFeed[] internal collateralPriceFeeds;
-    /// Set to the WETH mock, which the DEX adapter treats as native ETH.
     address internal weth;
 
     /**
