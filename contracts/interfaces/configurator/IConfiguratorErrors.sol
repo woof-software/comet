@@ -24,6 +24,9 @@ interface IConfiguratorErrors {
     /// @dev The asset is not in the asset configs of the Comet proxy
     error AssetDoesNotExist();
 
+    /// @dev The asset is the base token of the Comet proxy, which can't also be a collateral
+    error BaseTokenAsCollateral();
+
     /// @dev The address is the zero address
     error InvalidAddress();
 

@@ -272,6 +272,18 @@ describe('configurator', function () {
         await expect(configuratorProxy.connect(governor).setConfiguration(ZERO_ADDRESS, newConfiguration))
           .to.be.revertedWithCustomError(configurator, 'ZeroCometProxyAddress');
       });
+
+      // Assets can be added before the configuration, so the configuration can't set one of them as the base token
+      it('reverts if the base token of a new market is already one of its assets', async () => {
+        const snapshot = await takeSnapshot();
+        const newMarket = (await ethers.getSigners())[9].address;
+        const [assetConfig] = await configuratorProxy.getAssetConfigs(cometProxy.address);
+        await configuratorProxy.connect(governor).addAsset(newMarket, assetConfig);
+
+        await expect(configuratorProxy.connect(governor).setConfiguration(newMarket, { ...oldConfiguration, baseToken: assetConfig.asset }))
+          .to.be.revertedWithCustomError(configurator, 'BaseTokenAsCollateral');
+        await snapshot.restore();
+      });
     });
 
     // The configuration is set once per market, so the happy path configures a new market
@@ -2328,6 +2340,13 @@ describe('configurator', function () {
 
             await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, { ...existingAsset, asset: ZERO_ADDRESS }))
               .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
+          });
+
+          it('reverts if the asset is the base token', async () => {
+            const { baseToken } = await configuratorProxy.getConfiguration(cometProxy.address);
+
+            await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, { ...newAssetConfig, asset: baseToken }))
+              .to.be.revertedWithCustomError(configurator, 'BaseTokenAsCollateral');
           });
         });
 

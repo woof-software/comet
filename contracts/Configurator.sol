@@ -62,6 +62,13 @@ contract Configurator is ConfiguratorStorage, IConfiguratorEvents, IConfigurator
         if (oldConfiguration.assetList != address(0)) revert ConfigurationAlreadyExists();
         if (newConfiguration.assetList == address(0)) revert InvalidAddress();
 
+        // Assets can be added before the configuration, so none of them may be the base token it sets
+        AssetConfig[] storage cometAssetConfigs = assetConfigs[cometProxy];
+        uint256 numAssets = cometAssetConfigs.length;
+        for (uint256 i; i < numAssets; ++i) {
+            if (cometAssetConfigs[i].asset == newConfiguration.baseToken) revert BaseTokenAsCollateral();
+        }
+
         configuratorParams[cometProxy] = newConfiguration;
         emit SetConfiguration(cometProxy, oldConfiguration, newConfiguration);
     }
@@ -209,6 +216,7 @@ contract Configurator is ConfiguratorStorage, IConfiguratorEvents, IConfigurator
      */
     function addAsset(address cometProxy, AssetConfig calldata assetConfig) external onlyGovernor nonZeroCometProxy(cometProxy) {
         if (assetConfig.asset == address(0)) revert InvalidAddress();
+        if (assetConfig.asset == configuratorParams[cometProxy].baseToken) revert BaseTokenAsCollateral();
 
         AssetConfig[] storage cometAssetConfigs = assetConfigs[cometProxy];
         uint256 numAssets = cometAssetConfigs.length;
