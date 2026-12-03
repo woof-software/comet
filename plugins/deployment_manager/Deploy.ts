@@ -21,9 +21,8 @@ export interface DeployOpts {
   verificationStrategy?: VerificationStrategy; // strategy for verifying contracts on etherscan
 }
 /**
- * Call an async function with a given amount of retries
- * @param fn an async function that takes a signer as an argument. The function takes a signer
- * because a new instance of a signer needs to be used on each retry
+ * Retry verification or storage of its arguments after deployment
+ * @param fn the verification or cache operation to retry
  * @param retries the number of times to retry the function. Default is 7 retries
  * @param timeLimit time limit before timeout in milliseconds
  * @param wait time to wait between tries in milliseconds
@@ -35,7 +34,6 @@ async function retry(fn: () => Promise<any>, retries: number = 7, timeLimit?: nu
     if (retries === 0) throw e;
 
     console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-    await this.resetSignersPendingCounts();
 
     await new Promise(ok => setTimeout(ok, wait));
     return retry(fn, retries - 1, timeLimit, wait * 2);
