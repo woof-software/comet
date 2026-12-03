@@ -61,6 +61,7 @@ contract Configurator is ConfiguratorStorage, IConfiguratorEvents, IConfigurator
         // The configuration is set once, together with the market's asset list
         if (oldConfiguration.assetList != address(0)) revert ConfigurationAlreadyExists();
         if (newConfiguration.assetList == address(0)) revert InvalidAddress();
+        if (newConfiguration.baseToken == address(0)) revert ZeroBaseTokenAddress();
 
         // Assets can be added before the configuration, so none of them may be the base token it sets
         AssetConfig[] storage cometAssetConfigs = assetConfigs[cometProxy];

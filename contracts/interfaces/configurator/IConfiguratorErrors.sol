@@ -34,4 +34,7 @@ interface IConfiguratorErrors {
     error Unauthorized();
 
     error ZeroCometProxyAddress();
+
+    /// @dev The configuration has no base token
+    error ZeroBaseTokenAddress();
 }

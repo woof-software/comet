@@ -268,6 +268,14 @@ describe('configurator', function () {
           .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
       });
 
+      it('reverts if a new market is configured without a base token', async () => {
+        const newMarket = (await ethers.getSigners())[9].address;
+        expect((await configuratorProxy.getConfiguration(newMarket)).baseToken).to.equal(ZERO_ADDRESS);
+
+        await expect(configuratorProxy.connect(governor).setConfiguration(newMarket, { ...oldConfiguration, baseToken: ZERO_ADDRESS }))
+          .to.be.revertedWithCustomError(configurator, 'ZeroBaseTokenAddress');
+      });
+
       it('reverts if comet proxy is zero address', async () => {
         await expect(configuratorProxy.connect(governor).setConfiguration(ZERO_ADDRESS, newConfiguration))
           .to.be.revertedWithCustomError(configurator, 'ZeroCometProxyAddress');
