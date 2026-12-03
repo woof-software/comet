@@ -19,6 +19,7 @@ contract ConfiguratorIntermediateOptimism is ConfiguratorIntermediateStorageOpti
     error AlreadyInitialized();
     error AlreadyMigrated();
     error InvalidAddress();
+    error MarketNotConfigured(address cometProxy);
     error Unauthorized();
 
     /**
@@ -53,6 +54,8 @@ contract ConfiguratorIntermediateOptimism is ConfiguratorIntermediateStorageOpti
 
         for (uint256 i; i < comets.length; ++i) {
             address cometProxy = comets[i];
+            // A mistyped or zero address has no legacy configuration, so it would migrate nothing and still succeed
+            if (configuratorParams[cometProxy].baseToken == address(0)) revert MarketNotConfigured(cometProxy);
             // A second run would copy the already cleared, empty array over the migrated configs
             if (assetConfigs[cometProxy].length != 0) revert AlreadyMigrated();
 
