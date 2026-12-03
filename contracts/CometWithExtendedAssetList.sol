@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.15;
 
-import "./CometMainInterface.sol";
-import "./interfaces/IERC20NonStandard.sol";
-import "./interfaces/IPriceFeed.sol";
-import "./interfaces/IAssetListFactory.sol";
-import "./interfaces/IAssetListFactoryHolder.sol";
-import "./interfaces/IAssetList.sol";
+import { CometMainInterface } from "contracts/CometMainInterface.sol";
+import { IERC20NonStandard } from "contracts/interfaces/IERC20NonStandard.sol";
+import { IPriceFeed } from "contracts/interfaces/IPriceFeed.sol";
+import { IAssetList } from "contracts/interfaces/assetList/IAssetList.sol";
 
 /**
  * @title Compound's Comet Contract
@@ -97,21 +95,18 @@ contract CometWithExtendedAssetList is CometMainInterface {
     /// @notice The number of decimals for wrapped base token
     uint8 public override immutable decimals;
 
-    /// @notice The number of assets this contract actually supports
-    uint8 public override immutable numAssets;
+    /// @dev Borrows and withdrawals that would push utilization above this value are not allowed.
+    /// It keeps the market healthy, with no over-utilization leading to illiquidity.
+    /// It also guards the protocol reserves available for borrow: with 100% utilization borrowing
+    /// from reserves is forbidden, with 200% utilization the same amount as supply can be borrowed from reserves.
+    /// Scaled by FACTOR_SCALE
+    uint64 public override immutable maxSupportedUtilization;
 
     /// @notice Factor to divide by when accruing rewards in order to preserve 6 decimals (i.e. baseScale / 1e6)
     uint internal immutable accrualDescaleFactor;
     
-    /// @notice The address of the asset list
-    address immutable public assetList;
-
-    uint8 internal constant MAX_ASSETS_FOR_ASSET_LIST = 24;
-
-    /// @dev The protocol only supports 200% utilization on which borrows are allowed
-    /// It keeps healthy state of the market, with no over-utilization leading to illiquidity,
-    /// and keeps protocol reserves from exhaustion
-    uint256 public constant MAX_SUPPORTED_UTILIZATION = 2e18;
+    /// @notice The address of the asset list (an upgradeable proxy, so it stays the same across Comet upgrades)
+    IAssetList immutable public assetList;
 
     /**
      * @notice Construct a new protocol instance
@@ -122,7 +117,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         uint8 decimals_ = IERC20NonStandard(config.baseToken).decimals();
         if (decimals_ > MAX_BASE_DECIMALS) revert BadDecimals();
         if (config.storeFrontPriceFactor > FACTOR_SCALE) revert BadDiscount();
-        if (config.assetConfigs.length > MAX_ASSETS_FOR_ASSET_LIST) revert TooManyAssets();
+        if (config.assetList == address(0)) revert ZeroAssetList();
         if (config.baseMinForRewards == 0) revert BadMinimum();
         if (IPriceFeed(config.baseTokenPriceFeed).decimals() != PRICE_FEED_DECIMALS) revert BadDecimals();
 
@@ -147,6 +142,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
 
             baseBorrowMin = config.baseBorrowMin;
             targetReserves = config.targetReserves;
+            maxSupportedUtilization = config.maxSupportedUtilization;
         }
 
         // Set interest rate model configs
@@ -161,10 +157,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
             borrowPerSecondInterestRateBase = config.borrowPerYearInterestRateBase / SECONDS_PER_YEAR;
         }
 
-        // Set asset info
-        numAssets = uint8(config.assetConfigs.length);
-
-        assetList = IAssetListFactory(IAssetListFactoryHolder(extensionDelegate).assetListFactory()).createAssetList(config.assetConfigs);
+        // The asset list is deployed and upgraded through the Configurator, the Comet only reads it
+        assetList = IAssetList(config.assetList);
     }
 
     /**
@@ -223,26 +217,37 @@ contract CometWithExtendedAssetList is CometMainInterface {
     }
 
     /**
+     * @notice Get the number of assets this contract actually supports
+     * @dev Read from the asset list, so a newly listed asset needs no Comet upgrade
+     * @return The number of assets
+     */
+    function numAssets() override public view returns (uint8) {
+        return assetList.numAssets();
+    }
+
+    /**
+     * @notice Get the max number of assets the asset list can hold
+     * @dev Kept for backward compatibility; the cap belongs to the asset list
+     * @return The max number of assets
+     */
+    function maxAssets() override external view returns (uint8) {
+        return assetList.MAX_ASSETS();
+    }
+
+    /**
      * @notice Get the i-th asset info, according to the order they were passed in originally
      * @param i The index of the asset info to get
      * @return The asset info object
      */
     function getAssetInfo(uint8 i) override public view returns (AssetInfo memory) {
-        return IAssetList(assetList).getAssetInfo(i);
+        return assetList.getAssetInfo(i);
     }
 
     /**
      * @dev Determine index of asset that matches given address
      */
     function getAssetInfoByAddress(address asset) override public view returns (AssetInfo memory) {
-        for (uint8 i = 0; i < numAssets; ) {
-            AssetInfo memory assetInfo = getAssetInfo(i);
-            if (assetInfo.asset == asset) {
-                return assetInfo;
-            }
-            unchecked { i++; }
-        }
-        revert BadAsset();
+        return assetList.getAssetInfoByAddress(asset);
     }
 
     /**
@@ -423,7 +428,9 @@ contract CometWithExtendedAssetList is CometMainInterface {
 
         AssetInfo memory asset;
         uint256 newAmount;
-        for (uint8 i; i < numAssets; ++i) {
+        // Read once, since the number of assets is an external call to the asset list
+        uint8 numAssets_ = numAssets();
+        for (uint8 i; i < numAssets_; ++i) {
             if (isInAsset(assetsIn, i, _reserved)) {
                 if (liquidity >= 0) {
                     return true;
@@ -494,7 +501,9 @@ contract CometWithExtendedAssetList is CometMainInterface {
 
         if (principal >= 0) return (false, basePrice, assetPrices);
 
-        assetPrices = new uint256[](numAssets);
+        // Read once, since the number of assets is an external call to the asset list
+        uint8 numAssets_ = numAssets();
+        assetPrices = new uint256[](numAssets_);
         uint16 assetsIn = userBasic[account].assetsIn;
         uint8 _reserved = userBasic[account]._reserved;
         basePrice = getPrice(baseTokenPriceFeed);
@@ -506,7 +515,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
 
         AssetInfo memory asset;
         uint256 newAmount;
-        for (uint8 i; i < numAssets; ++i) {
+        for (uint8 i; i < numAssets_; ++i) {
             if (isInAsset(assetsIn, i, _reserved)) {
                 if (liquidity >= 0) return (false, basePrice, assetPrices);
 
@@ -925,6 +934,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
     /**
      * @dev Supply either collateral or base asset, depending on the asset, if operator is allowed
      * @dev Note: Specifying an `amount` of uint256.max will repay all of `dst`'s accrued base borrow balance
+     * @dev Note: A zero amount (including uint256.max resolving to zero) reverts. A zero base amount would re-derive
+     *  the principal through floor-rounded conversions and silently drop one principal unit
      */
     function supplyInternal(address from, address dst, address asset, uint amount) internal nonReentrant {
         if (isSupplyPaused()) revert Paused();
@@ -935,9 +946,11 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (amount == type(uint256).max) {
                 amount = borrowBalanceOf(dst);
             }
+            if (amount == 0) revert ZeroAmount();
             return supplyBase(from, dst, amount);
         } else {
             if (isCollateralSupplyPaused()) revert CollateralSupplyPaused();
+            if (amount == 0) revert ZeroAmount();
             return supplyCollateral(from, dst, asset, safe128(amount));
         }
     }
@@ -946,8 +959,9 @@ contract CometWithExtendedAssetList is CometMainInterface {
      * @dev Supply an amount of base asset from `from` to dst
      */
     function supplyBase(address from, address dst, uint256 amount) internal {
-        amount = doTransferIn(baseToken, from, amount);
+        // Accrue before pulling tokens in, so that no-borrow supply rate cut-off doesn't treat pulled tokens as reserves
         accrueInternal();
+        amount = doTransferIn(baseToken, from, amount);
 
         UserBasic memory dstUser = userBasic[dst];
         int104 dstPrincipal = dstUser.principal;
@@ -1052,9 +1066,11 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (amount == type(uint256).max) {
                 amount = balanceOf(src);
             }
+            if (amount == 0) revert ZeroAmount();
             return transferBase(src, dst, amount);
         } else {
             if (isCollateralTransferPaused()) revert CollateralTransferPaused();
+            if (amount == 0) revert ZeroAmount();
             return transferCollateral(src, dst, asset, safe128(amount));
         }
     }
@@ -1085,23 +1101,24 @@ contract CometWithExtendedAssetList is CometMainInterface {
         updateBasePrincipal(src, srcUser, srcPrincipalNew);
         updateBasePrincipal(dst, dstUser, dstPrincipalNew);
 
+        if (withdrawAmount > 0 && isLendersTransferPaused()) revert LendersTransferPaused();
+
         if (srcBalance < 0) {
             if (isBorrowersTransferPaused()) revert BorrowersTransferPaused();
             if (uint256(-srcBalance) < baseBorrowMin) revert BorrowTooSmall();
             if (!isBorrowCollateralized(src)) revert NotCollateralized();
-
-            /// @dev Guard against utilization being pushed above the supported ceiling via a borrow-side transferBase.
-            /// When the source account is in a borrow position, the supply credited to the destination is new
-            /// liquidity that the destination can immediately withdraw. To capture this worst case, utilization is
-            /// evaluated against total supply *excluding* the destination's newly credited amount — i.e. the supply
-            /// that would remain if the destination withdrew right away. This prevents a pattern where a borrower
-            /// transfers base to a fresh account that then withdraws, draining pool liquidity and pushing
-            /// utilization beyond MAX_SUPPORTED_UTILIZATION.
-            uint256 totalSupplyWithoutDst = presentValueSupply(baseSupplyIndex, totalSupplyBase - supplyAmount);
-            uint256 presentTotalBorrow = presentValueBorrow(baseBorrowIndex, totalBorrowBase);
-            if (totalSupplyWithoutDst > 0 && presentTotalBorrow * FACTOR_SCALE / totalSupplyWithoutDst > MAX_SUPPORTED_UTILIZATION) revert ExceedsSupportedUtilization();
         } else {
             if (isLendersTransferPaused()) revert LendersTransferPaused();
+        }
+
+        /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
+        /// At this point totals are updated, so we can check resulting utilization for both lenders and borrowers.
+        /// Cross-multiplication is used so that zero supply with outstanding borrows is also rejected.
+        if (
+            presentValueBorrow(baseBorrowIndex, totalBorrowBase) * FACTOR_SCALE >
+            maxSupportedUtilization * presentValueSupply(baseSupplyIndex, totalSupplyBase)
+        ) {
+            revert ExceedsSupportedUtilization();
         }
 
         if (withdrawAmount > 0) {
@@ -1181,9 +1198,11 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (amount == type(uint256).max) {
                 amount = balanceOf(src);
             }
+            if (amount == 0) revert ZeroAmount();
             return withdrawBase(src, to, amount);
         } else {
             if (isCollateralWithdrawPaused()) revert CollateralWithdrawPaused();
+            if (amount == 0) revert ZeroAmount();
             return withdrawCollateral(src, to, asset, safe128(amount));
         }
     }
@@ -1206,15 +1225,24 @@ contract CometWithExtendedAssetList is CometMainInterface {
 
         updateBasePrincipal(src, srcUser, srcPrincipalNew);
 
+        if (withdrawAmount > 0 && isLendersWithdrawPaused()) revert LendersWithdrawPaused();
+
         if (srcBalance < 0) {
             if (isBorrowersWithdrawPaused()) revert BorrowersWithdrawPaused();
             if (uint256(-srcBalance) < baseBorrowMin) revert BorrowTooSmall();
             if (!isBorrowCollateralized(src)) revert NotCollateralized();
-            /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
-            /// At this point totals are updated and it is a borrow case, so we can check resulting utilization
-            if (getUtilization() > MAX_SUPPORTED_UTILIZATION) revert ExceedsSupportedUtilization();
         } else {
             if (isLendersWithdrawPaused()) revert LendersWithdrawPaused();
+        }
+
+        /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
+        /// At this point totals are updated, so we can check resulting utilization for both lenders and borrowers.
+        /// Cross-multiplication is used so that zero supply with outstanding borrows is also rejected.
+        if (
+            presentValueBorrow(baseBorrowIndex, totalBorrowBase) * FACTOR_SCALE >
+            maxSupportedUtilization * presentValueSupply(baseSupplyIndex, totalSupplyBase)
+        ) {
+            revert ExceedsSupportedUtilization();
         }
 
         doTransferOut(baseToken, to, amount);
@@ -1323,7 +1351,9 @@ contract CometWithExtendedAssetList is CometMainInterface {
         address asset;
         uint128 seizeAmount;
         uint256 value;
-        for (uint8 i; i < numAssets; ) {
+        // A liquidatable account gets one price slot per asset, so the length is the number of assets
+        uint8 numAssets_ = numAssets();
+        for (uint8 i; i < numAssets_; ) {
             if (isInAsset(assetsIn, i, _reserved)) {
                 assetInfo = getAssetInfo(i);
 
