@@ -405,7 +405,7 @@ export default migration('1778758319_my_change', {
   // Build and submit the proposal (usually through govDm's governor).
   async enact(dm, govDm, artifact) { /* ... */ },
 
-  // Optional: true once governance executed it. Written automatically after a real enact.
+  // Optional: true once governance executed it. Written automatically after any enact (see 10.3).
   async enacted(dm, govDm) { return false; },
 
   // Optional: assertions run by scenarios after the proposal executes.
@@ -423,7 +423,7 @@ export default migration('1778758319_my_change', {
 
 ```bash
 npx hardhat migrate --network base --deployment usdc 1778758319_my_change --simulate           # prepare only, on a fork
-npx hardhat migrate --network base --deployment usdc 1778758319_my_change --simulate --enact   # prepare + enact on a fork
+npx hardhat migrate --network base --deployment usdc 1778758319_my_change --simulate --enact --no-enacted   # prepare + enact on a fork
 npx hardhat migrate --network base --deployment usdc 1778758319_my_change --enact              # real
 ```
 
@@ -434,7 +434,7 @@ What the task does:
 1. Builds the market DM and, if the base has an `auxiliaryBase`, the governance DM; spiders both.
 2. Loads the migration (`loadMigrations`) - **migrations whose** `enacted()` **returns true are filtered out**.
 3. `runMigration`: clears `cache/relay.json`, `cache/currentProposal.json`, `cache/bytecodes.json`; runs `prepare` (refuses to overwrite an existing artifact without `--overwrite`); runs `enact`; optionally executes on Tenderly.
-4. After a real enact, `writeEnacted` rewrites the migration file to add `enacted() { return true; }`.
+4. After **any** enact, simulated or real, `writeEnacted` rewrites the migration file to add `enacted() { return true; }`, unless `--no-enacted` is passed. `Enacted.ts` writes the file directly, so `writeCacheToDisk: false` (the `--simulate` default) does not stop it. Pass `--no-enacted` on every simulated enact, or the migration will be filtered out of the next run (step 2).
 
 
 

@@ -68,8 +68,8 @@ Each layer builds on the one below. Most flows combine several.
 | 3 | [Governance proposal](governance-simulation.md#5-step-3---the-fast-path-on-a-fork) | local fork | `fastGovernanceExecute`, scenario constraints | Does the proposal execute through the real governor and timelock? |
 | 4 | [Open on-chain proposal](governance-simulation.md#6-step-4---open-on-chain-proposals) | local fork | `ProposalConstraint` | Do live proposals, once executed, break anything? |
 | 5 | [Cross-chain relay](#7-cross-chain-relay-simulation) | local forks, both chains | `relayMessage`, `--tenderly-vnet` | Does the L1 proposal actually land and execute on the L2? |
-| 6 | [Tenderly bundle](governance-simulation.md#7-step-5---tenderly-stateless-bundle---tenderly) | Tenderly API | `migrate --enact --tenderly` | What does each step do, in a link a reviewer can open? |
-| 7 | [Tenderly Virtual TestNet](governance-simulation.md#8-step-6---tenderly-virtual-testnet---tenderly-vnet) | hosted fork | `migrate --enact --tenderly-vnet` | Same, as real transactions on a fork anyone can query afterwards. |
+| 6 | [Tenderly bundle](governance-simulation.md#7-step-5---tenderly-stateless-bundle---tenderly) | Tenderly API | `migrate --simulate --enact --tenderly` | What does each step do, in a link a reviewer can open? |
+| 7 | [Tenderly Virtual TestNet](governance-simulation.md#8-step-6---tenderly-virtual-testnet---tenderly-vnet) | hosted fork | `migrate --simulate --enact --tenderly-vnet` | Same, as real transactions on a fork anyone can query afterwards. |
 | 8 | [Forge](#8-forge-simulations) | Foundry fork | `forge test`, `forge script` | Does this Solidity-level deployment or bridge path work? |
 
 Types 3-7 are the governance family and have their own guide: **[Governance simulation](governance-simulation.md)**.
@@ -81,7 +81,7 @@ Types 3-7 are the governance family and have their own guide: **[Governance simu
 The scenario framework forks each base, shapes the world until it satisfies a scenario's requirements, runs the scenario, then reverts. Requirements are met by **constraints** - supply caps, balances, utilization, prices, pauses - each of which can solve into several worlds, so one scenario expands into many runs.
 
 ```bash
-yarn hardhat scenario --bases mainnet-usdc
+yarn hardhat scenario --bases mainnet        # base names come from hardhat.config.ts
 yarn hardhat scenario:multistream            # streams in parallel, grouped by network
 ```
 
@@ -93,7 +93,7 @@ Usage is documented in [`SCENARIO.md`](../../SCENARIO.md); the engine itself (wo
 
 ## 4. Migration simulation
 
-`migrate --simulate` runs a migration's `prepare` and, with `--enact`, its `enact` step against a fork built from the market's base spec. Nothing is written to disk unless `--overwrite` is passed, and verification drops to `lazy`.
+`migrate --simulate` runs a migration's `prepare` and, with `--enact`, its `enact` step against a fork built from the market's base spec. The Deployment Manager cache is not written unless `--overwrite` is passed, and verification drops to `lazy`. The migration file itself is still rewritten after `--enact` (it gains `enacted() { return true; }`) unless `--no-enacted` is passed.
 
 ```bash
 yarn hardhat migrate --network mainnet --deployment usdc --simulate 1712345678_my_change
@@ -102,7 +102,7 @@ yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --im
 
 `--impersonate` is what makes the enact step viable: proposing requires COMP the caller does not have. See the [Deployment Manager guide](deployment-manager.md#10-step-8---write-and-run-migrations) for the full flag set.
 
-This proves the migration's own code path only. Whether the *proposal it creates* executes is a separate question, answered by the governance family below.
+This proves the migration's own code path only: with `--enact` the proposal is submitted on the fork, but it is never voted, queued or executed. Whether the *proposal it creates* executes is a separate question, answered by the governance family below.
 
 ---
 
@@ -167,7 +167,7 @@ Easy to mistake for one:
 | You want to know | Use |
 | --- | --- |
 | Does my migration code run at all | `migrate --simulate` |
-| Does my proposal execute end to end | `migrate --enact --simulate --impersonate <whale>` |
+| Does my proposal execute end to end | `migrate --simulate --enact --impersonate <whale> --tenderly` (or `--tenderly-vnet`), or scenarios with the migration staged in git |
 | Does it break any protocol behaviour | `yarn hardhat scenario --bases <base>` with the migration staged in git |
 | Does it reach and execute on the L2 | same, on a bridged base; or `--tenderly-vnet` |
 | Can I show a reviewer the result | `--tenderly` (links per step) or `--tenderly-vnet` (queryable fork) |
@@ -185,7 +185,7 @@ Easy to mistake for one:
 | `TENDERLY_VNET_RPC_URL[_<NETWORK>]` | reusing an existing Virtual TestNet instead of creating one |
 | `DEBUG=1` | trace output from the Deployment Manager and relays |
 
-CI entry points: `run-scenarios.yaml` (scenario suite per base), `prepare-migration.yaml` and `enact-migration.yaml` (both expose `simulate`, `tenderly` and `tenderlyVnet` as workflow inputs).
+CI entry points: `run-scenarios.yaml` (scenario suite per base), `prepare-migration.yaml` (exposes `simulate`) and `enact-migration.yaml` (exposes `simulate`, `tenderly` and `tenderlyVnet`).
 
 ---
 

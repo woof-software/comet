@@ -172,7 +172,7 @@ So at 0% utilization, the supply rate is cut to 0 once the lenders' total balanc
 - From then on the supply rate is 0 and lenders' balances stop growing.
 - A borrower takes 2,000 USDC. Utilization is now above 0 and the supply rate follows the curve again.
 
-The cutoff is checked once per accrual, and the rate applies to the whole time since the last accrual. So one long accrual gap can overshoot the balance by a few wei before the rate drops to 0.
+The cutoff is checked once per accrual, against the stored index, and the full rate then applies to the whole time since the last accrual. So the overshoot is not bounded: it is roughly supply rate × total supply × the time between exhausting the reserves and the next accrual, and it grows with the length of the gap. In the example above, if nobody touches the market for 7 days after the first supply, the reserves run out after about 22 hours but interest is still credited for all 7 days: about 38 USDC owed against 5 USDC of reserves, an overshoot of about 33 USDC.
 
 <div align="right"><a href="#table-of-contents">⬆ Back to Table of Contents</a></div>
 
