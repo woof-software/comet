@@ -40,6 +40,8 @@ The list joins two halves in each answer: the asset, scale and price feed come f
 
 Each market has one AssetList proxy (`TransparentUpgradeableProxy`). Its implementation holds the immutable half of the asset configs, and its storage holds the mutable half.
 
+Each market must have its own asset list proxy.
+
 ```mermaid
 flowchart LR
     C["Comet proxy<br/>(CometWithExtendedAssetList)<br/>immutable assetList"] -- "getAssetInfo(i)" --> P["AssetList proxy<br/>storage: factors,<br/>supply caps"]

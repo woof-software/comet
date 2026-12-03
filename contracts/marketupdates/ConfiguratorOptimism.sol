@@ -64,6 +64,7 @@ contract ConfiguratorOptimism is ConfiguratorStorageOptimism, IConfiguratorEvent
     /**
      * @notice Sets the entire Configuration for a Comet proxy
      * @dev Note: Called once per market, and the market must be given its asset list proxy (not the zero address).
+     *      Each market must have its own asset list proxy.
      *      After that every param is updated through its own setter, except `baseToken`, `trackingIndexScale`
      *      and `assetList`, which never change; the list itself is changed through the asset config setters and the next deploy
      **/
