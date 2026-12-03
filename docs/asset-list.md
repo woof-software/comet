@@ -110,7 +110,7 @@ Only the Configurator can change a single asset's factors or supply cap, and onl
 | Role | Contract | What it does to the asset list |
 |---|---|---|
 | **Governor** (timelock) | Governor of the Configurator, owner of the proxy admin | Calls every Configurator setter, sets the factories, sets the list proxy once through `setConfiguration` |
-| **Market admin** (L2s with market updates, e.g. Optimism) | `ConfiguratorOptimism` and `CometProxyAdminOptimism`, through `MarketAdminPermissionChecker` | Factor and supply cap setters, `deployAndUpgradeTo`, `deployUpgradeToAndCall`, `deployAndUpgradeAssetListTo`. Not `addAsset` or `updateAssetPriceFeed` |
+| **Market admin** (L2s with market updates, e.g. Optimism) | `ConfiguratorOptimism` and `CometProxyAdminOptimism`, through `MarketAdminPermissionChecker` | Factor and supply cap setters, `deployAndUpgradeTo`, `deployUpgradeToAndCall`, `deployAndUpgradeAssetListTo`. Not `addAsset` or `updateAssetPriceFeed`. Trusted: the deploy functions take any `configuratorProxy`, so it can install any implementation on any proxy this admin owns |
 | **Configurator** | `Configurator` / `ConfiguratorOptimism` | The only caller the list's `onlyConfigurator` allows. Keeps the full `AssetConfig[]` of each market as the source of truth |
 | **Proxy admin** | `CometProxyAdmin` | Admin of both the Comet proxy and the AssetList proxy. Upgrades the list when `deployAssetList` returns a new implementation, calling the list's `setAssetConfigs` (`onlyProxyAdmin`) in the same `upgradeAndCall` |
 | **Asset list factory** | `AssetListFactory` | Deploys a new implementation from the immutable configs. No access control |
