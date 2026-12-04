@@ -7,7 +7,8 @@ import { CometContext, scenario } from './context/CometContext';
 import { expectRevertCustom, getExpectedBaseBalance, isTriviallySourceable, isValidAssetIndex } from './utils';
 import { expect } from 'chai';
 import { constants, ethers, Signature } from 'ethers';
-import CometActor, { types as AUTHORIZATION_TYPES } from './context/CometActor';
+import CometActor, { AuthorizationParams, types as AUTHORIZATION_TYPES } from './context/CometActor';
+import { World } from '../plugins/scenario';
 import { getConfigForScenario } from './utils/scenarioHelper';
 
 // Signs an Authorization with the real domain except for the fields in `domainOverride`.
@@ -16,7 +17,7 @@ import { getConfigForScenario } from './utils/scenarioHelper';
 async function signAuthorizationWithDomain(
   context: CometContext,
   owner: CometActor,
-  { manager, isAllowed, nonce, expiry, chainId },
+  { manager, isAllowed, nonce, expiry, chainId }: AuthorizationParams,
   domainOverride: { name?: string, version?: string, verifyingContract?: string }
 ): Promise<Signature> {
   const comet = await context.getComet();
@@ -37,7 +38,7 @@ async function authorizeManagerBySig(
   context: CometContext,
   owner: CometActor,
   manager: CometActor,
-  world
+  world: World
 ): Promise<void> {
   const comet = await context.getComet();
 

@@ -2,7 +2,7 @@ import { DeploymentManager } from '../../plugins/deployment_manager';
 import { applyL1ToL2Alias, impersonateAddress, setNextBaseFeeToZero, setNextBlockTimestamp } from './hreUtils';
 import { Log } from '@ethersproject/abstract-provider';
 import { OpenBridgedProposal } from '../context/Gov';
-import { BigNumber, ethers } from 'ethers';
+import { BigNumber, ContractReceipt, ethers } from 'ethers';
 import { isTenderlyLog } from './tenderlyVnet';
 
 /*
@@ -75,7 +75,7 @@ export default async function relayScrollMessage(
       applyL1ToL2Alias(scrollMessenger.address)
     );
 
-    let relayMessageTxn;
+    let relayMessageTxn: ContractReceipt;
     if (tenderlyLogs) {
       const callData = l2Messenger.interface.encodeFunctionData('relayMessage', [sender, target, value, messageNonce, message]);
       bridgeDeploymentManager.stashRelayMessage(

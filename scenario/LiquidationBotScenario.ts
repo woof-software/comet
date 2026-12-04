@@ -8,6 +8,9 @@ import { getPoolConfig, flashLoanPools } from '../scripts/liquidation_bot/liquid
 import { getConfigForScenario } from './utils/scenarioHelper';
 import { ADDRESSES } from '../src/addresses';
 
+// By network, then deployment
+type ByDeployment<T> = { [network: string]: { [deployment: string]: T } };
+
 interface LiquidationAddresses {
   balancerVault: string;
   uniswapRouter: string;
@@ -72,7 +75,7 @@ async function borrowCapacityForAsset(comet: CometInterface, actor: CometActor, 
 
 // Filters out assets on networks that cannot be liquidated by the open-source liquidation bot
 async function canBeLiquidatedByBot(ctx: CometContext, assetNum: number): Promise<boolean> {
-  const unsupportedAssets = {
+  const unsupportedAssets: { [symbol: string]: { network: string, deployments: string[] } } = {
     // Reason: Most liquidity lives in MATICX / MATIC pools, which the liquidation bot cannot use if the base asset is not MATIC
     MaticX: {
       network: 'polygon',
@@ -92,7 +95,7 @@ async function canBeLiquidatedByBot(ctx: CometContext, assetNum: number): Promis
 }
 
 for (let i = 0; i < MAX_ASSETS; i++) {
-  const baseTokenBalances = {
+  const baseTokenBalances: ByDeployment<number> = {
     mainnet: {
       usdc: 2250000,
       weth: 20
@@ -106,7 +109,7 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       usdt: 10000000
     }
   };
-  const assetAmounts = {
+  const assetAmounts: ByDeployment<string[]> = {
     mainnet: {
       usdc: [
         // COMP
@@ -274,7 +277,7 @@ for (let i = 0; i < MAX_ASSETS; i++) {
 }
 
 for (let i = 0; i < MAX_ASSETS; i++) {
-  const baseTokenBalances = {
+  const baseTokenBalances: ByDeployment<number> = {
     mainnet: {
       usdc: 2250000,
       weth: 5000
@@ -288,7 +291,7 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       usdt: 10000000
     }
   };
-  const assetAmounts = {
+  const assetAmounts: ByDeployment<string[]> = {
     mainnet: {
       usdc: [
         // COMP
@@ -356,7 +359,7 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       ]
     }
   };
-  const maxAmountsToPurchase = {
+  const maxAmountsToPurchase: ByDeployment<bigint[]> = {
     mainnet: {
       usdc: [
         // COMP
@@ -751,7 +754,7 @@ scenario(
 );
 
 {
-  const baseTokenBalances = {
+  const baseTokenBalances: ByDeployment<number> = {
     mainnet: {
       usdc: 2250000,
       weth: 20,
@@ -759,7 +762,7 @@ scenario(
       usds: 225000,
     },
   };
-  const assetAmounts = {
+  const assetAmounts: ByDeployment<string> = {
     mainnet: {
       usdc: ' == 5000', // COMP
       weth: ' == 3400', // CB_ETH

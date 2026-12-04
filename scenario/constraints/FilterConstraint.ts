@@ -1,10 +1,10 @@
 import { expect } from 'chai';
-import { Constraint, World } from '../../plugins/scenario';
+import { Constraint, Solutions, World } from '../../plugins/scenario';
 import { CometContext } from '../context/CometContext';
 import { Requirements } from './Requirements';
 
 export class FilterConstraint<T extends CometContext, R extends Requirements> implements Constraint<T, R> {
-  async solve(requirements: R, context: T) {
+  async solve(requirements: R, context: T): Promise<Solutions<T>> {
     const filterFn = requirements.filter;
     if (!filterFn) {
       return null;

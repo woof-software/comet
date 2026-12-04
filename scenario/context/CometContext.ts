@@ -85,7 +85,8 @@ export class CometContext {
     const fauceteer = await this.getFauceteer();
     if (fauceteer)
       whales.push(fauceteer.address);
-    return whales.concat(WHALES[this.world.base.network] || []);
+    const whalesByNetwork: Record<string, string[]> = WHALES;
+    return whales.concat(whalesByNetwork[this.world.base.network] || []);
   }
 
   async getProposer(): Promise<SignerWithAddress> {
@@ -173,7 +174,8 @@ export class CometContext {
 
     const newPriceFeeds: Record<string, string> = {};
     for (const assetAddress in newPrices) {
-      const assetName = this.getAssetByAddress(assetAddress)[0];
+      const asset = this.getAssetByAddress(assetAddress);
+      const assetName = Object.keys(this.assets).find(symbol => this.assets[symbol] === asset);
       const priceFeed = await this.world.deploymentManager.deploy(
         `${assetName}:priceFeed`,
         'test/SimplePriceFeed.sol',

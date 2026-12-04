@@ -26,7 +26,7 @@ export class TokenBalanceConstraint<T extends CometContext, R extends Requiremen
       assetsByActor = await assetsByActor(initialContext);
     }
     if (assetsByActor) {
-      const actorsByAsset = Object.entries(assetsByActor).reduce((a, [actor, assets]) => {
+      const actorsByAsset = Object.entries(assetsByActor).reduce<Record<string, Record<string, ComparativeAmount>>>((a, [actor, assets]) => {
         return Object.entries(assets).reduce((a, [asset, rawAmount]) => {
           const v = a[asset] || {};
           a[asset] = { [actor]: parseAmount(rawAmount), ...v };
@@ -65,7 +65,10 @@ export class TokenBalanceConstraint<T extends CometContext, R extends Requiremen
   }
 
   async check(requirements: R, context: T) {
-    const assetsByActor = requirements.tokenBalances;
+    let assetsByActor = requirements.tokenBalances;
+    if (typeof assetsByActor === 'function') {
+      assetsByActor = await assetsByActor(context);
+    }
     if (assetsByActor) {
       for (const [actorName, assets] of Object.entries(assetsByActor)) {
         for (const [assetName, rawAmount] of Object.entries(assets)) {

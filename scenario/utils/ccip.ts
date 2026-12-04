@@ -1,9 +1,10 @@
 import { Contract } from 'ethers';
+import { JsonFragment } from '@ethersproject/abi';
 import { DeploymentManager } from '../../plugins/deployment_manager';
 import { ADDRESSES, networkAddresses } from '../../src/addresses';
 
 // Tokens whose CCIP prices are refreshed on each network
-const CCIP_TOKENS = {
+const CCIP_TOKENS: { [network: string]: string[] } = {
   mainnet: [ADDRESSES.mainnet.assets.WETH, ADDRESSES.mainnet.assets.LINK, ADDRESSES.mainnet.assets.GHO],
   ronin: [ADDRESSES.ronin.assets.WETH, ADDRESSES.ronin.assets.WRON, ADDRESSES.ronin.assets.LINK],
 };
@@ -23,7 +24,7 @@ export async function updateCCIPStats(
     console.log(`No CCIP config for network ${dm.network}, skipping CCIP stats update.`);
     return;
   }
-  const abi = [
+  const abi: JsonFragment[] = [
     {
       inputs: [
         {
