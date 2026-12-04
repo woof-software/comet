@@ -27,7 +27,7 @@ async function main() {
   console.log('Finished!');
 }
 
-async function seedAccount(dm, address) {
+async function seedAccount(dm: DeploymentManager, address: string) {
   const WHALE_TO_STEAL_FROM = '0xfffbcd322ceace527c8ec6da8de2461c6d9d4e6e';
   const account = await impersonateAddress(dm, WHALE_TO_STEAL_FROM);
 
@@ -47,7 +47,7 @@ async function seedAccount(dm, address) {
   console.log('matic', await usdc.balanceOf(address), await matic.balanceOf(address));
 }
 
-async function executeCrossChainProposalActions(dm) {
+async function executeCrossChainProposalActions(dm: DeploymentManager) {
   const { comet, cometAdmin, configurator } = await dm.getContracts();
   const configuration = await getConfigurationStruct(dm);
 
