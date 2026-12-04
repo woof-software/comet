@@ -1,4 +1,4 @@
-import { expect, exp, makeProtocol, ONE } from './helpers';
+import { AssetsOpts, expect, exp, makeProtocol, ONE, Protocol } from './helpers';
 import { ethers } from 'hardhat';
 import {
   SimplePriceFeed__factory,
@@ -40,8 +40,8 @@ describe('asset info', function () {
   });
 
   it('reverts if too many assets are passed', async () => {
-    let priceFeeds = {};
-    const assets = {
+    const priceFeeds: Protocol['priceFeeds'] = {};
+    const assets: AssetsOpts = {
       USDC: {},
       ASSET1: {},
       ASSET2: {},
@@ -79,7 +79,7 @@ describe('asset info', function () {
       priceFeeds[asset] = priceFeed;
     }
     const FaucetFactory = (await ethers.getContractFactory('FaucetToken')) as FaucetToken__factory;
-    const tokens = {};
+    const tokens: Protocol['tokens'] = {};
     for (const symbol in assets) {
       const config = assets[symbol];
       const decimals = config.decimals || 18;

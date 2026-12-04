@@ -1,5 +1,5 @@
 import { ethers, event, expect, wait } from './../helpers';
-import { utils } from 'ethers';
+import { BigNumberish, BytesLike, utils } from 'ethers';
 import {
   BaseBridgeReceiverHarness__factory,
   Timelock__factory
@@ -51,7 +51,14 @@ async function makeBridgeReceiver({ initialize } = { initialize: true }) {
   };
 }
 
-export function encodeBridgeReceiverCalldata({ targets, values, signatures, calldatas }) {
+export interface BridgeReceiverProposal {
+  targets: string[];
+  values: BigNumberish[];
+  signatures: string[];
+  calldatas: BytesLike[];
+}
+
+export function encodeBridgeReceiverCalldata({ targets, values, signatures, calldatas }: BridgeReceiverProposal) {
   return utils.defaultAbiCoder.encode(BRIDGE_RECEIVER_CALLDATA_ABI, [targets, values, signatures, calldatas]);
 }
 

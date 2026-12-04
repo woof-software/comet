@@ -7,15 +7,15 @@ describe.skip('Liquidation Bot', function () {
   after(resetHardhatNetwork);
 
   describe('liquidateUnderwaterBorrowers', function () {
-    const assetAmounts = {
-      'comp': exp(120, 18),
-      'link': exp(200, 18), // XXX small amount; increase transfer to user
-      'uni': exp(200, 18), // XXX small amount; increase transfer to user
-      'wbtc': exp(1, 8),
-      'weth': exp(200, 18)
-    };
+    const assetAmounts = [
+      ['comp', exp(120, 18)],
+      ['link', exp(200, 18)], // XXX small amount; increase transfer to user
+      ['uni', exp(200, 18)], // XXX small amount; increase transfer to user
+      ['wbtc', exp(1, 8)],
+      ['weth', exp(200, 18)],
+    ] as const;
 
-    for (const k in assetAmounts) {
+    for (const [k, supplyAmount] of assetAmounts) {
       it(`liquidates an underwater borrower of ${k}`, async function() {
         const {
           comet,
@@ -27,7 +27,6 @@ describe.skip('Liquidation Bot', function () {
 
         const { usdc } = assets;
         const asset = assets[k];
-        const supplyAmount = assetAmounts[k];
 
         // transfer USDC to comet, so it has money to pay out withdraw to underwater user
         await usdc.connect(usdcWhale).transfer(comet.address, exp(300, 6));

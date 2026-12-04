@@ -1,9 +1,10 @@
+import { BigNumberish } from 'ethers';
 import { ethers, exp, expect, getBlock } from '../helpers';
 import {
   ConstantPriceFeed__factory
 } from '../../build/types';
 
-export async function makeConstantPriceFeed({ decimals, constantPrice }) {
+export async function makeConstantPriceFeed({ decimals, constantPrice }: { decimals: BigNumberish, constantPrice: BigNumberish }) {
   const constantPriceFeedFactory = (await ethers.getContractFactory('ConstantPriceFeed')) as ConstantPriceFeed__factory;
   const constantPriceFeed = await constantPriceFeedFactory.deploy(decimals, constantPrice);
   await constantPriceFeed.deployed();
