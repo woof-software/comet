@@ -3,6 +3,7 @@ import { Migration, loadMigrations } from '../../plugins/deployment_manager/Migr
 import { writeEnacted } from '../../plugins/deployment_manager/Enacted';
 import { HardhatRuntimeEnvironment, HardhatConfig } from 'hardhat/types';
 import { DeploymentManager, VerifyArgs } from '../../plugins/deployment_manager';
+import type { DeploySpec } from '../../src/deploy';
 import { impersonateAddress } from '../../scenario/utils/hreUtils';
 import hreForBase, { migrationStarted} from '../../plugins/scenario/utils/hreForBase';
 
@@ -106,7 +107,7 @@ task('deploy', 'Deploys market')
       // Don't run the deploy script
     } else {
       try {
-        const overrides = undefined; // TODO: pass through cli args
+        const overrides: DeploySpec | undefined = undefined; // TODO: pass through cli args
         const delta = await dm.runDeployScript(overrides ?? { allMissing: true });
         console.log(`[${tag}] Deployed ${dm.counter} contracts, spent ${dm.spent} Ξ`);
         console.log(`[${tag}]\n${dm.diffDelta(delta)}`);
@@ -318,7 +319,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
         // Don't run the deploy script
       } else {
         try {
-          const overrides = undefined; // TODO: pass through cli args
+          const overrides: DeploySpec | undefined = undefined; // TODO: pass through cli args
           const delta = await dm.runDeployScript(overrides ?? { allMissing: true });
           console.log(`[${tag}] Deployed ${dm.counter} contracts, spent ${dm.spent} Ξ`);
           console.log(`[${tag}]\n${dm.diffDelta(delta)}`);

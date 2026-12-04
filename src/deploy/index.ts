@@ -291,19 +291,19 @@ export async function calldata(req: Promise<PopulatedTransaction>): Promise<stri
 }
 
 export async function testnetProposal(actions: ProposalAction[], description: string): Promise<TestnetProposal> {
-  const targets = [],
-    values = [],
-    signatures = [],
-    calldatas = [];
+  const targets: string[] = [],
+    values: BigNumberish[] = [],
+    signatures: string[] = [],
+    calldatas: string[] = [];
   for (const action of actions) {
-    if (action['contract']) {
-      const { contract, value, signature, args } = action as ContractAction;
+    if ('contract' in action) {
+      const { contract, value, signature, args } = action;
       targets.push(contract.address);
       values.push(value ?? 0);
       signatures.push(signature);
       calldatas.push(await calldata(contract.populateTransaction[signature](...args)));
     } else {
-      const { target, value, signature, calldata } = action as TargetAction;
+      const { target, value, signature, calldata } = action;
       targets.push(target);
       values.push(value ?? 0);
       signatures.push(signature);
@@ -326,7 +326,7 @@ export async function proposal(
 
   for (const action of actions) {
     if ('contract' in action) {
-      const { contract, value, signature, args } = action as ContractAction;
+      const { contract, value, signature, args } = action;
       targets.push(contract.address);
       values.push(value ?? 0);
       calldatas.push(
@@ -337,7 +337,7 @@ export async function proposal(
       );
       signatures.push('');
     } else {
-      const { target, value, signature, calldata: cd } = action as TargetAction;
+      const { target, value, signature, calldata: cd } = action;
       targets.push(target);
       values.push(value ?? 0);
       calldatas.push(signature ? utils.id(signature).slice(0, 10) + cd.slice(2) : cd);
