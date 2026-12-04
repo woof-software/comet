@@ -1,4 +1,4 @@
-import { ethers, exp, expect, makeProtocol, ONE } from './helpers';
+import { ethers, exp, expect, makeProtocol, ONE, Protocol } from './helpers';
 import {
   AssetListFactory__factory,
   CometExtAssetList__factory,
@@ -39,8 +39,8 @@ describe('constructor', function () {
       }
     };
     const FaucetFactory = (await ethers.getContractFactory('FaucetToken')) as FaucetToken__factory;
-    const tokens = {};
-    for (const symbol in assets) {
+    const tokens: Protocol['tokens'] = {};
+    for (const symbol of ['USDC', 'EVIL'] as const) {
       const config = assets[symbol];
       const decimals = config.decimals;
       const token = (tokens[symbol] = await FaucetFactory.deploy(1e6, symbol, decimals, symbol));
@@ -48,7 +48,7 @@ describe('constructor', function () {
     }
 
     // price feeds
-    let priceFeeds = {};
+    const priceFeeds: Protocol['priceFeeds'] = {};
     const PriceFeedFactory = (await ethers.getContractFactory('SimplePriceFeed')) as SimplePriceFeed__factory;
     for (const asset in assets) {
       const priceFeed = await PriceFeedFactory.deploy(exp(1, 8), 8);

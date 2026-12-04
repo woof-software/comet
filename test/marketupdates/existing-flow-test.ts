@@ -6,6 +6,7 @@ import {
   TransparentUpgradeableProxy__factory
 } from '../../build/types';
 import { ethers, event, expect, makeConfigurator, wait } from './../helpers';
+import { LogDescription } from 'ethers/lib/utils';
 
 describe('configurator', function() {
   it("Ensure - timelock's admin is set as Governor - Add two(access and not access) test for it.", async () => {
@@ -129,7 +130,7 @@ describe('configurator', function() {
         ['deployAndUpgradeTo(address,address)'],
         [deployAndUpgradeToCalldata]
       )
-    )) as any;
+    ));
 
     const abi = [
       'event CometDeployed(address indexed cometProxy, address indexed newComet)',
@@ -138,7 +139,7 @@ describe('configurator', function() {
 
     // Initialize the contract interface
     const iface = new ethers.utils.Interface(abi);
-    const events = [];
+    const events: LogDescription[] = [];
 
     txn.receipt.events.forEach(event => {
       try {
@@ -313,7 +314,7 @@ describe('configurator', function() {
           [updateAssetSupplyCapCalldata, deployAndUpgradeToCalldata],
           "Proposal to update Comet's governor"
         )
-    )) as any;
+    ));
 
     const proposalId = proposeTx.receipt.events[0].args.id.toNumber();
 
