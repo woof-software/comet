@@ -1,5 +1,6 @@
 import nock from 'nock';
 import { expect } from 'chai';
+import { loadEtherscanContract } from '../../import/import';
 
 import { Cache } from '../Cache';
 import { getBuildFile, storeBuildFile } from '../ContractMap';
@@ -113,6 +114,58 @@ describe('Import', () => {
       0
     );
     expect(importResult).to.eql(fiatTokenBuildFile);
+  });
+
+  it('shares retry budget across Blockscout and Sourcify source reads', async () => {
+    const address = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+    const blockscout = nock('https://explorer.roninchain.com')
+      .get('/api').query({ module: 'contract', action: 'getsourcecode', address }).reply(429)
+      .get('/api').query({ module: 'contract', action: 'getsourcecode', address }).reply(200, {
+        status: '1', result: [{ ABI: '' }],
+      });
+    const sourcify = nock('https://sourcify.dev')
+      .get(`/server/v2/contract/2020/${address}`).query(true).reply(503);
+
+    let responseStatus: number | undefined;
+    try {
+      await importContract('ronin', address, 1, 0);
+    } catch (error) {
+      responseStatus = error.response?.status;
+    }
+
+    expect(responseStatus).to.equal(503);
+    expect(blockscout.isDone()).to.equal(true);
+    expect(sourcify.isDone()).to.equal(true);
+  });
+
+  it('rotates Etherscan keys on throttling and keeps successful metadata when a later read fails', async () => {
+    const address = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+    const primary = process.env.ETHERSCAN_KEY;
+    const alternate = process.env.ETHERSCAN_KEY_FOR_POLYGON;
+    process.env.ETHERSCAN_KEY = 'test-primary';
+    process.env.ETHERSCAN_KEY_FOR_POLYGON = 'test-alternate';
+
+    const params = { chainid: '1', module: 'contract', action: 'getsourcecode', address };
+    const api = nock('https://api.etherscan.io')
+      .get('/v2/api').query({ ...params, apikey: 'test-primary' }).reply(200, {
+        status: '0', message: 'NOTOK', result: 'Max rate limit reached',
+      })
+      .get('/v2/api').query({ ...params, apikey: 'test-alternate' }).reply(200, apiTestResult);
+    const page = nock('https://etherscan.io')
+      .get(`/address/${address}`).reply(503)
+      .get(`/address/${address}`).reply(200, "<div id='verifiedbytecode2'>6000</div>");
+
+    try {
+      const build = await loadEtherscanContract('mainnet', address, { retries: 2, baseDelayMs: 0 });
+      expect(build.contracts['contracts/FiatTokenProxy.sol:FiatTokenProxy'].bin).to.equal('6000');
+      expect(api.isDone()).to.equal(true);
+      expect(page.isDone()).to.equal(true);
+    } finally {
+      if (primary === undefined) delete process.env.ETHERSCAN_KEY;
+      else process.env.ETHERSCAN_KEY = primary;
+      if (alternate === undefined) delete process.env.ETHERSCAN_KEY_FOR_POLYGON;
+      else process.env.ETHERSCAN_KEY_FOR_POLYGON = alternate;
+    }
   });
 
   it('loads from cache', async () => {

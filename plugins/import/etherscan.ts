@@ -38,7 +38,7 @@ export function getEtherscanUrl(network: string): string {
   return `https://${host}`;
 }
 
-export function getEtherscanApiKey(network: string, i?: number): string {
+export function getEtherscanApiKey(network: string, i = 0): string {
   // Primary key for each network
   const primaryKeys = {
     mainnet: process.env.ETHERSCAN_KEY,
@@ -51,41 +51,24 @@ export function getEtherscanApiKey(network: string, i?: number): string {
     linea: process.env.ETHERSCAN_KEY_FOR_LINEA,
   };
 
-  // All available keys for rotation (after primary)
-  const allKeys = [
+  const keys = [...new Set([
+    primaryKeys[network],
     process.env.ETHERSCAN_KEY,
     process.env.ETHERSCAN_KEY_FOR_POLYGON,
     process.env.ETHERSCAN_KEY_FOR_ARBITRUM,
     process.env.ETHERSCAN_KEY_FOR_BASE,
     process.env.ETHERSCAN_KEY_FOR_OPTIMISM,
     process.env.ETHERSCAN_KEY_FOR_LINEA
-  ].filter(key => key !== undefined && key !== '');
+  ].filter(Boolean))];
 
-  const primaryKey = primaryKeys[network];
-  
-  if (!primaryKey && allKeys.length === 0) {
+  if (!keys.length) {
     throw new Error(`No etherscan API keys configured for network ${network}`);
   }
-
-  // If 'i' is not provided or is 0, return primary key
-  if (i === undefined || i === 0) {
-    if (!primaryKey) {
-      throw new Error(`No primary etherscan API key configured for network ${network}`);
-    }
-    return primaryKey;
-  }
-
-  // For i > 0, rotate through all available keys
-  if (allKeys.length === 0) {
-    throw new Error(`No additional etherscan API keys available for rotation`);
-  }
-
-  const keyIndex = (i - 1) % allKeys.length;
-  return allKeys[keyIndex];
+  return keys[i % keys.length];
 }
 
-export async function get(url, data) {
-  const res = (await axios.get(url, { params: data }))['data'];
+export async function get(url, data, signal?: AbortSignal) {
+  const res = (await axios.get(url, { params: data, signal }))['data'];
   return res;
 }
 

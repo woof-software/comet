@@ -32,34 +32,8 @@ export async function importContract(
   retries: number = DEFAULT_RETRIES,
   retryDelay: number = DEFAULT_RETRY_DELAY
 ): Promise<BuildFile> {
-  if(blockScoutNetworks.includes(network)) {
-    try {
-      console.log(`Importing ${address} from ${network} blockscout`);
-      return (await loadContract('blockscout', network, address)) as BuildFile;
-    } catch (e) {
-      if (retries === 0 || (e.message && e.message.includes('Contract source code not verified'))) {
-        throw e;
-      }
-  
-      console.warn(`Import failed for ${network}@${address} (${e.message}), retrying in ${retryDelay / 1000}s; ${retries} retries left`);
-  
-      await new Promise(ok => setTimeout(ok, retryDelay));
-      return importContract(network, address, retries - 1, retryDelay * 2 > 10000 ? 10000 : retryDelay * 2);
-    }
-  }
-
-  try {
-    return (await loadContract('etherscan', network, address)) as BuildFile;
-  } catch (e) {
-    if (retries === 0 || (e.message && e.message.includes('Contract source code not verified'))) {
-      throw e;
-    }
-
-    console.warn(`Import failed for ${network}@${address} (${e.message}), retrying in ${retryDelay / 1000}s; ${retries} retries left`);
-
-    await new Promise(ok => setTimeout(ok, retryDelay));
-    return importContract(network, address, retries - 1, retryDelay * 2 > 10000 ? 10000 : retryDelay * 2);
-  }
+  const source = blockScoutNetworks.includes(network) ? 'blockscout' : 'etherscan';
+  return loadContract(source, network, address, { retries, baseDelayMs: retryDelay });
 }
 
 // Reads a contract if exists in cache, otherwise attempts to import contract by address
@@ -94,6 +68,7 @@ export async function readContract(
   } else {
     const artifact = await hre.artifacts.readArtifact(fullyQualifiedName);
     const buildInfo = await hre.artifacts.getBuildInfo(fullyQualifiedName);
+    if (!buildInfo) throw new Error(`Missing Hardhat build info for ${fullyQualifiedName}`);
     return {
       contract: artifact.contractName,
       contracts: {

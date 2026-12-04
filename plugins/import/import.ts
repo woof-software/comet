@@ -1,5 +1,35 @@
 import { get, getEtherscanApiKey, getEtherscanApiUrl, getEtherscanUrl } from './etherscan';
 import { getBlockscoutApiUrl } from './blockscout';
+import { isRateLimited, isTransientReadError, withRetry, withTimeout } from '../deployment_manager/Retry';
+
+type ImportRetryOptions = { retries: number, baseDelayMs: number };
+
+class IncompleteBlockscoutSource extends Error {}
+
+function importReads(network: string, address: string, { retries, baseDelayMs }: ImportRetryOptions) {
+  let remaining = retries;
+  return <T>(read: (signal: AbortSignal) => Promise<T>, onRateLimit?: () => void) => withRetry(
+    () => withTimeout(read, 30_000),
+    {
+      retries: remaining,
+      baseDelayMs,
+      isRetryable: error => error instanceof IncompleteBlockscoutSource || isTransientReadError(error),
+      onRetry: (error, delay) => {
+        remaining--;
+        if (isRateLimited(error)) onRateLimit?.();
+        debug(`Import read for ${network}@${address} failed. Retrying in ${delay}ms (${remaining} retries left after this one).`);
+      },
+    }
+  );
+}
+
+function explorerError(message: string): Error {
+  const error = new Error(message);
+  if (/rate limit|request throttled|too many requests/i.test(message)) {
+    return Object.assign(error, { status: 429 });
+  }
+  return error;
+}
 
 export function debug(...args: any[]) {
   if (process.env['DEBUG']) {
@@ -18,15 +48,15 @@ export function debug(...args: any[]) {
  * are temporarily moving it back into the protocol repo for easier development.
  */
 
-export async function loadContract(source: string, network: string, address: string) {
+export async function loadContract(source: string, network: string, address: string, retryOptions?: ImportRetryOptions) {
   if (address === '0x0000000000000000000000000000000000000000') {
     throw new Error(`Cannot load ${source} contract for address ${address} on network ${network}. Address invalid.`);
   }
   switch (source) {
     case 'blockscout':
-      return await loadBlockscoutContract(network, address);
+      return await loadBlockscoutContract(network, address, retryOptions);
     case 'etherscan':
-      return await loadEtherscanContract(network, address);
+      return await loadEtherscanContract(network, address, retryOptions);
     default:
       throw new Error(`Unknown source \`${source}\`, expected one of [etherscan]`);
   }
@@ -69,7 +99,7 @@ interface EtherscanData {
   constructorArgs: string;
 }
 
-async function pullFirstTransactionForContractFromBlockscout(network: string, address: string) {
+async function pullFirstTransactionForContractFromBlockscout(network: string, address: string, signal: AbortSignal) {
   const params = {
     module: 'account',
     action: 'txlist',
@@ -84,7 +114,8 @@ async function pullFirstTransactionForContractFromBlockscout(network: string, ad
   const debugUrl = `${getBlockscoutApiUrl(network)}?${paramString(params)}`;
 
   debug(`Attempting to pull Contract Creation code from first tx at ${debugUrl}`);
-  const result = await get(url, {});
+  const result = await get(url, {}, signal);
+  if (result.status === '0') throw explorerError(`Blockscout Error: ${result.message} - ${result.result}`);
 
   const contractCreationCode = result.result?.[0]?.input;
   if (!contractCreationCode) {
@@ -97,19 +128,14 @@ async function pullFirstTransactionForContractFromBlockscout(network: string, ad
 // Sourcify chain IDs for networks whose own Blockscout instance has real gaps in verification
 // coverage that Sourcify's independent verification database fills — seen repeatedly for Ronin
 // contracts verified via Sourcify but not (yet, or ever) through explorer.roninchain.com itself.
-const sourcifyChainIds: { [network: string]: number } = {
+const sourcifyChainIds: Partial<Record<string, number>> = {
   ronin: 2020,
 };
 
-async function getSourcifyApiData(network: string, address: string): Promise<EtherscanData> {
-  const chainId = sourcifyChainIds[network];
-  if (!chainId) {
-    throw new Error('Contract source code not verified');
-  }
-
+async function getSourcifyApiData(chainId: number, address: string, signal: AbortSignal): Promise<EtherscanData> {
   const result = await get(`https://sourcify.dev/server/v2/contract/${chainId}/${address}`, {
     fields: 'abi,compilation,metadata,sources',
-  });
+  }, signal);
 
   if (!result?.metadata) {
     throw new Error('Contract source code not verified');
@@ -138,45 +164,26 @@ async function getSourcifyApiData(network: string, address: string): Promise<Eth
 async function getBlockscoutApiData(
   network: string,
   address: string,
-  retries: number = 3,
-  retryDelay: number = 2000
-): Promise<EtherscanData> {
-  let apiUrl = await getBlockscoutApiUrl(network);
-
-  let result = await get(apiUrl, {
+  signal: AbortSignal
+): Promise<EtherscanData | { sourcifyChainId: number }> {
+  const result = await get(getBlockscoutApiUrl(network), {
     module: 'contract',
     action: 'getsourcecode',
     address,
-  });
+  }, signal);
 
   if (result.status !== '1') {
-    throw new Error(`Blockscout Error: ${result.message} - ${result.result}`);
+    throw explorerError(`Blockscout Error: ${result.message} - ${result.result}`);
   }
 
-  let s = <BlockscoutSource>(<unknown>result.result[0]);
+  const s = result.result?.[0] as BlockscoutSource | undefined;
+  const unverified = s?.ABI === 'Contract source code not verified';
 
-  if (s.ABI === 'Contract source code not verified') {
-    return await getSourcifyApiData(network, address);
-  }
-
-  if (!s.ABI) {
-    // For networks with a Sourcify fallback configured, an incomplete Blockscout response has
-    // consistently turned out to be permanent (Blockscout never gets it), not transient — so
-    // retrying Blockscout here just wastes up to ~14s per contract for nothing. Go straight to
-    // Sourcify instead. Networks without a Sourcify fallback keep the retry-then-fail behavior,
-    // since for those an incomplete response really has been a transient hiccup.
-    if (sourcifyChainIds[network]) {
-      return await getSourcifyApiData(network, address);
-    }
-
-    if (retries === 0) {
-      throw new Error('Contract source code not verified');
-    }
-
-    debug(`Blockscout returned an incomplete response for ${network}@${address}, retrying in ${retryDelay / 1000}s; ${retries} retries left`);
-
-    await new Promise(ok => setTimeout(ok, retryDelay));
-    return getBlockscoutApiData(network, address, retries - 1, retryDelay * 2 > 10000 ? 10000 : retryDelay * 2);
+  if (!s?.ABI || unverified) {
+    const sourcifyChainId = sourcifyChainIds[network];
+    if (sourcifyChainId !== undefined) return { sourcifyChainId };
+    if (unverified) throw new Error('Contract source code not verified');
+    throw new IncompleteBlockscoutSource('Contract source code not verified');
   }
 
   return {
@@ -193,11 +200,11 @@ async function getBlockscoutApiData(
 // Blockscout v2 returns the code that created the contract, even when a factory deployed it.
 // Don't swap this for eth_getCode: that returns the code already deployed at the address,
 // which reverts when deployed again as if it were creation code.
-async function pullContractCreationCodeFromBlockscoutV2(network: string, address: string) {
+async function pullContractCreationCodeFromBlockscoutV2(network: string, address: string, signal: AbortSignal) {
   const url = `${getBlockscoutApiUrl(network)}/v2/smart-contracts/${address}`;
 
   debug(`Attempting to pull Contract Creation code from ${url}`);
-  const result = await get(url, {});
+  const result = await get(url, {}, signal);
 
   const contractCreationCode = result?.creation_bytecode;
   if (!contractCreationCode) {
@@ -207,37 +214,29 @@ async function pullContractCreationCodeFromBlockscoutV2(network: string, address
   return contractCreationCode.slice(2);
 }
 
-async function getContractCreationCodeFromBlockscout(network: string, address: string) {
-  const strategies = [
-    pullContractCreationCodeFromBlockscoutV2,
-    pullFirstTransactionForContractFromBlockscout,
-  ];
-  let errors = [];
-  for (const strategy of strategies) {
-    try {
-      return await strategy(network, address);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
-  throw new Error(errors.join('; '));
-}
-
-export async function loadBlockscoutContract(network: string, address: string) {
-  const networkName = network;
-  const blockscoutData = await getBlockscoutApiData(networkName, address);
+export async function loadBlockscoutContract(
+  network: string, address: string, retryOptions: ImportRetryOptions = { retries: 3, baseDelayMs: 2000 }
+) {
+  const read = importReads(network, address, retryOptions);
+  const blockscout = await read(signal => getBlockscoutApiData(network, address, signal));
+  const sourceData = 'sourcifyChainId' in blockscout
+    ? await read(signal => getSourcifyApiData(blockscout.sourcifyChainId, address, signal))
+    : blockscout;
   const {
     abi,
     contract,
     compiler,
     constructorArgs
-  } = blockscoutData;
-  const { language, settings, sources } = parseSources(blockscoutData);
+  } = sourceData;
+  const { language, settings, sources } = parseSources(sourceData);
   const contractPath = Object.keys(sources)[0];
   const contractFQN = `${contractPath}:${contract}`;
 
 
-  let contractCreationCode = await getContractCreationCodeFromBlockscout(networkName, address);
+  let contractCreationCode = await firstCreationCode([
+    () => read(signal => pullContractCreationCodeFromBlockscoutV2(network, address, signal)),
+    () => read(signal => pullFirstTransactionForContractFromBlockscout(network, address, signal)),
+  ]);
 
   // Blockscout returns constructor args 0x-prefixed, creation code without the prefix
   const rawConstructorArgs = constructorArgs?.replace(/^0x/, '').toLowerCase();
@@ -277,7 +276,7 @@ export async function loadBlockscoutContract(network: string, address: string) {
   return contractBuild;
 }
 
-async function getEtherscanApiData(network: string, address: string, apiKey: string): Promise<EtherscanData> {
+async function getEtherscanApiData(network: string, address: string, apiKey: string, signal: AbortSignal): Promise<EtherscanData> {
   let apiUrl = await getEtherscanApiUrl(network);
 
   let result = await get(apiUrl, {
@@ -285,10 +284,10 @@ async function getEtherscanApiData(network: string, address: string, apiKey: str
     action: 'getsourcecode',
     address,
     apikey: apiKey,
-  });
+  }, signal);
 
   if (result.status !== '1') {
-    throw new Error(`Etherscan Error: ${result.message} - ${result.result}`);
+    throw explorerError(`Etherscan Error: ${result.message} - ${result.result}`);
   }
 
   let s = <EtherscanSource>(<unknown>result.result[0]);
@@ -313,18 +312,19 @@ async function getEtherscanApiData(network: string, address: string, apiKey: str
   };
 }
 
-async function scrapeContractCreationCodeFromEtherscanApi(network: string, address: string, i?: number) {
+async function scrapeContractCreationCodeFromEtherscanApi(network: string, address: string, apiKey: string, signal: AbortSignal) {
   const params = {
     module: 'proxy',
     action: 'eth_getCode',
     address,
-    apikey: getEtherscanApiKey(network, i)
+    apikey: apiKey
   };
   const url = `${getEtherscanApiUrl(network)}&${paramString(params)}`;
   const debugUrl = `${getEtherscanApiUrl(network)}&${paramString({ ...params, ...{ apikey: '[API_KEY]' } })}`;
 
   debug(`Attempting to pull Contract Creation code from API at ${debugUrl}`);
-  const result = await get(url, {});
+  const result = await get(url, {}, signal);
+  if (result.status === '0') throw explorerError(`Etherscan Error: ${result.message} - ${result.result}`);
   const contractCreationCode = result.result;
   if (!contractCreationCode) {
     throw new Error(`Unable to find Contract Creation code from API at ${debugUrl}`);
@@ -336,16 +336,16 @@ async function scrapeContractCreationCodeFromEtherscanApi(network: string, addre
 /**
  * @description Does not work for 0x566511a1A09561e2896F8c0fD77E8544E59bFDB0 as etherscan starts using some firewall
  */
-async function scrapeContractCreationCodeFromEtherscan(network: string, address: string) {
+async function scrapeContractCreationCodeFromEtherscan(network: string, address: string, signal: AbortSignal) {
   const url = `${getEtherscanUrl(network)}/address/${address}#code`;
   debug(`Attempting to scrape Contract Creation code at ${url}`);
-  const result = <string>await get(url, {});
+  const result = <string>await get(url, {}, signal);
   const regex = /<div id='verifiedbytecode2'>[\s\r\n]*([0-9a-fA-F]*)[\s\r\n]*<\/div>/g;
   const regexDoubleQuotes = /<div id="verifiedbytecode2">[\s\r\n]*([0-9a-fA-F]*)[\s\r\n]*<\/div>/g;
   const matches = [...result.matchAll(regex), ...result.matchAll(regexDoubleQuotes)];
   if (matches.length === 0) {
     if (result.match(/request throttled/i) || result.match(/try again later/i)) {
-      throw new Error(`Request throttled: ${url}`);
+      throw explorerError(`Request throttled: ${url}`);
     } else {
       throw new Error(`Failed to pull deployed contract code from Etherscan: ${url}`);
     }
@@ -358,7 +358,7 @@ function paramString(params: { [k: string]: string | number }) {
   return Object.entries(params).map(([k, v]) => `${k}=${v}`).join('&');
 }
 
-async function pullFirstTransactionForContractFromEtherscan(network: string, address: string, i?: number) {
+async function pullFirstTransactionForContractFromEtherscan(network: string, address: string, apiKey: string, signal: AbortSignal) {
   const params = {
     module: 'account',
     action: 'txlist',
@@ -368,14 +368,15 @@ async function pullFirstTransactionForContractFromEtherscan(network: string, add
     page: 1,
     offset: 10,
     sort: 'asc',
-    apikey: getEtherscanApiKey(network, i)
+    apikey: apiKey
   };
   const url = `${getEtherscanApiUrl(network)}&${paramString(params)}`;
   const debugUrl = `${getEtherscanApiUrl(network)}&${paramString({ ...params, ...{ apikey: '[API_KEY]' } })}`;
 
   debug(`Attempting to pull Contract Creation code from first tx at ${debugUrl}`);
-  const result = await get(url, {});
-  const contractCreationCode = result.result[0].input;
+  const result = await get(url, {}, signal);
+  if (result.status === '0') throw explorerError(`Etherscan Error: ${result.message} - ${result.result}`);
+  const contractCreationCode = result.result?.[0]?.input;
   if (!contractCreationCode) {
     throw new Error(`Unable to find Contract Creation tx at ${debugUrl}`);
   }
@@ -383,21 +384,16 @@ async function pullFirstTransactionForContractFromEtherscan(network: string, add
   return contractCreationCode.slice(2);
 }
 
-async function getContractCreationCode(network: string, address: string, i: number = 0) {
-  const strategies = [
-    (net: string, addr: string) => scrapeContractCreationCodeFromEtherscan(net, addr),
-    (net: string, addr: string) => scrapeContractCreationCodeFromEtherscanApi(net, addr, i),
-    (net: string, addr: string) => pullFirstTransactionForContractFromEtherscan(net, addr, i),
-  ];
-  let errors = [];
+async function firstCreationCode(strategies: (() => Promise<string>)[]) {
+  const errors: unknown[] = [];
   for (const strategy of strategies) {
     try {
-      return await strategy(network, address);
+      return await strategy();
     } catch (error) {
       errors.push(error);
     }
   }
-  throw new Error(errors.join('; '));
+  throw new AggregateError(errors, errors.map(error => String(error)).join(' | '));
 }
 
 function parseSources({ source, contract, optimized, optimizationRuns }: EtherscanData) {
@@ -437,68 +433,55 @@ function parseSources({ source, contract, optimized, optimizationRuns }: Ethersc
   }
 }
 
-export async function loadEtherscanContract(network: string, address: string) {
-  const networkName = network;
-  const maxRetries = 12; // Maximum number of API key rotations
-  let lastError: Error | null = null;
+export async function loadEtherscanContract(
+  network: string, address: string, retryOptions: ImportRetryOptions = { retries: 3, baseDelayMs: 2000 }
+) {
+  const read = importReads(network, address, retryOptions);
+  let keyIndex = 0;
+  const readWithKey = <T>(request: (key: string, signal: AbortSignal) => Promise<T>) => read(
+    signal => request(getEtherscanApiKey(network, keyIndex), signal),
+    () => { keyIndex++; }
+  );
+  const etherscanData = await readWithKey((key, signal) => getEtherscanApiData(network, address, key, signal));
+  const { abi, contract, compiler, constructorArgs } = etherscanData;
+  const { language, settings, sources } = parseSources(etherscanData);
+  const contractFQN = `${Object.keys(sources)[0]}:${contract}`;
 
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      const apiKey = getEtherscanApiKey(network, i);
-      const etherscanData = await getEtherscanApiData(networkName, address, apiKey);
-      const {
-        abi,
-        contract,
-        compiler,
-        constructorArgs
-      } = etherscanData;
-      const { language, settings, sources } = parseSources(etherscanData);
-      const contractPath = Object.keys(sources)[0];
-      const contractFQN = `${contractPath}:${contract}`;
-
-      let contractCreationCode = await getContractCreationCode(networkName, address, i);
-      if (contractCreationCode.endsWith(constructorArgs) && constructorArgs.length > 0) {
-        contractCreationCode = contractCreationCode.slice(0, -constructorArgs.length);
-      }
-
-      const encodedABI = JSON.stringify(abi);
-      const contractBuild = {
-        contract,
-        contracts: {
-          [contractFQN]: {
-            network,
-            address,
-            name: contract,
-            abi: encodedABI,
-            bin: contractCreationCode,
-            constructorArgs,
-            metadata: JSON.stringify({
-              compiler: {
-                version: compiler,
-              },
-              language,
-              output: {
-                abi: encodedABI,
-              },
-              devdoc: {},
-              sources,
-              settings,
-              version: 1,
-            }),
-          },
-        },
-        version: compiler,
-      };
-
-      return contractBuild;
-    } catch (error) {
-      lastError = error;
-      debug(`Attempt ${i + 1} failed for loadEtherscanContract: ${error.message}`);
-      if (i < maxRetries - 1) {
-        debug(`Retrying with next API key...`);
-      }
-    }
+  let contractCreationCode = await firstCreationCode([
+    () => read(signal => scrapeContractCreationCodeFromEtherscan(network, address, signal)),
+    () => readWithKey((key, signal) => scrapeContractCreationCodeFromEtherscanApi(network, address, key, signal)),
+    () => readWithKey((key, signal) => pullFirstTransactionForContractFromEtherscan(network, address, key, signal)),
+  ]);
+  if (constructorArgs && contractCreationCode.endsWith(constructorArgs)) {
+    contractCreationCode = contractCreationCode.slice(0, -constructorArgs.length);
   }
 
-  throw new Error(`Failed to load Etherscan contract after ${maxRetries} attempts: ${lastError?.message}`);
+  const encodedABI = JSON.stringify(abi);
+  return {
+    contract,
+    contracts: {
+      [contractFQN]: {
+        network,
+        address,
+        name: contract,
+        abi: encodedABI,
+        bin: contractCreationCode,
+        constructorArgs,
+        metadata: JSON.stringify({
+          compiler: {
+            version: compiler,
+          },
+          language,
+          output: {
+            abi: encodedABI,
+          },
+          devdoc: {},
+          sources,
+          settings,
+          version: 1,
+        }),
+      },
+    },
+    version: compiler,
+  };
 }
