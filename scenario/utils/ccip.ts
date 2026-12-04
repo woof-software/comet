@@ -1,6 +1,6 @@
 import { Contract } from 'ethers';
 import { DeploymentManager } from '../../plugins/deployment_manager';
-import { ADDRESSES } from '../../src/addresses';
+import { ADDRESSES, networkAddresses } from '../../src/addresses';
 
 // Tokens whose CCIP prices are refreshed on each network
 const CCIP_TOKENS = {
@@ -18,7 +18,7 @@ export async function updateCCIPStats(
   tenderlyLogs?: any[]
 ) {
   // The CommitStore is impersonated to push fresh prices into the PriceRegistry
-  const { CCIP_COMMIT_STORE: commitStore, CCIP_PRICE_REGISTRY: priceRegistry } = ADDRESSES[dm.network] ?? {};
+  const { CCIP_COMMIT_STORE: commitStore, CCIP_PRICE_REGISTRY: priceRegistry } = networkAddresses(dm.network) ?? {};
   if (!commitStore || !priceRegistry) {
     console.log(`No CCIP config for network ${dm.network}, skipping CCIP stats update.`);
     return;

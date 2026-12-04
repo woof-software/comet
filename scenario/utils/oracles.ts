@@ -3,7 +3,7 @@ import { DeploymentManager } from '../../plugins/deployment_manager';
 import { debug } from '../../plugins/deployment_manager/Utils';
 import { impersonateAddress, getProxyAdmin } from './hreUtils';
 import { exp } from './math';
-import { ADDRESSES } from '../../src/addresses';
+import { ADDRESSES, networkAddresses } from '../../src/addresses';
 
 // Renzo's oracle registry: maps each token to the price oracle Renzo reads it from
 interface RenzoOracle extends Contract {
@@ -45,7 +45,7 @@ export async function redeployRenzoOracle(dm: DeploymentManager) {
 }
 
 export async function mockAllRedstoneOracles(dm: DeploymentManager) {
-  const feeds = ADDRESSES[dm.network]?.REDSTONE_FEEDS;
+  const feeds = networkAddresses(dm.network)?.REDSTONE_FEEDS;
   if (!Array.isArray(feeds)) {
     debug(`No redstone feeds found for network: ${dm.network}`);
     return;

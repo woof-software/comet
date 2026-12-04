@@ -13,7 +13,7 @@ import {
   readAlias,
   readField,
 } from './RelationConfig';
-import { Address, Alias, BuildFile, TraceFn } from './Types';
+import { Address, Alias, BuildFile, LogFn } from './Types';
 import { Aliases } from './Aliases';
 import { ContractMap } from './ContractMap';
 import { Roots } from './Roots';
@@ -95,7 +95,7 @@ async function crawl(
   context: Ctx,
   aliases: Aliases,
   contracts: ContractMap,
-  trace: TraceFn
+  trace: LogFn
 ): Promise<Alias> {
   const { aliasRender, address, path } = node;
   const { template: aliasTemplate } = aliasRender;
@@ -245,14 +245,14 @@ export async function spider(
   hre: HRE,
   relations: RelationConfigMap,
   roots: Roots,
-  trace: TraceFn = debug
+  trace: LogFn = debug
 ): Promise<Spider> {
-  const context = {};
+  const context: Ctx = {};
   const aliases = new Map();
   const contracts = new Map();
 
   for (const [alias, address] of roots) {
-    const node = { aliasRender: { template: alias, i: 0 }, address, path: [] };
+    const node: DiscoverNode = { aliasRender: { template: alias, i: 0 }, address, path: [] };
     await crawl(
       cache,
       network,

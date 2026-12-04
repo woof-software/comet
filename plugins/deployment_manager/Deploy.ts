@@ -28,14 +28,13 @@ export interface DeployOpts {
  * @param timeLimit time limit before timeout in milliseconds
  * @param wait time to wait between tries in milliseconds
  */
-async function retry(fn: () => Promise<any>, retries: number = 7, timeLimit?: number, wait: number = 500) {
+async function retry(fn: () => Promise<void>, retries: number = 7, timeLimit?: number, wait: number = 500): Promise<void> {
   try {
     return await asyncCallWithTimeout(fn(), timeLimit);
   } catch (e) {
     if (retries === 0) throw e;
 
     console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-    await this.resetSignersPendingCounts();
 
     await new Promise(ok => setTimeout(ok, wait));
     return retry(fn, retries - 1, timeLimit, wait * 2);
