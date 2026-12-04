@@ -6,7 +6,6 @@ import { join, resolve } from 'path';
 import { isDeepStrictEqual } from 'util';
 import { DestinationProposal, MigrationRegistryEntry, readMigrationRegistry } from '../plugins/deployment_manager/MigrationRegistry';
 
-// P7-3 pilot. These transaction hashes are the reviewed candidates for the two historical migrations.
 // Run from the repo root with: yarn ts-node scripts/backfill-migration-registry.ts
 const deployment = resolve(__dirname, '../deployments/mainnet/usdc');
 const registryFile = join(deployment, 'migrations.json');

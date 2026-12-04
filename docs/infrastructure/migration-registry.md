@@ -11,8 +11,6 @@ and review their execution evidence manually.
 
 A missing entry or `needs-review` blocks the CLI's enact command and scenario
 runs for that migration. Verify historical migrations before assigning a status.
-Historical `enacted()` markers are retained in source files for reference. The
-CLI and scenarios use the registry, and the CLI leaves migration scripts unchanged.
 Prepare-only commands still work for migrations without a registry entry.
 
 ## Shared submission journal

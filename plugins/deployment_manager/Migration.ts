@@ -6,7 +6,7 @@ export interface Actions<T> {
   prepare: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<T>;
   enact: (dm: DeploymentManager, govDm: DeploymentManager, t: T) => Promise<void | ContractTransaction>;
   proposal?: { destinationActions: number[] };
-  /** @deprecated Historical migration metadata. Runtime status comes from migrations.json. */
+  /** @deprecated Use migrations.json to track migration status. */
   enacted?: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<boolean>;
   verify?: (dm: DeploymentManager, govDm: DeploymentManager, preMigrationBlockNumber: number) => Promise<void>;
 }

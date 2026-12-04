@@ -62,7 +62,6 @@ and `proposeTx` (a transaction hash). An `executed` entry also requires an
 
 The CLI and scenarios use the registry to select pending migrations. A missing
 entry or `needs-review` blocks enactment and scenario runs for that migration.
-For a historical migration, verify what happened before setting its status.
 Prepare-only commands can still run. The CLI records live submissions in the
 registry, and GitHub Actions uploads the updated file for review. See the
 [migration registry guide](docs/infrastructure/migration-registry.md) for setup.
