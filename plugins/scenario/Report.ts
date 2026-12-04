@@ -24,7 +24,9 @@ export type FormatConfig = {
   json?: JsonFormatOptions;
 }
 
-export function pluralize(n, singular, plural = null) {
+type Stats = { skipCount: number, testCount: number, totalTime: number, succCount: number, errCount: number };
+
+export function pluralize(n: number, singular: string, plural: string | null = null) {
   if (n === 1) {
     return `${n} ${singular}`;
   } else {
@@ -42,7 +44,7 @@ export function defaultFormat(): FormatConfig {
 }
 
 async function showReportConsole(results: Result[], _consoleOptions: ConsoleFormatOptions, _startTime: number, _endTime: number) {
-  const statsPer: object = {}, getStats = (base) => {
+  const statsPer: { [base: string]: Stats } = {}, getStats = (base: string) => {
     return statsPer[base] = statsPer[base] || {
       skipCount: 0,
       testCount: 0,

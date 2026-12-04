@@ -1,6 +1,7 @@
 import { CometContext } from '../context/CometContext';
 import CometAsset from '../context/CometAsset';
 import { max, min, exp } from './math';
+import type { AmountRequirement } from '../constraints/Requirements';
 
 export enum ComparisonOp {
   GTE,
@@ -47,7 +48,7 @@ export function getToTransferAmount(
 }
 
 // `amount` should be the unit amount of an asset instead of the gwei amount
-export function parseAmount(amount): ComparativeAmount {
+export function parseAmount(amount: AmountRequirement): ComparativeAmount {
   switch (typeof amount) {
     case 'bigint':
       return amount >= 0n
@@ -58,13 +59,13 @@ export function parseAmount(amount): ComparativeAmount {
         ? { val: amount, op: ComparisonOp.GTE }
         : { val: amount, op: ComparisonOp.LTE };
     case 'string':
-      return matchGroup(amount, {
-        GTE: />=\s*(-?\d+)/,
-        GT: />\s*(-?\d+)/,
-        LTE: /<=\s*(-?\d+)/,
-        LT: /<\s*(-?\d+)/,
-        EQ: /==\s*(-?\d+)/,
-      });
+      return matchGroup(amount, [
+        [ComparisonOp.GTE, />=\s*(-?\d+)/],
+        [ComparisonOp.GT, />\s*(-?\d+)/],
+        [ComparisonOp.LTE, /<=\s*(-?\d+)/],
+        [ComparisonOp.LT, /<\s*(-?\d+)/],
+        [ComparisonOp.EQ, /==\s*(-?\d+)/],
+      ]);
     case 'object':
       return amount;
     default:
@@ -98,10 +99,11 @@ export async function getAssetFromName(
   }
 }
 
-function matchGroup(str, patterns): ComparativeAmount {
-  for (const k in patterns) {
-    const match = patterns[k].exec(str);
-    if (match) return { val: match[1], op: ComparisonOp[k] };
+// Patterns are tried in order, so `>=` must come before `>`
+function matchGroup(str: string, patterns: [ComparisonOp, RegExp][]): ComparativeAmount {
+  for (const [op, pattern] of patterns) {
+    const match = pattern.exec(str);
+    if (match) return { val: Number(match[1]), op };
   }
   throw new Error(`No match for ${str} in ${patterns}`);
 }

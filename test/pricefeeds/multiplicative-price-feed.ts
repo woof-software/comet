@@ -1,10 +1,16 @@
+import { BigNumberish } from 'ethers';
 import { ethers, exp, expect } from '../helpers';
 import {
   SimplePriceFeed__factory,
   MultiplicativePriceFeed__factory
 } from '../../build/types';
 
-export async function makeMultiplicativePriceFeed({ priceA, priceB, decimalsA = 8, decimalsB = 8 }) {
+export async function makeMultiplicativePriceFeed({ priceA, priceB, decimalsA = 8, decimalsB = 8 }: {
+  priceA: BigNumberish;
+  priceB: BigNumberish;
+  decimalsA?: BigNumberish;
+  decimalsB?: BigNumberish;
+}) {
   const SimplePriceFeedFactory = (await ethers.getContractFactory(
     'SimplePriceFeed'
   )) as SimplePriceFeed__factory;

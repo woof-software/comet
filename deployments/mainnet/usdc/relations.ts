@@ -175,4 +175,4 @@ export default {
       }
     }
   },
-};
+} satisfies RelationConfigMap;

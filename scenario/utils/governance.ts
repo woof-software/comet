@@ -1,5 +1,5 @@
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
-import { BigNumberish, Contract, constants, utils } from 'ethers';
+import { BigNumberish, Contract, ContractReceipt, constants, utils } from 'ethers';
 import { CometContext } from '../context/CometContext';
 import { ProposalState, OpenProposal } from '../context/Gov';
 import { exp } from './math';
@@ -109,7 +109,7 @@ export async function fastGovernanceExecute(
 
   await setNextBaseFeeToZero(dm);
 
-  const proposeTxn =
+  const proposeTxn: ContractReceipt =
     dm.network === 'mainnet'
       ? await (
         await governor.connect(proposer).propose(
@@ -325,7 +325,8 @@ export async function createCrossChainProposal(
 
       const destinationChainSelector = '6916147374840168594';
 
-      const args = [
+      // (destChainSelector, (receiver, data, tokenAmounts: (token, amount)[], feeToken, extraArgs))
+      const args: [string, [string, string, [string, BigNumberish][], string, string]] = [
         destinationChainSelector,
         [
           utils.defaultAbiCoder.encode(['address'], [bridgeReceiver.address]),

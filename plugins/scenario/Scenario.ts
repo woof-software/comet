@@ -2,7 +2,7 @@ import { World } from './World';
 import { getStackFile } from './Stack';
 
 // A solution modifies a given context and world in a way that satisfies a constraint.
-export type Solution<T> = (T, World) => Promise<T | void>;
+export type Solution<T> = (context: T, world: World) => Promise<T | void>;
 export type Solutions<T> = Solution<T> | Solution<T>[] | null;
 
 // A constraint is capable of producing solutions for a world which satisfy it.
@@ -42,7 +42,14 @@ export class Scenario<T, U, R> {
   env: ScenarioEnv<T, U>;
   flags: ScenarioFlags;
 
-  constructor(name, constraints, requirements, property, env, flags) {
+  constructor(
+    name: string,
+    constraints: DynamicConstraint<T, R>[],
+    requirements: R,
+    property: Property<T, U>,
+    env: ScenarioEnv<T, U>,
+    flags: ScenarioFlags
+  ) {
     this.name = name;
     this.constraints = constraints;
     this.requirements = requirements;

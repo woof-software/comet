@@ -1,9 +1,10 @@
 import { Contract } from 'ethers';
+import { JsonFragment } from '@ethersproject/abi';
 import { DeploymentManager } from '../../plugins/deployment_manager';
-import { ADDRESSES } from '../../src/addresses';
+import { ADDRESSES, networkAddresses } from '../../src/addresses';
 
 // Tokens whose CCIP prices are refreshed on each network
-const CCIP_TOKENS = {
+const CCIP_TOKENS: { [network: string]: string[] } = {
   mainnet: [ADDRESSES.mainnet.assets.WETH, ADDRESSES.mainnet.assets.LINK, ADDRESSES.mainnet.assets.GHO],
   ronin: [ADDRESSES.ronin.assets.WETH, ADDRESSES.ronin.assets.WRON, ADDRESSES.ronin.assets.LINK],
 };
@@ -18,12 +19,12 @@ export async function updateCCIPStats(
   tenderlyLogs?: any[]
 ) {
   // The CommitStore is impersonated to push fresh prices into the PriceRegistry
-  const { CCIP_COMMIT_STORE: commitStore, CCIP_PRICE_REGISTRY: priceRegistry } = ADDRESSES[dm.network] ?? {};
+  const { CCIP_COMMIT_STORE: commitStore, CCIP_PRICE_REGISTRY: priceRegistry } = networkAddresses(dm.network) ?? {};
   if (!commitStore || !priceRegistry) {
     console.log(`No CCIP config for network ${dm.network}, skipping CCIP stats update.`);
     return;
   }
-  const abi = [
+  const abi: JsonFragment[] = [
     {
       inputs: [
         {

@@ -13,7 +13,7 @@ export class SupplyCapConstraint<T extends CometContext, R extends Requirements>
     if (supplyCaps !== undefined) {
       const solutions: Solution<T>[] = [];
       solutions.push(async function barelyMeet(context: T) {
-        const supplyAmountPerAsset = {};
+        const supplyAmountPerAsset: Record<string, bigint> = {};
         for (const [assetName, rawAmount] of Object.entries(supplyCaps)) {
           const asset = await getAssetFromName(assetName, context);
           const decimals = await asset.token.decimals();

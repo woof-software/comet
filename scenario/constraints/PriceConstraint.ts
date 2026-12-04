@@ -9,7 +9,7 @@ export class PriceConstraint<T extends CometContext, R extends Requirements> imp
     return async function (ctx: T): Promise<T> {
       const prices = requirements.prices;
       if (prices !== undefined) {
-        const assetPriceMap = {};
+        const assetPriceMap: Record<string, number> = {};
         for (const [assetAlias, price] of Object.entries(prices)) {
           const cometAsset = await getAssetFromName(assetAlias, ctx);
           assetPriceMap[cometAsset.address] = price;

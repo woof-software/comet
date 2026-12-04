@@ -3,6 +3,7 @@ import { expect } from 'chai';
 
 import {
   AliasTemplate,
+  FieldFunction,
   FieldKey,
   RelationConfigMap,
   RelationInnerConfig,
@@ -66,7 +67,7 @@ describe('RelationConfig', () => {
   });
 
   describe('getFieldKey', () => {
-    let getter = (x) => x;
+    let getter: FieldFunction = async (contract) => contract.address;
     let fieldKeyTests: FieldKeyTest[] = [
       {
         name: 'simple alias',
@@ -117,7 +118,7 @@ describe('RelationConfig', () => {
 
     let contract = {
       provider: {
-        getStorageAt: async (c, x) => {
+        getStorageAt: async (_contract: string, x: string) => {
           return `0x00000000000000000000000000000000000000000000000000000000000000${x.slice(-2)}`;
         },
       },

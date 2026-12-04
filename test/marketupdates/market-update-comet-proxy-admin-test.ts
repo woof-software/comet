@@ -1,6 +1,7 @@
 import {ethers} from 'hardhat';
 import {event, expect, makeConfigurator, wait} from './../helpers';
 import {makeMarketAdmin} from './market-updates-helper';
+import { LogDescription } from 'ethers/lib/utils';
 
 describe('CometProxyAdmin', function() {
   it('only main-governor-timelock can transferOwnership of CometProxyAdmin as it is the owner', async () => {
@@ -89,9 +90,9 @@ describe('CometProxyAdmin', function() {
       proxyAdmin
         .connect(governorTimelockSigner)
         .deployAndUpgradeTo(configuratorProxy.address, cometProxy.address)
-    )) as any;
+    ));
 
-    const eventsForGovernorTimelock = [];
+    const eventsForGovernorTimelock: LogDescription[] = [];
 
     txnForGovernorTimelock.receipt.events.forEach((event) => {
       try {
@@ -114,9 +115,9 @@ describe('CometProxyAdmin', function() {
       proxyAdmin
         .connect(marketUpdateTimelockSigner)
         .deployAndUpgradeTo(configuratorProxy.address, cometProxy.address)
-    )) as any;
+    ));
 
-    const eventsForMarketAdmin = [];
+    const eventsForMarketAdmin: LogDescription[] = [];
 
     txnForMarketAdmin.receipt.events.forEach((event) => {
       try {
@@ -167,9 +168,9 @@ describe('CometProxyAdmin', function() {
           cometProxy.address,
           calldata
         )
-    )) as any;
+    ));
 
-    const eventsForGovernorTimelock = [];
+    const eventsForGovernorTimelock: LogDescription[] = [];
 
     txnForGovernorTimelock.receipt.events.forEach((event) => {
       try {
@@ -196,9 +197,9 @@ describe('CometProxyAdmin', function() {
           cometProxy.address,
           calldata
         )
-    )) as any;
+    ));
 
-    const eventsForMarketAdmin = [];
+    const eventsForMarketAdmin: LogDescription[] = [];
 
     txnForMarketAdmin.receipt.events.forEach((event) => {
       try {
