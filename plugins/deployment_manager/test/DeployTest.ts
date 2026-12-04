@@ -1,3 +1,4 @@
+import assert from 'assert';
 import { expect } from 'chai';
 import type { HardhatRuntimeEnvironment } from 'hardhat/types';
 import { buildToken, deploy, deployBuild, faucetTokenBuildFile, tokenArgs, hre } from './DeployHelpers';
@@ -21,7 +22,9 @@ describe('Deploy', () => {
         if (task !== 'verify:verify') return hre.run(task, args, subtaskArgs);
 
         verifiedAddresses.push(args?.address);
-        if (verifiedAddresses.length === 1) throw new Error('Explorer temporarily unavailable');
+        if (verifiedAddresses.length === 1) {
+          throw new Error('The HTTP server response is not ok. Status code: 503 Response text: unavailable');
+        }
       },
     };
 
@@ -39,5 +42,15 @@ describe('Deploy', () => {
   it('deployBuild', async () => {
     let token = await deployBuild(faucetTokenBuildFile, tokenArgs, hre, { network: 'test-network' });
     expect(await token.symbol()).to.equal('TEST');
+  });
+
+  it('rejects lazy verification without a cache before sending a deployment', async () => {
+    const [signer] = await hre.ethers.getSigners();
+    const initialNonce = await signer.getTransactionCount();
+    const options = { network: 'test-network', connect: signer, verificationStrategy: 'lazy' as const };
+
+    await assert.rejects(deploy('test/FaucetToken.sol', tokenArgs, hre, options), /Lazy verification requires a cache/);
+    await assert.rejects(deployBuild(faucetTokenBuildFile, tokenArgs, hre, options), /Lazy verification requires a cache/);
+    expect(await signer.getTransactionCount()).to.equal(initialNonce);
   });
 });

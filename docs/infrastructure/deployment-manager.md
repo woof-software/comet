@@ -364,7 +364,7 @@ Two verification paths (`Verify.ts`):
 - `via: 'artifacts'` → Hardhat's `verify:verify` task.
 - `via: 'buildfile'` → `ManualVerify.ts`, which submits the stored compiler metadata directly to the explorer API.
 
-"Already verified" counts as success; "does not have bytecode" waits 5s and retries (up to 10 times). Other failures are logged and swallowed unless `raise` is set.
+"Already verified" counts as success. Transient explorer errors and delayed bytecode propagation use bounded retries with backoff. Final failures are logged and return `false` unless `raise` is set.
 
 The `deploy` task always tries to verify `comet:implementation` too (it is deployed by a factory, so the DM never saw its deploy), unless `--no-verify-impl`.
 
@@ -450,6 +450,7 @@ What the task does:
 
 - **Signers**: `dm.getSigner(address?)` / `dm.getSigners()` return signers wrapped in `ExtendedNonceManager`, so parallel txs get correct nonces and EIP-712 signing works. Asking for an unknown address creates a new managed signer (works for impersonated accounts on forks). Tasks and scenarios `unshift` an impersonated proposer into `dm._signers` to make it the default.
 - **Retries**: `dm.retry(fn, retries = 7, timeLimit = 2 min, wait = 500ms)` - each attempt is time-boxed, waits double, and nonce managers are reset between attempts (`resetSignersPendingCounts`).
+- **Read retries**: `Retry.ts` provides bounded backoff for explorer and RPC reads. Each contract import shares one retry budget across its source and creation-code requests.
 - **Logging**: `dm.tracer()` returns a trace function. Strings are printed only with `DEBUG=1`, prefixed with the network. Passing a tx response waits for it, logs cost and emitted events, and adds to `dm.spent`.
 - **Tenderly helpers**: `stashRelayMessage` (used by `scenario/utils/relay*Message.ts`) and `stashBytecode` (when `saveBytecode` is on) write to the repo-level `cache/` folder for Tenderly simulations. `cleanCache()` deletes them.
 
@@ -543,7 +544,6 @@ const comet = await dm.getContractOrThrow('comet');
 - **Aliases are unique, addresses are not** - the same contract under two aliases is crawled twice.
 - `loadMigrations` **calls** `enacted(undefined, undefined)` and drops enacted migrations. An `enacted` that uses its DM arguments will crash there, and `migrate` on an enacted migration reports "Unknown migration".
 - `deploy` **task swallows deploy-script errors** (logs `Failed to deploy with error`) and continues to verification; the process still exits successfully.
-- `Deploy.ts` **module-level** `retry` **uses** `this.resetSignersPendingCounts()`, but `this` is undefined there, so the retry path throws a `TypeError` instead of retrying. It only wraps verification bookkeeping, which rarely throws, so it is latent.
 - `raiseOnVerificationFailure` **is never set** by the DM, so verification failures are always logged and ignored.
 - **Retry defaults differ**: DM imports use 4 retries / 5s; direct `Import.ts` calls default to 7 / 10s.
 - `spider --clean` runs `rm deployments/*/*/aliases.json`, which errors if no file matches, and wipes the build-file cache.
@@ -685,13 +685,12 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `deployFromBuildFile(buildFile, args, hre, opts)` *(internal)* | Creates a contract factory from a build file's ABI and bytecode, then calls `doDeploy`. |
 | `maybeStoreCache(opts, contract, buildFile)` *(internal)* | Stores the build file if a cache was given. |
 | `getBuildFileFromArtifacts(contractFile, contractFileName)` *(internal)* | Finds the compiler output for a contract through its `.dbg.json` file in `artifacts/contracts/`. |
-| `retry(fn, retries?, timeLimit?, wait?)` *(internal)* | Retries the verification step. Its failure path calls `this.resetSignersPendingCounts()`, which fails because `this` is undefined here (see Known quirks). |
 
 ### `Verify.ts`, `ManualVerify.ts`, `VerifyArgs.ts`
 
 | Function | What it does |
 | --- | --- |
-| `verifyContract(args, hre, raise = false, retries = 10)` | Verifies a contract through Hardhat's `verify:verify` (`via: 'artifacts'`) or `manualVerifyContract` (`via: 'buildfile'`). "Already verified" counts as success; "does not have bytecode" waits 5s and retries. Other errors are thrown only if `raise`. Returns whether it succeeded. |
+| `verifyContract(args, hre, raise = false, retries = 10)` | Verifies a contract through Hardhat's `verify:verify` (`via: 'artifacts'`) or `manualVerifyContract` (`via: 'buildfile'`). Retries transient explorer errors and delayed bytecode propagation. "Already verified" counts as success. Final errors are thrown only if `raise`. |
 | `manualVerifyContract(contract, buildFile, args, hre)` | Submits the stored compiler metadata and encoded constructor args straight to the explorer API, then checks the result. Removes `compilationTarget` and caps optimizer runs at 1,000,000 first. Writes the request to disk when `DEBUG_VERIFY` is set. |
 | `getVerifyArgs(cache)` / `storeVerifyArgs(cache, map)` | Read / write the lazy-verification queue `verify/args.json`. |
 | `putVerifyArgs(cache, address, args)` / `deleteVerifyArgs(cache, address)` | Add / remove one queue entry. |

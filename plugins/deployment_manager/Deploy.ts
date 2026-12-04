@@ -8,7 +8,7 @@ import { putVerifyArgs } from './VerifyArgs';
 import { Cache } from './Cache';
 import { storeBuildFile } from './ContractMap';
 import { BuildFile, TraceFn } from './Types';
-import { debug, getPrimaryContract, stringifyJson, asyncCallWithTimeout } from './Utils';
+import { debug, getPrimaryContract, stringifyJson } from './Utils';
 import { VerifyArgs, verifyContract, VerificationStrategy } from './Verify';
 
 export interface DeployOpts {
@@ -20,24 +20,11 @@ export interface DeployOpts {
   trace?: TraceFn; // the trace fn to use
   verificationStrategy?: VerificationStrategy; // strategy for verifying contracts on etherscan
 }
-/**
- * Retry verification or storage of its arguments after deployment
- * @param fn the verification or cache operation to retry
- * @param retries the number of times to retry the function. Default is 7 retries
- * @param timeLimit time limit before timeout in milliseconds
- * @param wait time to wait between tries in milliseconds
- */
-async function retry(fn: () => Promise<any>, retries: number = 7, timeLimit?: number, wait: number = 500) {
-  try {
-    return await asyncCallWithTimeout(fn(), timeLimit);
-  } catch (e) {
-    if (retries === 0) throw e;
 
-    console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-
-    await new Promise(ok => setTimeout(ok, wait));
-    return retry(fn, retries - 1, timeLimit, wait * 2);
-  }
+function lazyVerificationCache({ cache, verificationStrategy }: DeployOpts): Cache | undefined {
+  if (verificationStrategy !== 'lazy') return undefined;
+  if (!cache) throw new Error('Lazy verification requires a cache');
+  return cache;
 }
 
 async function doDeploy<C extends Contract>(
@@ -108,6 +95,7 @@ export async function deploy<C extends Contract>(
   hre: HardhatRuntimeEnvironment,
   deployOpts: DeployOpts
 ): Promise<C> {
+  const verificationCache = lazyVerificationCache(deployOpts);
   const contractFileName = contractFile.split('/').reverse()[0];
   const contractName = contractFileName.replace('.sol', '');
   let factory = (await hre.ethers.getContractFactory(contractName));
@@ -130,18 +118,11 @@ export async function deploy<C extends Contract>(
     contract: `contracts/${contractFile}:${contractName}`,
   };
 
-  await retry(async () => {
-    if (deployOpts.verificationStrategy === 'lazy') {
-      // Cache params for verification
-      await putVerifyArgs(deployOpts.cache, contract.address, verifyArgs);
-    } else if (deployOpts.verificationStrategy === 'eager') {
-      await verifyContract(
-        verifyArgs,
-        hre,
-        deployOpts.raiseOnVerificationFailure
-      );
-    }
-  }, 3, undefined, 5000);
+  if (verificationCache) {
+    await putVerifyArgs(verificationCache, contract.address, verifyArgs);
+  } else if (deployOpts.verificationStrategy === 'eager') {
+    await verifyContract(verifyArgs, hre, deployOpts.raiseOnVerificationFailure);
+  }
 
   await maybeStoreCache(deployOpts, contract, buildFile);
 
@@ -157,6 +138,7 @@ export async function deployBuild<C extends Contract>(
   hre: HardhatRuntimeEnvironment,
   deployOpts: DeployOpts
 ): Promise<C> {
+  const verificationCache = lazyVerificationCache(deployOpts);
   const contract: C = await deployFromBuildFile(buildFile, deployArgs, hre, deployOpts);
   const verifyArgs: VerifyArgs = {
     via: 'buildfile',
@@ -164,9 +146,9 @@ export async function deployBuild<C extends Contract>(
     buildFile,
     deployArgs
   };
-  if (deployOpts.verificationStrategy === 'lazy') {
+  if (verificationCache) {
     // Cache params for verification
-    await putVerifyArgs(deployOpts.cache, contract.address, verifyArgs);
+    await putVerifyArgs(verificationCache, contract.address, verifyArgs);
   } else if (deployOpts.verificationStrategy === 'eager') {
     // We need to do manual verification here, since this is coming
     // from a build file, not from hardhat's own compilation.
