@@ -40,7 +40,7 @@ import {
 } from '../build/types';
 import { BigNumber, ContractReceipt, ContractTransaction } from 'ethers';
 import { Result } from 'ethers/lib/utils';
-import { TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
+import { AssetConfigStruct, TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
 
 // Snapshot
 import { takeSnapshot, SnapshotRestorer } from './helpers/snapshot';
@@ -435,7 +435,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
     baseMinForRewards,
     baseBorrowMin,
     targetReserves,
-    assetConfigs: Object.entries(assets).reduce((acc, [symbol, config], _i) => {
+    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
       if (symbol != base && _i <= 12) {
         acc.push({
           asset: tokens[symbol].address,
@@ -450,7 +450,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
       return acc;
     }, []),
   };
-  config.assetConfigs = Object.entries(assets).reduce((acc, [symbol, config], _i) => {
+  config.assetConfigs = Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
     if (symbol != base) {
       acc.push({
         asset: tokens[symbol].address,
@@ -555,7 +555,7 @@ export async function getConfigurationForConfigurator(
     baseMinForRewards,
     baseBorrowMin,
     targetReserves,
-    assetConfigs: Object.entries(assets).reduce((acc, [symbol, config], _i) => {
+    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
       if (symbol != base) {
         acc.push({
           asset: tokens[symbol].address,

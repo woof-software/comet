@@ -5,6 +5,7 @@ import {
   FaucetToken__factory,
   CometHarnessExtendedAssetList__factory
 } from '../build/types';
+import { AssetConfigStruct } from '../build/types/CometHarnessExtendedAssetList';
 
 describe('asset info', function () {
   it('initializes protocol', async () => {
@@ -111,7 +112,7 @@ describe('asset info', function () {
       baseMinForRewards: 0,
       baseBorrowMin: 0,
       targetReserves: 0,
-      assetConfigs: Object.entries(assets).reduce((acc, [symbol], _i) => {
+      assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol], _i) => {
         if (symbol != base) {
           acc.push({
             asset: tokens[symbol].address,
