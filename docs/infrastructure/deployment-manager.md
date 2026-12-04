@@ -451,6 +451,9 @@ What the task does:
 - **Signers**: `dm.getSigner(address?)` / `dm.getSigners()` return signers wrapped in `ExtendedNonceManager`, so parallel txs get correct nonces and EIP-712 signing works. Asking for an unknown address creates a new managed signer (works for impersonated accounts on forks). Tasks and scenarios `unshift` an impersonated proposer into `dm._signers` to make it the default.
 - **Retries**: `dm.retry(fn, retries = 7, timeLimit = 2 min, wait = 500ms)` - each attempt is time-boxed, waits double, and nonce managers are reset between attempts (`resetSignersPendingCounts`).
 - **Read retries**: `Retry.ts` provides bounded backoff for explorer and RPC reads. Each contract import shares one retry budget across its source and creation-code requests.
+- **Transaction recovery**: artifact deploys, clones and `govDm.propose` record the send attempt before broadcasting. Rerun with the same signer and inputs to recover an interrupted operation. For deploys, keep the same deployment and alias. A forced redeploy is keyed by the previous alias address. If an attempt is unresolved, check the sender, nonce and transaction history before retrying.
+- **Transaction journal**: local live runs use `cache/transaction-attempts`. GitHub Actions uses `transaction-attempts/` on the branch configured by `MIGRATION_JOURNAL_REF`. Use the same repository and journal branch for runs that share a signer. Hardhat forks keep their transaction journal in memory. The migration registry and enact recovery runbook describe the migration-level journal and shared branch setup.
+- **Proposal lookup**: when there is no saved attempt, `govDm.propose` checks the latest 10,000 blocks for the same governor, proposer and description, then checks the transaction payload. Pass a known lower block as the optional third argument when checking older history. Conflicting payloads or multiple matches stop for review.
 - **Logging**: `dm.tracer()` returns a trace function. Strings are printed only with `DEBUG=1`, prefixed with the network. Passing a tx response waits for it, logs cost and emitted events, and adds to `dm.spent`.
 - **Tenderly helpers**: `stashRelayMessage` (used by `scenario/utils/relay*Message.ts`) and `stashBytecode` (when `saveBytecode` is on) write to the repo-level `cache/` folder for Tenderly simulations. `cleanCache()` deletes them.
 
@@ -542,8 +545,6 @@ const comet = await dm.getContractOrThrow('comet');
 - `contracts()` **spiders implicitly** on first use; unexpected explorer/RPC traffic usually comes from here.
 - **Spider rewrites** `roots.json` on every run. With `deployed` contracts passed in, they are added permanently (that is how deploys record new roots). Don't commit an accidental change.
 - **Aliases are unique, addresses are not** - the same contract under two aliases is crawled twice.
-- `loadMigrations` **calls** `enacted(undefined, undefined)` and drops enacted migrations. An `enacted` that uses its DM arguments will crash there, and `migrate` on an enacted migration reports "Unknown migration".
-- `deploy` **task swallows deploy-script errors** (logs `Failed to deploy with error`) and continues to verification; the process still exits successfully.
 - `raiseOnVerificationFailure` **is never set** by the DM, so verification failures are always logged and ignored.
 - **Retry defaults differ**: DM imports use 4 retries / 5s; direct `Import.ts` calls default to 7 / 10s.
 - `spider --clean` runs `rm deployments/*/*/aliases.json`, which errors if no file matches, and wipes the build-file cache.
@@ -701,7 +702,7 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | --- | --- |
 | `migration(name, actions)` | Creates a `Migration`. Every migration file default-exports one. |
 | `loadMigration(path)` | Imports a file and checks its default export is a `Migration`. |
-| `loadMigrations(paths)` | Loads several migrations, skipping any whose `enacted()` returns true (called with no DM arguments). |
+| `loadMigrations(paths, managers?)` | Loads migrations. When given both deployment managers, skips migrations whose `enacted(dm, govDm)` returns true. |
 | `getArtifactSpec(migration)` | Cache path of a migration's artifact: `artifacts/<name>.json`. |
 | `generateMigration(cache, name, timestamp?)` | Writes a new migration file from the template; throws if the file already exists. Returns the file name. |
 | `migrationTemplate({ timestamp, name })` | The source text of a new, empty migration. |
