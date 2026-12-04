@@ -30,7 +30,7 @@ export type RelationConfigMap = { [aliasTemplateOrContractName: string]: Relatio
 
 // Read relation configuration
 export function getRelationConfig(
-  deploymentManagerConfig: DeploymentManagerConfig,
+  deploymentManagerConfig: DeploymentManagerConfig | undefined,
   network: string,
   deployment: string,
 ): RelationConfigMap {
@@ -89,7 +89,7 @@ async function readKey(contract: Contract, fnName: string): Promise<any> {
     // This is a workaround for proxy contracts with incompatible bytecode
     const address = contract.address.toLowerCase();
     
-    if (e.code === 'CALL_EXCEPTION' && fnName === 'symbol') {
+    if (e instanceof Error && 'code' in e && e.code === 'CALL_EXCEPTION' && fnName === 'symbol') {
       // invalid opcode when calling symbol()
       if (address === '0xd09acb80c1e8f2291862c4978a008791c9167003') {
         return 'tETH';

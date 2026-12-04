@@ -24,4 +24,4 @@ export interface ContractMetadata {
 }
 
 export type TraceArg = string | TransactionResponse;
-export type TraceFn = (TraceArg, ...any) => void;
+export type TraceFn = (first: TraceArg, ...rest: any[]) => void;

@@ -1,0 +1,202 @@
+import assert from 'assert';
+import { mkdtemp, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import path from 'path';
+import hre from 'hardhat';
+import { constants, utils } from 'ethers';
+import { getGlobalDispatcher, MockAgent, setGlobalDispatcher } from 'undici';
+import { DeploymentManager } from '../DeploymentManager';
+import { githubTransactionJournal, localTransactionJournal, memoryTransactionJournal } from '../TransactionJournal';
+import { sendTx } from '../SendTransaction';
+import { storeBuildFile } from '../ContractMap';
+import { faucetTokenBuildFile, tokenArgs } from './DeployHelpers';
+
+describe('Transaction recovery', () => {
+  let directory: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'comet-transaction-recovery-'));
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  function manager() {
+    const dm = new DeploymentManager('hardhat', 'recovery-test', hre, {
+      baseDir: path.join(directory, 'deployments'),
+      writeCacheToDisk: true,
+      transactionJournal: localTransactionJournal(path.join(directory, 'journal')),
+    });
+    dm.contractsCache = new Map();
+    return dm;
+  }
+
+  for (const kind of ['artifact', 'clone'] as const) {
+    it(`recovers the ${kind} deployment after alias recording fails`, async () => {
+      const first = manager();
+      const signer = await first.getSigner();
+      const nonce = await signer.getTransactionCount();
+      const expected = utils.getContractAddress({ from: signer.address, nonce });
+      const source = '0x0000000000000000000000000000000000000001';
+      await storeBuildFile(first.cache, 'mainnet', source, faucetTokenBuildFile);
+      const deploy = (dm: DeploymentManager, force = false) => kind === 'artifact'
+        ? dm.deploy('testToken', 'test/FaucetToken.sol', tokenArgs, force)
+        : dm.clone('testToken', source, tokenArgs, 'mainnet', force);
+      const diskError = new Error('alias write failed');
+      first.putAlias = async () => { throw diskError; };
+
+      await assert.rejects(deploy(first), error => error === diskError);
+
+      const fresh = manager();
+      assert.strictEqual((await deploy(fresh)).address, expected);
+      assert.strictEqual(await fresh.readAlias('hardhat', 'recovery-test', 'testToken'), expected);
+      assert.strictEqual(await signer.getTransactionCount(), nonce + 1);
+      assert.notStrictEqual((await deploy(fresh, true)).address, expected);
+      assert.strictEqual(await signer.getTransactionCount(), nonce + 2);
+    });
+  }
+
+  it('recovers a remote-signed transaction when the send response was lost', async () => {
+    const first = manager();
+    const signer = await first.getSigner();
+    const nonce = await signer.getTransactionCount();
+    const expected = utils.getContractAddress({ from: signer.address, nonce });
+    const send = signer.sendTransaction.bind(signer);
+    const rpcError = new Error('RPC response was lost');
+    signer.sendTransaction = async request => {
+      await send(request);
+      throw rpcError;
+    };
+
+    await assert.rejects(first.deploy('testToken', 'test/FaucetToken.sol', tokenArgs), error => error === rpcError);
+
+    const recovered = await manager().deploy('testToken', 'test/FaucetToken.sol', tokenArgs);
+    assert.strictEqual(recovered.address, expected);
+    assert.strictEqual(await signer.getTransactionCount(), nonce + 1);
+  });
+
+  it('resumes a deployment when receipt waiting times out after the hash was saved', async () => {
+    const first = manager();
+    const signer = await first.getSigner();
+    const provider = signer.provider;
+    assert(provider);
+    const nonce = await signer.getTransactionCount();
+    const expected = utils.getContractAddress({ from: signer.address, nonce });
+    const wait = provider.waitForTransaction;
+    const error = new Error('RPC receipt timeout');
+    provider.waitForTransaction = async () => { throw error; };
+
+    try {
+      await assert.rejects(first.deploy('testToken', 'test/FaucetToken.sol', tokenArgs), actual => actual === error);
+    } finally {
+      provider.waitForTransaction = wait;
+    }
+
+    const recovered = await manager().deploy('testToken', 'test/FaucetToken.sol', tokenArgs);
+    assert.strictEqual(recovered.address, expected);
+    assert.strictEqual(await signer.getTransactionCount(), nonce + 1);
+  });
+
+  it('sends zero transactions when the intent cannot be persisted', async () => {
+    const [signer, recipient] = await hre.ethers.getSigners();
+    const nonce = await signer.getTransactionCount();
+    const journal = memoryTransactionJournal();
+    const error = new Error('journal unavailable');
+    journal.write = async () => { throw error; };
+    await assert.rejects(sendTx(signer, journal, 'test', { to: recipient.address, value: 1 }), actual => actual === error);
+    assert.strictEqual(await signer.getTransactionCount(), nonce);
+  });
+
+  it('stops for review when there is no evidence about the attempted send', async () => {
+    const [signer, recipient] = await hre.ethers.getSigners();
+    const journalPath = path.join(directory, 'journal');
+    const nonce = await signer.getTransactionCount();
+    const failure = new Error('send timed out');
+    const originalSend = signer.sendTransaction;
+    let attempts = 0;
+    signer.sendTransaction = async () => {
+      attempts++;
+      throw failure;
+    };
+    const send = () => sendTx(signer, localTransactionJournal(journalPath), 'test', { to: recipient.address, value: 1 });
+
+    try {
+      await assert.rejects(send(), actual => actual === failure);
+      await assert.rejects(send(), /Unresolved transaction/);
+      assert.strictEqual(attempts, 1);
+      assert.strictEqual(await signer.getTransactionCount(), nonce);
+    } finally {
+      signer.sendTransaction = originalSend;
+    }
+  });
+
+  it('coordinates concurrent operations from the same signer', async () => {
+    const [signer, recipient] = await hre.ethers.getSigners();
+    const journalPath = path.join(directory, 'journal');
+    const send = (label: string) => sendTx(signer, localTransactionJournal(journalPath), label, { to: recipient.address, value: 1 });
+    const nonce = await signer.getTransactionCount();
+    const [first, repeated, second] = await Promise.all([send('first'), send('first'), send('second')]);
+
+    assert.strictEqual(first.hash, repeated.hash);
+    assert.notStrictEqual(first.nonce, second.nonce);
+    assert.strictEqual(await signer.getTransactionCount(), nonce + 2);
+  });
+
+  it('uses the saved file revision for writes to the shared journal branch', async () => {
+    const originalDispatcher = getGlobalDispatcher();
+    const mock = new MockAgent();
+    mock.disableNetConnect();
+    setGlobalDispatcher(mock);
+
+    try {
+      const journal = githubTransactionJournal('fixture/comet', 'journal', 'fixture-token');
+      const key = `1-${constants.AddressZero}`;
+      const file = `/repos/fixture/comet/contents/transaction-attempts/${key}.json`;
+      const value = { attempts: {} };
+      const content = Buffer.from(JSON.stringify(value)).toString('base64');
+      const github = mock.get('https://api.github.com');
+      github.intercept({ path: `${file}?ref=journal`, method: 'GET' })
+        .reply(200, { sha: 'saved-revision', encoding: 'base64', content });
+      github.intercept({
+        path: file, method: 'PUT', body: raw => {
+          const body = JSON.parse(String(raw));
+          return body.branch === 'journal' && body.sha === 'saved-revision' && body.content === content;
+        },
+      }).reply(409);
+
+      const snapshot = await journal.read(key);
+      assert.deepStrictEqual(snapshot.value, value);
+      assert.strictEqual(await journal.write(key, snapshot.value, snapshot.revision), false);
+      mock.assertNoPendingInterceptors();
+    } finally {
+      setGlobalDispatcher(originalDispatcher);
+      await mock.close();
+    }
+  });
+
+  it('returns the original proposal transaction across manager restarts', async () => {
+    const [signer, target] = await hre.ethers.getSigners();
+    const governor = await (await hre.ethers.getContractFactory('GovernorSimple')).deploy();
+    await (await governor.initialize(constants.AddressZero, [signer.address])).wait();
+    const actions = [{ target: target.address, signature: '', calldata: '0x' }];
+    const first = manager();
+    const fresh = manager();
+    (await first.contracts()).set('governor', governor);
+    (await fresh.contracts()).set('governor', governor);
+
+    const tx = await first.propose(actions, 'P5 proposal');
+    const recovered = await fresh.propose(actions, 'P5 proposal');
+    const receipt = await recovered.wait();
+
+    assert.strictEqual(recovered.hash, tx.hash);
+    assert.strictEqual(receipt.events?.filter(event => event.event === 'ProposalCreated').length, 1);
+    assert.strictEqual((await governor.proposalCount()).toNumber(), 1);
+    await assert.rejects(fresh.propose([{ ...actions[0], value: 1 }], 'P5 proposal'), /Transaction inputs changed/);
+
+    const external = await governor.propose([target.address], [0], [''], ['0x'], 'Outside P5');
+    await external.wait();
+    assert.strictEqual((await first.propose(actions, 'Outside P5')).hash, external.hash);
+    assert.strictEqual((await governor.proposalCount()).toNumber(), 2);
+  });
+});

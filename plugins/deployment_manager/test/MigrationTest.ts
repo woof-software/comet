@@ -5,7 +5,7 @@ import { DeploymentManager } from '../../deployment_manager/DeploymentManager';
 
 describe('Migration', () => {
   it('test a simple migration', async () => {
-    let x = [];
+    let x: string[] = [];
     let m = migration('test migration', {
       prepare: async (_deploymentManager, _govDm) => {
         x = [...x, 'step 1'];
@@ -30,6 +30,15 @@ describe('Migration', () => {
     expect(m.name).to.eql('test migration');
     expect(await m.actions.prepare(dm, dm)).to.eql(['step 1']);
     expect(await m.actions.enact(dm, dm, [])).to.eql(undefined);
+  });
+
+  it('passes both deployment managers to the legacy enacted check', async () => {
+    const paths = [`${__dirname}/migration.ts`];
+    const dm = new DeploymentManager('test-network', 'test-market', hre);
+    const govDm = new DeploymentManager('test-network', 'test-governance', hre);
+
+    expect(await loadMigrations(paths, [dm, dm])).to.have.lengthOf(1);
+    expect(await loadMigrations(paths, [dm, govDm])).to.have.lengthOf(0);
   });
 
   it('returns proper artifact file spec', async () => {

@@ -6,5 +6,6 @@ export default migration('test migration', {
   },
   enact: async (_deploymentManager, _x) => {
     // no-op...
-  }
+  },
+  enacted: async (dm, govDm) => dm.deployment === 'test-market' && govDm.deployment === 'test-governance',
 });

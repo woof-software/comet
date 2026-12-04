@@ -10,6 +10,8 @@ import { storeBuildFile } from './ContractMap';
 import { BuildFile, TraceFn } from './Types';
 import { debug, getPrimaryContract, stringifyJson } from './Utils';
 import { VerifyArgs, verifyContract, VerificationStrategy } from './Verify';
+import { journaledSigner } from './SendTransaction';
+import type { TransactionJournal } from './TransactionJournal';
 
 export interface DeployOpts {
   cache?: Cache; // caches the build file, if included
@@ -19,6 +21,7 @@ export interface DeployOpts {
   raiseOnVerificationFailure?: boolean; // if verification is considered critical
   trace?: TraceFn; // the trace fn to use
   verificationStrategy?: VerificationStrategy; // strategy for verifying contracts on etherscan
+  transaction?: { journal: TransactionJournal, label: string };
 }
 
 function lazyVerificationCache({ cache, verificationStrategy }: DeployOpts): Cache | undefined {
@@ -37,9 +40,13 @@ async function doDeploy<C extends Contract>(
 ): Promise<C> {
   const trace = opts.trace ?? debug;
   trace(`Deploying ${name} with args ${stringifyJson(args)} via ${src}`);
-  const contract = await factory.deploy(...args, {
+  const deployFactory = opts.transaction
+    ? factory.connect(await journaledSigner(factory.signer, opts.transaction.journal, opts.transaction.label, { deployment: true }))
+    : factory;
+  const deployed = await deployFactory.deploy(...args, {
     gasPrice,
   });
+  const contract = opts.transaction ? deployed.connect(factory.signer) : deployed;
   await contract.deployed();
   trace(contract.deployTransaction, `Deployed ${name} @ ${contract.address}`);
   return contract as C;

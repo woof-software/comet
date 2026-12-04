@@ -19,7 +19,7 @@ export default migration('1_cool', {
   },
 
   enact: async (deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager, vars: Vars) => {
-    // No governance changes
+    // For a governance change, return govDeploymentManager.propose(actions, description).
   }
 });
 `;

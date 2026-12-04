@@ -11,7 +11,9 @@ async function getMigrations<T>(world: World): Promise<Migration<T>[]> {
   const network = world.deploymentManager.network;
   const deployment = world.deploymentManager.deployment;
   const pattern = new RegExp(`deployments/${network}/${deployment}/migrations/.*.ts`);
-  return await loadMigrations((await modifiedPaths(pattern)).map(p => '../../' + p));
+  return await loadMigrations((await modifiedPaths(pattern)).map(p => '../../' + p), [
+    world.deploymentManager, world.auxiliaryDeploymentManager ?? world.deploymentManager,
+  ]);
 }
 
 async function isEnacted<T>(actions: Actions<T>, dm: DeploymentManager, govDm: DeploymentManager): Promise<boolean> {
@@ -55,7 +57,8 @@ export class MigrationConstraint<T extends CometContext> implements StaticConstr
           } else {
             migrationData.preMigrationBlockNumber = await ctx.world.deploymentManager.hre.ethers.provider.getBlockNumber();
             const lastProposalBefore = await governor.proposalCount();
-            await migration.actions.enact(ctx.world.deploymentManager, govDeploymentManager, artifact);
+            const tx = await migration.actions.enact(ctx.world.deploymentManager, govDeploymentManager, artifact);
+            if (tx) await tx.wait();
             const lastProposalAfter = await governor.proposalCount();
             // Store the latest proposal id if one was created by this migration
             if (lastProposalAfter > lastProposalBefore) {

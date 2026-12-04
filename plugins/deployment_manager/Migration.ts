@@ -1,9 +1,10 @@
 import { DeploymentManager } from './DeploymentManager';
 import { FileSpec } from './Cache';
+import type { ContractTransaction } from 'ethers';
 
 export interface Actions<T> {
   prepare: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<T>;
-  enact: (dm: DeploymentManager, govDm: DeploymentManager, t: T) => Promise<void>;
+  enact: (dm: DeploymentManager, govDm: DeploymentManager, t: T) => Promise<void | ContractTransaction>;
   enacted?: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<boolean>;
   verify?: (dm: DeploymentManager, govDm: DeploymentManager, preMigrationBlockNumber: number) => Promise<void>;
 }
@@ -25,16 +26,14 @@ export async function loadMigration(path: string): Promise<Migration<any>> {
   return thing;
 }
 
-export async function loadMigrations(paths: string[]): Promise<Migration<any>[]> {
+export async function loadMigrations(
+  paths: string[], managers?: [DeploymentManager, DeploymentManager]
+): Promise<Migration<any>[]> {
   const migrations = [];
   for (const path of paths) {
-    const enacted = (await loadMigration(path)).actions?.enacted;
-    if(!enacted){
-      migrations.push(await loadMigration(path));
-      continue;
-    }
-    if(!await enacted(undefined, undefined))
-      migrations.push(await loadMigration(path));
+    const migration = await loadMigration(path);
+    const enacted = migration.actions.enacted;
+    if (!managers || !enacted || !await enacted(...managers)) migrations.push(migration);
   }
   return migrations;
 }
