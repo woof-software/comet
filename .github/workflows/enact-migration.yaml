@@ -55,6 +55,9 @@ jobs:
   enact-migration:
     name: Enact Migration
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     env:
       ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
       ETHERSCAN_KEY_FOR_OPTIMISM: ${{ secrets.ETHERSCAN_KEY_FOR_OPTIMISM }}
@@ -74,8 +77,10 @@ jobs:
       GOV_NETWORK: ${{ vars.GOV_NETWORK }}
     steps:
       - name: Get governance network
+        env:
+          NETWORK: ${{ inputs.network }}
         run: |
-          case ${{ github.event.inputs.network }} in
+          case "$NETWORK" in
             polygon | arbitrum | base | optimism | mantle | scroll | linea | ronin | unichain)
                 echo "GOV_NETWORK=mainnet" >> $GITHUB_ENV ;;
             *)
@@ -106,10 +111,10 @@ jobs:
         uses: hayesgm/seacrest@1578d5b4cf165e97e11d3debf039db09a497211f
         with:
           wallet_connect_project_id: ${{ secrets.WALLET_CONNECT_PROJECT_ID }}
-          requested_network: "${{ vars.GOV_NETWORK }}"
-          ethereum_url: "${{ fromJSON('{\"mainnet\":\"${MAINNET_QUICKNODE_LINK}\"}')[vars.GOV_NETWORK] }}"
+          requested_network: "${{ env.GOV_NETWORK }}"
+          ethereum_url: "${{ fromJSON('{\"mainnet\":\"${MAINNET_QUICKNODE_LINK}\"}')[env.GOV_NETWORK] }}"
           port: 8685
-        if: github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && github.event.inputs.network != vars.GOV_NETWORK
+        if: github.event.inputs.eth_pk == '' && env.GOV_NETWORK != '' && github.event.inputs.network != env.GOV_NETWORK
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -131,61 +136,69 @@ jobs:
 
       - uses: dawidd6/action-download-artifact@v4
         with:
-          workflow: prepare-migration.yml
+          workflow: prepare-migration.yaml
           run_id: ${{ github.event.inputs.run_id }}
           name: ${{ github.event.inputs.network }}-${{ github.event.inputs.deployment }}-${{ github.event.inputs.migration }}
           path: deployments/${{ github.event.inputs.network }}/${{ github.event.inputs.deployment }}/artifacts/
-        if: github.event.inputs.run_id != '' && github.event.inputs.run_id != 0
+        if: inputs.run_id != '' && inputs.run_id != '0'
 
-      - name: Run Deploy Market and Enact Migration (impersonate)
-        run: |
-          yarn hardhat deploy_and_migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }}
-        env:
-          DEBUG: true
-          ETH_PK: "${{ inputs.eth_pk }}"
-          NETWORK_PROVIDER: ${{ fromJSON('["", "http://localhost:8585"]')[github.event.inputs.eth_pk == ''] }}
-          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != vars.GOV_NETWORK && github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
-          GOV_NETWORK: ${{ github.event.inputs.network != vars.GOV_NETWORK && vars.GOV_NETWORK || '' }}
-          REMOTE_ACCOUNTS: ${{ fromJSON('["", "true"]')[github.event.inputs.eth_pk == ''] }}
-        if: github.event.inputs.impersonateAccount != '' && github.event.inputs.with_deploy == 'true'
       - name: Run Enact Migration
+        shell: bash
         run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }}
+          task=migrate
+          if [[ "$WITH_DEPLOY" == true ]]; then
+            task=deploy_and_migrate
+          fi
+
+          args=(--network "$MIGRATION_NETWORK" --deployment "$MIGRATION_DEPLOYMENT" --enact --overwrite)
+          if [[ "$SIMULATE" == true ]]; then
+            args+=(--simulate)
+          fi
+          if [[ "$NO_ENACTED" == true ]]; then
+            args+=(--no-enacted)
+          fi
+          if [[ -n "$IMPERSONATE_ACCOUNT" ]]; then
+            args+=(--impersonate "$IMPERSONATE_ACCOUNT")
+          fi
+          if [[ "$task" == migrate && ( -z "$PREPARE_RUN_ID" || "$PREPARE_RUN_ID" == 0 ) &&
+                ( -n "$IMPERSONATE_ACCOUNT" || "$TENDERLY" == true || "$TENDERLY_VNET" == true ) ]]; then
+            args+=(--prepare)
+          fi
+          if [[ "$TENDERLY" == true ]]; then
+            args+=(--tenderly)
+          fi
+          if [[ "$TENDERLY_VNET" == true ]]; then
+            args+=(--tenderly-vnet)
+          fi
+          yarn hardhat "$task" "${args[@]}" "$MIGRATION_NAME"
         env:
+          MIGRATION_NETWORK: ${{ inputs.network }}
+          MIGRATION_DEPLOYMENT: ${{ inputs.deployment }}
+          MIGRATION_NAME: ${{ inputs.migration }}
+          SIMULATE: ${{ inputs.simulate }}
+          IMPERSONATE_ACCOUNT: ${{ inputs.impersonateAccount }}
+          NO_ENACTED: ${{ inputs.no_enacted }}
+          WITH_DEPLOY: ${{ inputs.with_deploy }}
+          PREPARE_RUN_ID: ${{ inputs.run_id }}
+          TENDERLY: ${{ inputs.tenderly }}
+          TENDERLY_VNET: ${{ inputs.tenderlyVnet }}
+          MIGRATION_JOURNAL_REF: ${{ vars.MIGRATION_JOURNAL_REF }}
+          MIGRATION_JOURNAL_TOKEN: ${{ github.token }}
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
-          NETWORK_PROVIDER: ${{ fromJSON('["", "http://localhost:8585"]')[github.event.inputs.eth_pk == ''] }}
-          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != vars.GOV_NETWORK && github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
-          GOV_NETWORK: ${{ github.event.inputs.network != vars.GOV_NETWORK && vars.GOV_NETWORK || '' }}
-          REMOTE_ACCOUNTS: ${{ fromJSON('["", "true"]')[github.event.inputs.eth_pk == ''] }}
-        if: github.event.inputs.impersonateAccount == '' && github.event.inputs.with_deploy == 'false'
-      - name: Run Enact Migration (impersonate)
-        run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }}
-        env:
-          DEBUG: true
-          ETH_PK: "${{ inputs.eth_pk }}"
-          NETWORK_PROVIDER: ${{ fromJSON('["", "http://localhost:8585"]')[github.event.inputs.eth_pk == ''] }}
-          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != vars.GOV_NETWORK && github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
-          GOV_NETWORK: ${{ github.event.inputs.network != vars.GOV_NETWORK && vars.GOV_NETWORK || '' }}
-          REMOTE_ACCOUNTS: ${{ fromJSON('["", "true"]')[github.event.inputs.eth_pk == ''] }}
-        if: github.event.inputs.impersonateAccount != '' && github.event.inputs.run_id != 0
-      - name: Run Prepare and Enact Migration (impersonate)
-        run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --prepare --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }}
-        env:
-          DEBUG: true
-          ETH_PK: "${{ inputs.eth_pk }}"
-          NETWORK_PROVIDER: ${{ fromJSON('["", "http://localhost:8585"]')[github.event.inputs.eth_pk == ''] }}
-          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != vars.GOV_NETWORK && github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
-          GOV_NETWORK: ${{ github.event.inputs.network != vars.GOV_NETWORK && vars.GOV_NETWORK || '' }}
-          REMOTE_ACCOUNTS: ${{ fromJSON('["", "true"]')[github.event.inputs.eth_pk == ''] }}
-        if: github.event.inputs.impersonateAccount != '' && github.event.inputs.with_deploy == 'false' && github.event.inputs.run_id == ''
+          NETWORK_PROVIDER: ${{ inputs.eth_pk == '' && 'http://localhost:8585' || '' }}
+          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != env.GOV_NETWORK && github.event.inputs.eth_pk == '' && env.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
+          REMOTE_ACCOUNTS: ${{ inputs.eth_pk == '' && 'true' || '' }}
+
       - name: Commit changes
-        if: ${{ github.event.inputs.simulate == 'false' }}
+        if: ${{ !inputs.simulate && !inputs.no_enacted }}
+        env:
+          MIGRATION_NETWORK: ${{ inputs.network }}
+          MIGRATION_DEPLOYMENT: ${{ inputs.deployment }}
+          MIGRATION_NAME: ${{ inputs.migration }}
         run: |
           git config user.name "GitHub Actions Bot"
           git config user.email "<>"
-          git add deployments/${{ github.event.inputs.network }}/${{ github.event.inputs.deployment }}/migrations/${{ github.event.inputs.migration }}.ts
+          git add -- "deployments/$MIGRATION_NETWORK/$MIGRATION_DEPLOYMENT/migrations/$MIGRATION_NAME.ts"
           git commit -m "Modified migration from GitHub Actions" || echo "No changes to commit"
           git push origin
