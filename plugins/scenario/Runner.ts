@@ -154,7 +154,7 @@ export class Runner<T, U, R> {
 }
 
 
-async function retry(fn: () => Promise<any>, retries: number = 10, timeLimit?: number, wait: number = 250) {
+async function retry(fn: () => Promise<void>, retries: number = 10, timeLimit?: number, wait: number = 250): Promise<void> {
   try {
     return await asyncCallWithTimeout(fn(), timeLimit);
   } catch (e) {
@@ -168,10 +168,11 @@ async function retry(fn: () => Promise<any>, retries: number = 10, timeLimit?: n
     return retry(fn, retries - 1, timeLimit, wait >= 10000 ? 10000 : wait * 2);
   }
 }
-async function asyncCallWithTimeout(asyncPromise: Promise<any>, timeLimit: number = 5000_000) {
+
+async function asyncCallWithTimeout<T>(asyncPromise: Promise<T>, timeLimit: number = 5000_000): Promise<T> {
   let timeoutHandle: string | number | NodeJS.Timeout;
 
-  const timeoutPromise = new Promise((_resolve, reject) => {
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timeoutHandle = setTimeout(
       () => reject(new Error('Async call timeout limit reached')),
       timeLimit

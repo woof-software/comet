@@ -1,4 +1,5 @@
-import { TransactionResponse } from '@ethersproject/abstract-provider';
+import { TransactionReceipt, TransactionResponse } from '@ethersproject/abstract-provider';
+import { ContractReceipt, ContractTransaction } from 'ethers';
 
 export type ABI = string | any[];
 export type Address = string;
@@ -23,5 +24,13 @@ export interface ContractMetadata {
   constructorArgs: string;
 }
 
-export type TraceArg = string | TransactionResponse;
-export type TraceFn = (TraceArg, ...any) => void;
+export type TraceArg = string | ContractTransaction | TransactionResponse;
+
+// Logs a message only
+export type LogFn = (msg: string, ...rest: unknown[]) => void;
+
+// Logs a message, or waits for a transaction and resolves with its receipt
+export interface TraceFn extends LogFn {
+  (tx: ContractTransaction, ...rest: unknown[]): Promise<ContractReceipt>;
+  (tx: TransactionResponse, ...rest: unknown[]): Promise<TransactionReceipt>;
+}
