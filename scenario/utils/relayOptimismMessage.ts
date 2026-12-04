@@ -1,6 +1,6 @@
 import { DeploymentManager } from '../../plugins/deployment_manager';
 import { applyL1ToL2Alias, impersonateAddress, setNextBaseFeeToZero, setNextBlockTimestamp } from './hreUtils';
-import { BigNumber, ethers, utils, Contract } from 'ethers';
+import { BigNumber, ContractReceipt, ethers, utils, Contract } from 'ethers';
 import { Log } from '@ethersproject/abstract-provider';
 import { OpenBridgedProposal } from '../context/Gov';
 import { isTenderlyLog } from './tenderlyVnet';
@@ -63,7 +63,7 @@ export default async function relayOptimismMessage(
 
     await setNextBaseFeeToZero(bridgeDeploymentManager);
 
-    let relayMessageTxn;
+    let relayMessageTxn: ContractReceipt;
     if (tenderlyLogs) {
       const callData = l2CrossDomainMessenger.interface.encodeFunctionData('relayMessage', [
         messageNonce,

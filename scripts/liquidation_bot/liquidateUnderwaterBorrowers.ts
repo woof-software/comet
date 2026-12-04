@@ -64,7 +64,7 @@ const addresses = {
   }
 };
 
-const liquidationThresholds = {
+const liquidationThresholds: { [network: string]: { [deployment: string]: number } } = {
   mainnet: {
     'usdc': 10e6,
     'weth': 1e18
@@ -78,7 +78,13 @@ const liquidationThresholds = {
   }
 };
 
-export const flashLoanPools = {
+// Pool the liquidator flash-borrows from, by network and deployment
+export interface FlashLoanPool {
+  tokenAddress: string;
+  poolFee: number;
+}
+
+export const flashLoanPools: { [network: string]: { [deployment: string]: FlashLoanPool } } = {
   mainnet: {
     usdc: {
       tokenAddress: addresses.mainnet.DAI,
