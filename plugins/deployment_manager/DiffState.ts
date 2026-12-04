@@ -1,7 +1,7 @@
 import { diff as jestDiff } from 'jest-diff';
 import { diff } from 'deep-object-diff';
-import { CallOverrides } from 'ethers';
-import { CometInterface, IERC20Metadata__factory } from '../../build/types';
+import { CallOverrides, Contract } from 'ethers';
+import { CometInterface } from '../../build/types';
 import { AssetInfoStructOutput } from '../../build/types/CometInterface';
 
 export async function diffState<C, S extends object>(
@@ -78,7 +78,12 @@ export async function getCometConfig(comet: CometInterface, blockNumber?: number
   const assets = await Promise.all(
     Array.from({ length: numAssets }, async (_, i) => {
       const assetInfo = await comet.getAssetInfo(i, blockTag);
-      const symbol = await IERC20Metadata__factory.connect(assetInfo.asset, comet.provider).symbol(blockTag);
+      const asset = new Contract(
+        assetInfo.asset,
+        ['function symbol() external view returns (string memory)'],
+        comet.provider
+      );
+      const symbol: string = await asset.symbol(blockTag);
       return [symbol, toAssetConfig(assetInfo)] as const;
     })
   );
