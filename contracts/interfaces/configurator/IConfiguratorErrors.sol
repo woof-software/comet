@@ -37,4 +37,7 @@ interface IConfiguratorErrors {
 
     /// @dev The configuration has no base token
     error ZeroBaseTokenAddress();
+
+    /// @dev The new asset list answers to another configurator, so this one could not update it
+    error AssetListConfiguratorMismatch();
 }

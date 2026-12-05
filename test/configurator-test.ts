@@ -1,6 +1,7 @@
 import { DEFAULT_MAX_SUPPORTED_UTILIZATION, ethers, exp, expect, makeConfigurator, SnapshotRestorer, takeSnapshot, ZERO_ADDRESS } from './helpers';
 import {
   AssetList,
+  AssetListFactory__factory,
   CometExt,
   CometExt__factory,
   CometFactoryWithExtendedAssetList,
@@ -482,6 +483,20 @@ describe('configurator', function () {
 
         await expect(configuratorProxy.deployAssetList(market))
           .to.be.revertedWithCustomError(configurator, 'AssetListFactoryNotSet');
+      });
+
+      it('reverts if the new asset list answers to another configurator', async () => {
+        // The market has the fixture's list but only one of its assets, so the hashes differ and a new list must be deployed
+        const market = (await ethers.getSigners())[14].address;
+        await configuratorProxy.connect(governor).setConfiguration(market, fixtureConfiguration);
+        const [assetConfig] = await configuratorProxy.getAssetConfigs(cometProxy.address);
+        await configuratorProxy.connect(governor).addAsset(market, assetConfig);
+        const AssetListFactory = (await ethers.getContractFactory('AssetListFactory')) as AssetListFactory__factory;
+        const otherConfiguratorFactory = await AssetListFactory.deploy(alice.address);
+        await configuratorProxy.connect(governor).setAssetListFactory(market, otherConfiguratorFactory.address);
+
+        await expect(configuratorProxy.deployAssetList(market))
+          .to.be.revertedWithCustomError(configurator, 'AssetListConfiguratorMismatch');
       });
 
       it('reverts if comet proxy is zero address', async () => {

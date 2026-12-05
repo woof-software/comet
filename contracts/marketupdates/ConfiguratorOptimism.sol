@@ -454,6 +454,7 @@ contract ConfiguratorOptimism is ConfiguratorStorageOptimism, IConfiguratorEvent
         address assetListFactory = cometAssetListFactories[cometProxy];
         if (assetListFactory == address(0)) revert AssetListFactoryNotSet();
         newAssetListImpl = IAssetListFactory(assetListFactory).createAssetList(immutableConfigs);
+        if (IAssetList(newAssetListImpl).configurator() != address(this)) revert AssetListConfiguratorMismatch();
         emit AssetListDeployed(cometProxy, assetListProxy, newAssetListImpl);
     }
 

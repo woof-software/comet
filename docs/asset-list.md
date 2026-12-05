@@ -67,7 +67,7 @@ The constructor takes up to 24 configs (`MAX_ASSETS`) and checks each one:
 - the price feed has 8 decimals;
 - the token's decimals are at most 19, so the scale fits in `uint64`.
 
-It also stores `numAssets`, `configHash` and `configurator`, the only address allowed to call the setters. `Configurator.deployAssetList` passes its own address, so every implementation it deploys answers only to it.
+It also stores `numAssets`, `configHash` and `configurator`, the only address allowed to call the setters. The factory sets `configurator` to the Configurator proxy it was deployed with, and `Configurator.deployAssetList` reverts with `AssetListConfiguratorMismatch` if a new implementation answers to any other address.
 
 ### Storage config
 
