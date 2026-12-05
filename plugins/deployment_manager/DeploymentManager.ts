@@ -15,7 +15,7 @@ import { Spider, spider } from './Spider';
 import { Migration, getArtifactSpec } from './Migration';
 import { generateMigration } from './MigrationTemplate';
 import { ExtendedNonceManager } from './NonceManager';
-import { asyncCallWithTimeout, debug, getEthersContract, mergeIntoProxyContract, txCost } from './Utils';
+import { debug, getEthersContract, mergeIntoProxyContract, retry, txCost } from './Utils';
 import { deleteVerifyArgs, getVerifyArgs } from './VerifyArgs';
 import { verifyContract, VerifyArgs, VerificationStrategy } from './Verify';
 import path from 'path';
@@ -589,18 +589,8 @@ export class DeploymentManager {
    * @param timeLimit time limit before timeout in milliseconds
    * @param wait time to wait between tries in milliseconds
    */
-  async retry<T>(fn: () => Promise<T>, retries: number = 7, timeLimit?: number, wait: number = 500): Promise<T> {
-    try {
-      return await asyncCallWithTimeout(fn(), timeLimit);
-    } catch (e) {
-      if (retries === 0) throw e;
-
-      console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-      await this.resetSignersPendingCounts();
-
-      await new Promise(ok => setTimeout(ok, wait));
-      return this.retry(fn, retries - 1, timeLimit, wait * 2);
-    }
+  async retry<T>(fn: () => Promise<T>, retries?: number, timeLimit?: number, wait?: number): Promise<T> {
+    return retry(fn, { retries, timeLimit, wait, beforeRetry: () => this.resetSignersPendingCounts() });
   }
 
   tracer(): TraceFn {

@@ -3,6 +3,7 @@ import { ForkSpec, World } from './World';
 import { Loader } from './Loader';
 import { showReport, pluralize, Result, FormatConfig } from './Report';
 import { AssertionError } from 'chai';
+import { retry } from '../deployment_manager/Utils';
 
 export type Address = string;
 
@@ -154,37 +155,6 @@ export class Runner<T, U, R> {
 }
 
 
-async function retry(fn: () => Promise<void>, retries: number = 10, timeLimit?: number, wait: number = 250): Promise<void> {
-  try {
-    return await asyncCallWithTimeout(fn(), timeLimit);
-  } catch (e) {
-    if (retries === 0) throw e;
-    if (e.reason !== 'could not detect network')
-      throw e;
-
-    console.warn(`Retrying in ${wait}ms...`);
-
-    await new Promise(ok => setTimeout(ok, wait));
-    return retry(fn, retries - 1, timeLimit, wait >= 10000 ? 10000 : wait * 2);
-  }
-}
-
-async function asyncCallWithTimeout<T>(asyncPromise: Promise<T>, timeLimit: number = 5000_000): Promise<T> {
-  let timeoutHandle: string | number | NodeJS.Timeout;
-
-  const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timeoutHandle = setTimeout(
-      () => reject(new Error('Async call timeout limit reached')),
-      timeLimit
-    );
-  });
-
-  return Promise.race([asyncPromise, timeoutPromise]).then(result => {
-    clearTimeout(timeoutHandle);
-    return result;
-  });
-}
-
 export async function runScenarios(bases: ForkSpec[], glob: string = 'scenario/**.ts', output?: string) {
   const loader = await Loader.load(glob);
   const [runningScenarios, skippedScenarios] = loader.splitScenarios();
@@ -207,6 +177,12 @@ export async function runScenarios(bases: ForkSpec[], glob: string = 'scenario/*
         await world.auxiliaryDeploymentManager.spider();
       }
       runner = new Runner(base, world);
+    }, {
+      retries: 10,
+      timeLimit: 5_000_000,
+      wait: 250,
+      maxWait: 10_000,
+      shouldRetry: e => e.reason === 'could not detect network',
     });
 
     // NB: contexts are (still) a bit awkward
