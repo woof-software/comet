@@ -9,6 +9,9 @@ import { ConfiguratorIntermediate } from "contracts/migration/ConfiguratorInterm
 import { ConfiguratorIntermediateOptimism } from "contracts/migration/ConfiguratorIntermediateOptimism.sol";
 import { CometConfigurationIntermediate } from "contracts/migration/CometConfigurationIntermediate.sol";
 import { Configurator } from "contracts/Configurator.sol";
+import { ConfiguratorOptimism } from "contracts/marketupdates/ConfiguratorOptimism.sol";
+import { CometConfiguration } from "contracts/CometConfiguration.sol";
+import { IConfiguratorErrors } from "contracts/interfaces/configurator/IConfiguratorErrors.sol";
 import { FaucetToken } from "contracts/test/FaucetToken.sol";
 import { IERC20NonStandard } from "contracts/interfaces/IERC20NonStandard.sol";
 import { Test } from "forge-std/Test.sol";
@@ -137,8 +140,94 @@ contract ConfiguratorMigrationTest is Test {
     }
 
     /*//////////////////////////////////////////////////////////////
+                    SET CONFIGURATION AFTER MIGRATION
+    //////////////////////////////////////////////////////////////*/
+
+    // A migrated market has a base token but no asset list yet, so setConfiguration gives it its first asset list.
+    // It must keep the base token and tracking index scale it had before the migration
+
+    function test_setConfigurationOnMigratedMarket() public {
+        migrateCometA(address(new ConfiguratorIntermediate()), address(new Configurator()));
+        CometConfiguration.Configuration memory configuration = Configurator(address(proxy)).getConfiguration(cometA);
+        assertEq(configuration.assetList, address(0), "sanity check: the migrated market has no asset list yet");
+        configuration.assetList = makeAddr("assetList");
+
+        vm.prank(governor);
+        Configurator(address(proxy)).setConfiguration(cometA, configuration);
+
+        assertEq(Configurator(address(proxy)).getConfiguration(cometA).assetList, configuration.assetList);
+    }
+
+    function test_revertWhen_setConfigurationChangesBaseTokenOfMigratedMarket() public {
+        migrateCometA(address(new ConfiguratorIntermediate()), address(new Configurator()));
+        CometConfiguration.Configuration memory configuration = Configurator(address(proxy)).getConfiguration(cometA);
+        configuration.assetList = makeAddr("assetList");
+        configuration.baseToken = makeAddr("otherBaseToken");
+
+        vm.prank(governor);
+        vm.expectRevert(IConfiguratorErrors.ConfigurationAlreadyExists.selector);
+        Configurator(address(proxy)).setConfiguration(cometA, configuration);
+    }
+
+    function test_revertWhen_setConfigurationChangesTrackingIndexScaleOfMigratedMarket() public {
+        migrateCometA(address(new ConfiguratorIntermediate()), address(new Configurator()));
+        CometConfiguration.Configuration memory configuration = Configurator(address(proxy)).getConfiguration(cometA);
+        configuration.assetList = makeAddr("assetList");
+        configuration.trackingIndexScale += 1;
+
+        vm.prank(governor);
+        vm.expectRevert(IConfiguratorErrors.ConfigurationAlreadyExists.selector);
+        Configurator(address(proxy)).setConfiguration(cometA, configuration);
+    }
+
+    function test_setConfigurationOnMigratedMarket_optimism() public {
+        migrateCometA(address(new ConfiguratorIntermediateOptimism()), address(new ConfiguratorOptimism()));
+        CometConfiguration.Configuration memory configuration = ConfiguratorOptimism(address(proxy)).getConfiguration(cometA);
+        assertEq(configuration.assetList, address(0), "sanity check: the migrated market has no asset list yet");
+        configuration.assetList = makeAddr("assetList");
+
+        vm.prank(governor);
+        ConfiguratorOptimism(address(proxy)).setConfiguration(cometA, configuration);
+
+        assertEq(ConfiguratorOptimism(address(proxy)).getConfiguration(cometA).assetList, configuration.assetList);
+    }
+
+    function test_revertWhen_setConfigurationChangesBaseTokenOfMigratedMarket_optimism() public {
+        migrateCometA(address(new ConfiguratorIntermediateOptimism()), address(new ConfiguratorOptimism()));
+        CometConfiguration.Configuration memory configuration = ConfiguratorOptimism(address(proxy)).getConfiguration(cometA);
+        configuration.assetList = makeAddr("assetList");
+        configuration.baseToken = makeAddr("otherBaseToken");
+
+        vm.prank(governor);
+        vm.expectRevert(IConfiguratorErrors.ConfigurationAlreadyExists.selector);
+        ConfiguratorOptimism(address(proxy)).setConfiguration(cometA, configuration);
+    }
+
+    function test_revertWhen_setConfigurationChangesTrackingIndexScaleOfMigratedMarket_optimism() public {
+        migrateCometA(address(new ConfiguratorIntermediateOptimism()), address(new ConfiguratorOptimism()));
+        CometConfiguration.Configuration memory configuration = ConfiguratorOptimism(address(proxy)).getConfiguration(cometA);
+        configuration.assetList = makeAddr("assetList");
+        configuration.trackingIndexScale += 1;
+
+        vm.prank(governor);
+        vm.expectRevert(IConfiguratorErrors.ConfigurationAlreadyExists.selector);
+        ConfiguratorOptimism(address(proxy)).setConfiguration(cometA, configuration);
+    }
+
+    /*//////////////////////////////////////////////////////////////
                                 HELPERS
     //////////////////////////////////////////////////////////////*/
+
+    /// @dev Migrates cometA through the given intermediate implementation, then switches to the given final Configurator.
+    ///      Both intermediates have the same migrateAssetConfig, so the call goes through ConfiguratorIntermediate
+    function migrateCometA(address intermediateImplementation, address configuratorImplementation) internal {
+        proxyAdmin.upgrade(TransparentUpgradeableProxy(payable(address(proxy))), intermediateImplementation);
+        address[] memory cometList = new address[](1);
+        cometList[0] = cometA;
+        vm.prank(governor);
+        ConfiguratorIntermediate(address(proxy)).migrateAssetConfig(cometList);
+        proxyAdmin.upgrade(TransparentUpgradeableProxy(payable(address(proxy))), configuratorImplementation);
+    }
 
     /// @dev Sets a market's V1 Configuration
     function configureV1Market(address comet, uint256 numAssets) internal {

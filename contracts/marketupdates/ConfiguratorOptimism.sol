@@ -64,7 +64,7 @@ contract ConfiguratorOptimism is ConfiguratorStorageOptimism, IConfiguratorEvent
     /**
      * @notice Sets the entire Configuration for a Comet proxy
      * @dev Note: Called once per market, and the market must be given its asset list proxy (not the zero address).
-     *      Each market must have its own asset list proxy.
+     *      Each market must have its own asset list proxy. A migrated market must keep its `baseToken` and `trackingIndexScale`.
      *      After that every param is updated through its own setter, except `baseToken`, `trackingIndexScale`
      *      and `assetList`, which never change; the list itself is changed through the asset config setters and the next deploy
      **/
@@ -74,6 +74,11 @@ contract ConfiguratorOptimism is ConfiguratorStorageOptimism, IConfiguratorEvent
         if (oldConfiguration.assetList != address(0)) revert ConfigurationAlreadyExists();
         if (newConfiguration.assetList == address(0)) revert InvalidAddress();
         if (newConfiguration.baseToken == address(0)) revert ZeroBaseTokenAddress();
+        // A market migrated from the previous Configurator keeps its base token and tracking index scale
+        if (oldConfiguration.baseToken != address(0) &&
+            (oldConfiguration.baseToken != newConfiguration.baseToken ||
+             oldConfiguration.trackingIndexScale != newConfiguration.trackingIndexScale))
+            revert ConfigurationAlreadyExists();
 
         // Assets can be added before the configuration, so none of them may be the base token it sets
         AssetConfig[] storage cometAssetConfigs = assetConfigs[cometProxy];
