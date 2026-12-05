@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import { HardhatRuntimeEnvironment as HRE } from 'hardhat/types';
 import { Contract, providers } from 'ethers';
-import { ABI, BuildFile, ContractMetadata } from './Types';
+import { ABI, BuildFile, ContractMetadata, RetryOpts } from './Types';
 
 type InputOrOutput = {
   name: string;
@@ -145,6 +145,25 @@ export function txCost({ cumulativeGasUsed, effectiveGasPrice }: providers.Trans
 }
 
 /**
+ * Call an async function, retrying it with an exponential backoff when it fails or times out
+ * @param fn the async function to call; it's called again on each retry
+ */
+export async function retry<T>(fn: () => Promise<T>, opts: RetryOpts = {}): Promise<T> {
+  const { retries = 7, timeLimit, wait = 500, maxWait = Infinity, shouldRetry = () => true, beforeRetry } = opts;
+  try {
+    return await asyncCallWithTimeout(fn(), timeLimit);
+  } catch (e) {
+    if (retries === 0 || !shouldRetry(e)) throw e;
+
+    console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
+    await beforeRetry?.();
+
+    await new Promise(ok => setTimeout(ok, wait));
+    return retry(fn, { ...opts, retries: retries - 1, wait: Math.min(wait * 2, maxWait) });
+  }
+}
+
+/**
  * Call an async function with a maximum time limit (in milliseconds) for the timeout
  * @param asyncPromise an async promise to resolve
  * @param timeLimit time limit before timeout in milliseconds. Default is 2 min
@@ -159,8 +178,6 @@ export async function asyncCallWithTimeout<T>(asyncPromise: Promise<T>, timeLimi
     );
   });
 
-  return Promise.race([asyncPromise, timeoutPromise]).then(result => {
-    clearTimeout(timeoutHandle);
-    return result;
-  });
+  // Clear the timer whether the call succeeds or fails, so a failed call doesn't keep the process alive
+  return Promise.race([asyncPromise, timeoutPromise]).finally(() => clearTimeout(timeoutHandle));
 }
