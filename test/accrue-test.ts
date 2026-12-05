@@ -1,7 +1,7 @@
 import { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from 'build/types';
-import { ethers, expect, exp, makeProtocol, oneMonth, oneDay, defaultAssets, UserBasic, SnapshotRestorer, takeSnapshot} from './helpers';
+import { ethers, expect, exp, makeProtocol, oneMonth, oneDay, defaultAssets, UserBasic, SnapshotRestorer, takeSnapshot, fastForward } from './helpers';
 import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
-import { BigNumber } from 'ethers';
+import { BigNumber, ContractTransaction } from 'ethers';
 import { TotalsBasicStructOutput } from 'build/types/CometHarnessInterfaceExtendedAssetList';
 
 describe('accrue', function () {
@@ -879,6 +879,98 @@ describe('accrue', function () {
       await ethers.provider.send('evm_mine', []);
       await expect(comet.accrueAccount(alice.address)).to.be.revertedWithCustomError(comet, 'InvalidUInt64');
       await snapshot.restore();
+    });
+  });
+
+  // transferBase accrues before anything else, so any amount accrues; zero is used as it returns right after accrual
+  describe('base token transfer accrues', function () {
+    const skippedTime = 5 * 60 * 60; // 5 hours
+
+    let snapshot: SnapshotRestorer;
+    let totalsBefore: TotalsBasicStructOutput;
+    let totalsAfter: TotalsBasicStructOutput;
+    let supplyRateBefore: BigNumber;
+    let borrowRateBefore: BigNumber;
+    let transferTx: ContractTransaction;
+    let transferBlockTimestamp: number;
+    let timeElapsed: number;
+
+    before(async function () {
+      snapshot = await takeSnapshot();
+
+      // Open a borrow so utilization > 0 and the borrow index accrues too (not only the supply index)
+      const lenderSupply = exp(1_000, baseTokenDecimals);
+      await baseToken.allocateTo(alice.address, lenderSupply);
+      await baseToken.connect(alice).approve(comet.address, lenderSupply);
+      await comet.connect(alice).supply(baseToken.address, lenderSupply);
+
+      const collateralAmount = exp(1, 18);
+      await collaterals.WETH.allocateTo(dave.address, collateralAmount);
+      await collaterals.WETH.connect(dave).approve(comet.address, collateralAmount);
+      await comet.connect(dave).supply(collaterals.WETH.address, collateralAmount);
+      await comet.connect(dave).withdraw(baseToken.address, exp(100, baseTokenDecimals));
+
+      totalsBefore = await comet.totalsBasic();
+      // Rates the accrual applies: read before it, from the same stored state it uses
+      const utilization = await comet.getUtilization();
+      supplyRateBefore = await comet.getSupplyRate(utilization);
+      borrowRateBefore = await comet.getBorrowRate(utilization);
+
+      // The withdraw block is the last accrual, so the transfer block lands exactly 5 hours after it
+      await fastForward(skippedTime);
+    });
+
+    after(async function () {
+      await snapshot.restore();
+    });
+
+    it('transfer of zero is successful', async function () {
+      transferTx = await comet.connect(alice).transfer(bob.address, 0);
+      await expect(transferTx).to.not.be.reverted;
+    });
+
+    it('get totals and elapsed time after the transfer', async function () {
+      transferBlockTimestamp = (await ethers.provider.getBlock((await transferTx.wait()).blockNumber)).timestamp;
+      timeElapsed = transferBlockTimestamp - totalsBefore.lastAccrualTime;
+      totalsAfter = await comet.totalsBasic();
+    });
+
+    it('lastAccrualTime is the transfer block timestamp', async function () {
+      expect(totalsAfter.lastAccrualTime).to.equal(transferBlockTimestamp);
+    });
+
+    it('accrual covers exactly the skipped 5 hours', async function () {
+      expect(timeElapsed).to.equal(skippedTime);
+    });
+
+    it('supply index accrued by the supply rate over the elapsed time', async function () {
+      expect(totalsAfter.baseSupplyIndex).to.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(supplyRateBefore).mul(timeElapsed).div(FACTOR_SCALE)));
+    });
+
+    it('borrow index accrued by the borrow rate over the elapsed time', async function () {
+      expect(totalsAfter.baseBorrowIndex).to.equal(totalsBefore.baseBorrowIndex.add(totalsBefore.baseBorrowIndex.mul(borrowRateBefore).mul(timeElapsed).div(FACTOR_SCALE)));
+    });
+
+    it('tracking supply index accrued by the supply speed over the elapsed time', async function () {
+      expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
+    });
+
+    it('tracking borrow index accrued by the borrow speed over the elapsed time', async function () {
+      expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex.add(BigNumber.from(config.baseTrackingBorrowSpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsBefore.totalBorrowBase)));
+    });
+
+    it('utilization is computed from the accrued indices', async function () {
+      const totalSupply = totalsAfter.totalSupplyBase.mul(totalsAfter.baseSupplyIndex).div(INDEX_SCALE);
+      const totalBorrow = totalsAfter.totalBorrowBase.mul(totalsAfter.baseBorrowIndex).div(INDEX_SCALE);
+      expect(await comet.getUtilization()).to.equal(totalBorrow.mul(FACTOR_SCALE).div(totalSupply));
+    });
+
+    it('total supply base is not changed', async function () {
+      expect(totalsAfter.totalSupplyBase).to.equal(totalsBefore.totalSupplyBase);
+    });
+
+    it('total borrow base is not changed', async function () {
+      expect(totalsAfter.totalBorrowBase).to.equal(totalsBefore.totalBorrowBase);
     });
   });
 });
