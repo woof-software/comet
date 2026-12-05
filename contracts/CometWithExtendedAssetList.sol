@@ -1112,8 +1112,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (isBorrowersTransferPaused()) revert BorrowersTransferPaused();
             if (uint256(-srcBalance) < baseBorrowMin) revert BorrowTooSmall();
             if (!isBorrowCollateralized(src)) revert NotCollateralized();
-        } else {
-            if (isLendersTransferPaused()) revert LendersTransferPaused();
         }
 
         /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
@@ -1236,8 +1234,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (isBorrowersWithdrawPaused()) revert BorrowersWithdrawPaused();
             if (uint256(-srcBalance) < baseBorrowMin) revert BorrowTooSmall();
             if (!isBorrowCollateralized(src)) revert NotCollateralized();
-        } else {
-            if (isLendersWithdrawPaused()) revert LendersWithdrawPaused();
         }
 
         /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
