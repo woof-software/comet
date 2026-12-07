@@ -5,6 +5,7 @@ import { manualVerifyContract } from './ManualVerify';
 import { BuildFile } from './Types';
 import { debug } from './Utils';
 import { isTransientReadError, withRetry } from './Retry';
+import { withVerificationPolling } from './VerificationStatus';
 
 export type VerifyArgs =
   | { via: 'artifacts', address: string, constructorArguments: any, contract?: string }
@@ -25,11 +26,12 @@ export async function verifyContract(
   verifyArgs: VerifyArgs,
   hre: HardhatRuntimeEnvironment,
   raise = false,
-  retries = 10
+  retries = 10,
+  pollingTimeoutMs?: number
 ): Promise<boolean> {
   const address = verifyArgs.via === 'artifacts' ? verifyArgs.address : verifyArgs.contract?.address;
   try {
-    await withRetry(async () => {
+    await withRetry(() => withVerificationPolling(address, async () => {
       if (verifyArgs.via === 'artifacts') {
         await hre.run('verify:verify', {
           address: verifyArgs.address,
@@ -41,7 +43,7 @@ export async function verifyContract(
       } else {
         throw new Error('Unknown verification via');
       }
-    }, {
+    }, pollingTimeoutMs), {
       retries,
       baseDelayMs: 5000,
       isRetryable: isRetryableVerificationError,

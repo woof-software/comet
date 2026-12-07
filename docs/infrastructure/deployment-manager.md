@@ -364,7 +364,7 @@ Two verification paths (`Verify.ts`):
 - `via: 'artifacts'` → Hardhat's `verify:verify` task.
 - `via: 'buildfile'` → `ManualVerify.ts`, which submits the stored compiler metadata directly to the explorer API.
 
-"Already verified" counts as success. Transient explorer errors and delayed bytecode propagation use bounded retries with backoff. Final failures are logged and return `false` unless `raise` is set.
+"Already verified" counts as success. Transient explorer errors and delayed bytecode propagation use bounded retries with backoff. Status polling is limited to two minutes per explorer submission. If the result is still unknown, the error includes the contract address and verification ID. Final failures are logged and return `false` unless `raise` is set.
 
 The `deploy` task always tries to verify `comet:implementation` too (it is deployed by a factory, so the DM never saw its deploy), unless `--no-verify-impl`.
 
