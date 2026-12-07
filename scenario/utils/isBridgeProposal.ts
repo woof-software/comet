@@ -4,7 +4,7 @@ import { OpenProposal } from '../context/Gov';
 import { utils } from 'ethers';
 import { forkedHreForBase } from '../../plugins/scenario/utils/hreForBase';
 
-const EXCLUDED_ROOTS = ['comptrollerV2', 'comet', 'configurator', 'rewards', 'bulker', 'cometFactory'];
+const EXCLUDED_ROOTS = ['comptrollerV2', 'comet', 'configurator', 'bulker', 'cometFactory'];
 
 const CCTP_DOMAIN_TO_NETWORK: Record<number, string> = {
   0: 'mainnet',

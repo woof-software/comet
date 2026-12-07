@@ -1,4 +1,4 @@
-import { BigNumber, BigNumberish } from 'ethers';
+import { BigNumberish } from 'ethers';
 import { Loader, World, debug } from '../../plugins/scenario';
 import { Migration } from '../../plugins/deployment_manager';
 import {
@@ -24,7 +24,6 @@ import {
   SimpleTimelock,
   CometProxyAdmin,
   IGovernorBravo,
-  CometRewards,
   Fauceteer,
   BaseBulker,
   BaseBridgeReceiver,
@@ -68,7 +67,6 @@ export interface CometProperties {
   proxyAdmin: CometProxyAdmin;
   timelock: SimpleTimelock;
   governor: IGovernorBravo;
-  rewards: CometRewards;
   bulker: BaseBulker;
   bridgeReceiver: BaseBridgeReceiver;
   assetList: AssetList;
@@ -140,16 +138,6 @@ export class CometContext {
     return this.world.deploymentManager.contract('governor');
   }
 
-  async getRewards(): Promise<CometRewards> {
-    return this.world.deploymentManager.contract('rewards');
-  }
-
-  async getRewardToken(): Promise<ERC20> {
-    const signer = await this.world.deploymentManager.getSigner();
-    const { token } = await this.getRewardConfig();
-    return ERC20__factory.connect(token, signer);
-  }
-
   async getBulker(): Promise<BaseBulker> {
     return this.world.deploymentManager.contract('bulker');
   }
@@ -166,12 +154,6 @@ export class CometContext {
     const comet = await this.getComet();
     const configurator = await this.getConfigurator();
     return configurator.getConfiguration(comet.address);
-  }
-
-  async getRewardConfig(): Promise<{ token: string, rescaleFactor: BigNumber, shouldUpscale: boolean }> {
-    const comet = await this.getComet();
-    const rewards = await this.getRewards();
-    return await rewards.rewardConfig(comet.address);
   }
 
   async upgrade(configOverrides: ProtocolConfiguration): Promise<CometContext> {
@@ -439,7 +421,6 @@ async function getContextProperties(context: CometContext): Promise<CometPropert
     assetList: await context.getAssetList() as AssetList,
     timelock: await context.getTimelock(),
     governor: await context.getGovernor(),
-    rewards: await context.getRewards(),
     bulker: await context.getBulker(),
     bridgeReceiver: await context.getBridgeReceiver(),
   };

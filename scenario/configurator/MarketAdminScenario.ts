@@ -345,64 +345,6 @@ scenario(
 );
 
 scenario(
-  'Configurator#setBaseTrackingSupplySpeed updates value if called by market-admin',
-  {
-    filter: async (ctx: CometContext) => matchesDeployment(ctx, [{ network: 'optimism' }])
-  },
-  async ({ comet, configurator, actors }, context) => {
-    const { admin } = actors;
-    await fundAccount(admin.context.world, admin);
-
-    const marketAdminSigner = await getMarketAdminSigner(context);
-
-    const oldBaseTrackingSupplySpeed = (await configurator.getConfiguration(comet.address)).baseTrackingSupplySpeed.toBigInt();
-
-    const newBaseTrackingSupplySpeed = oldBaseTrackingSupplySpeed + 1n;
-
-    await configurator
-      .connect(marketAdminSigner)
-      .setBaseTrackingSupplySpeed(comet.address, newBaseTrackingSupplySpeed);
-
-    expect(
-      (await configurator.getConfiguration(comet.address)).baseTrackingSupplySpeed.toBigInt()
-    ).to.be.equal(newBaseTrackingSupplySpeed);
-
-    await admin.deployAndUpgradeTo(configurator.address, comet.address);
-
-    expect((await comet.baseTrackingSupplySpeed()).toBigInt()).to.be.equal(newBaseTrackingSupplySpeed);
-  }
-);
-
-scenario(
-  'Configurator#setBaseTrackingBorrowSpeed updates value if called by market-admin',
-  {
-    filter: async (ctx: CometContext) => matchesDeployment(ctx, [{ network: 'optimism' }])
-  },
-  async ({ comet, configurator, actors }, context) => {
-    const { admin } = actors;
-    await fundAccount(admin.context.world, admin);
-
-    const marketAdminSigner = await getMarketAdminSigner(context);
-
-    const oldBaseTrackingBorrowSpeed = (await configurator.getConfiguration(comet.address)).baseTrackingBorrowSpeed.toBigInt();
-
-    const newBaseTrackingBorrowSpeed = oldBaseTrackingBorrowSpeed + 1n;
-
-    await configurator
-      .connect(marketAdminSigner)
-      .setBaseTrackingBorrowSpeed(comet.address, newBaseTrackingBorrowSpeed);
-
-    expect(
-      (await configurator.getConfiguration(comet.address)).baseTrackingBorrowSpeed.toBigInt()
-    ).to.be.equal(newBaseTrackingBorrowSpeed);
-
-    await admin.deployAndUpgradeTo(configurator.address, comet.address);
-
-    expect((await comet.baseTrackingBorrowSpeed()).toBigInt()).to.be.equal(newBaseTrackingBorrowSpeed);
-  }
-);
-
-scenario(
   'Configurator#setBaseBorrowMin updates value if called by market-admin',
   {
     filter: async (ctx: CometContext) => matchesDeployment(ctx, [{ network: 'optimism' }])

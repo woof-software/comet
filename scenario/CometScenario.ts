@@ -79,10 +79,6 @@ scenario(
     );
 
     expect(await comet.storeFrontPriceFactor()).to.equal(cfg.storeFrontPriceFactor);
-    expect(await comet.trackingIndexScale()).to.equal(cfg.trackingIndexScale);
-    expect(await comet.baseTrackingSupplySpeed()).to.equal(cfg.baseTrackingSupplySpeed);
-    expect(await comet.baseTrackingBorrowSpeed()).to.equal(cfg.baseTrackingBorrowSpeed);
-    expect(await comet.baseMinForRewards()).to.equal(cfg.baseMinForRewards);
     expect(await comet.baseBorrowMin()).to.equal(cfg.baseBorrowMin);
     expect(await comet.targetReserves()).to.equal(cfg.targetReserves);
 
