@@ -48,9 +48,6 @@ export async function getCometConfig(comet: Contract, blockNumber?: number): Pro
     ),
     borrowPerSecondInterestRateBase: await comet.borrowPerSecondInterestRateBase(blockTag),
     storeFrontPriceFactor: await comet.storeFrontPriceFactor(blockTag),
-    baseTrackingSupplySpeed: await comet.baseTrackingSupplySpeed(blockTag),
-    baseTrackingBorrowSpeed: await comet.baseTrackingBorrowSpeed(blockTag),
-    baseMinForRewards: await comet.baseMinForRewards(blockTag),
     baseBorrowMin: await comet.baseBorrowMin(blockTag),
     targetReserves: await comet.targetReserves(blockTag),
     numAssets
