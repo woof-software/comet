@@ -1,6 +1,7 @@
 import { Signer, VoidSigner, Wallet, constants, providers, utils } from 'ethers';
 import { SignerJournal, TransactionAttempt, TransactionJournal } from './TransactionJournal';
-import { withRetry } from './Retry';
+import { withRetry, withTimeout } from './Retry';
+import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 
 class JournalBusy extends Error {}
 
@@ -32,8 +33,9 @@ async function findMinedTransaction(provider: providers.Provider, sender: string
 }
 
 function verifyTransaction(tx: providers.TransactionResponse, sender: string, attempt: TransactionAttempt) {
+  const expectedHash = attempt.hash ?? attempt.signedHash;
   if (tx.from.toLowerCase() !== sender || tx.nonce !== attempt.nonce || fingerprint(tx) !== attempt.fingerprint ||
-      (attempt.signedHash && tx.hash !== attempt.signedHash)) {
+      (expectedHash && tx.hash !== expectedHash)) {
     throw new Error(`Transaction ${tx.hash} does not match the recorded intent. Review before retrying.`);
   }
 }
@@ -69,6 +71,21 @@ export async function sendTx(
       const next: SignerJournal = { ...value, attempts: { ...value.attempts, [id]: { ...current, hash } } };
       if (next.active === id) delete next.active;
       if (!await journal.write(key, next, revision)) throw new JournalBusy(`Could not record transaction ${hash}. Review before retrying.`);
+    }, busy);
+  }
+
+  async function releaseRejectedAttempt(attempt: TransactionAttempt) {
+    await withRetry(async () => {
+      const { revision, value } = await journal.read(key);
+      const current = value.attempts[id];
+      if (value.active !== id || !current || current.hash ||
+          current.nonce !== attempt.nonce || current.fingerprint !== attempt.fingerprint) return;
+
+      const attempts = { ...value.attempts };
+      delete attempts[id];
+      if (!await journal.write(key, { attempts }, revision)) {
+        throw new JournalBusy(`Could not release the rejected transaction for ${label}`);
+      }
     }, busy);
   }
 
@@ -121,16 +138,41 @@ export async function sendTx(
 
   if (reserved.existing) return reserved.existing;
 
+  const unchecked = provider instanceof providers.JsonRpcProvider &&
+    (signer instanceof SignerWithAddress || signer instanceof providers.JsonRpcSigner)
+    ? provider.getUncheckedSigner(sender)
+    : undefined;
+
   let tx: providers.TransactionResponse;
   try {
-    tx = reserved.signed ? await provider.sendTransaction(reserved.signed) : await signer.sendTransaction(reserved.unsigned);
+    tx = reserved.signed ? await provider.sendTransaction(reserved.signed)
+      : await (unchecked ?? signer).sendTransaction(reserved.unsigned);
   } catch (error) {
-    console.error(`Transaction outcome unknown for ${label} (sender ${sender}, nonce ${reserved.attempt.nonce}). Review the journal before retrying.`);
+    const { code, transactionHash } = (error ?? {}) as { code?: string | number, transactionHash?: string };
+    if (!reserved.signed && typeof transactionHash === 'string' && utils.isHexString(transactionHash, 32)) {
+      console.error(`Transaction for ${label}: ${transactionHash}`);
+      await recordHash(reserved.attempt, transactionHash);
+    } else if (code === 'ACTION_REJECTED' || code === 4001) {
+      await releaseRejectedAttempt(reserved.attempt);
+    } else {
+      console.error(`Transaction outcome unknown for ${label} (sender ${sender}, nonce ${reserved.attempt.nonce}). Review the journal before retrying.`);
+    }
     throw error;
   }
-  verifyTransaction(tx, sender, reserved.attempt);
+
+  if (!unchecked) verifyTransaction(tx, sender, reserved.attempt);
+  if (!utils.isHexString(tx.hash, 32)) throw new Error(`Invalid transaction hash for ${label}. Review before retrying.`);
   console.log(`Transaction for ${label}: ${tx.hash}`);
   await recordHash(reserved.attempt, tx.hash);
+  if (unchecked) {
+    const hash = tx.hash;
+    tx = await withRetry(async () => {
+      const visible = await withTimeout(() => provider.getTransaction(hash), 10_000);
+      if (!visible) throw Object.assign(new Error(`Transaction ${hash} is not visible yet. Rerun to resume by hash.`), { code: 'TIMEOUT' });
+      return visible;
+    });
+    verifyTransaction(tx, sender, { ...reserved.attempt, hash });
+  }
   return tx;
 }
 

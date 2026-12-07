@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import hre from 'hardhat';
-import { constants, utils } from 'ethers';
+import { constants, providers, utils } from 'ethers';
 import { getGlobalDispatcher, MockAgent, setGlobalDispatcher } from 'undici';
 import { DeploymentManager } from '../DeploymentManager';
 import { githubTransactionJournal, localTransactionJournal, memoryTransactionJournal } from '../TransactionJournal';
@@ -120,18 +120,85 @@ describe('Transaction recovery', () => {
     const signer = await first.getSigner();
     const nonce = await signer.getTransactionCount();
     const expected = utils.getContractAddress({ from: signer.address, nonce });
-    const send = signer.sendTransaction.bind(signer);
+    const provider = signer.provider as providers.JsonRpcProvider;
+    const send = provider.send;
     const rpcError = new Error('RPC response was lost');
-    signer.sendTransaction = async request => {
-      await send(request);
-      throw rpcError;
+    provider.send = async (method, params) => {
+      const result = await send.call(provider, method, params);
+      if (method === 'eth_sendTransaction') throw rpcError;
+      return result;
     };
 
-    await assert.rejects(first.deploy('testToken', 'test/FaucetToken.sol', tokenArgs), error => error === rpcError);
+    try {
+      await assert.rejects(first.deploy('testToken', 'test/FaucetToken.sol', tokenArgs), error => error === rpcError);
+    } finally {
+      provider.send = send;
+    }
 
     const recovered = await manager().deploy('testToken', 'test/FaucetToken.sol', tokenArgs);
     assert.strictEqual(recovered.address, expected);
     assert.strictEqual(await signer.getTransactionCount(), nonce + 1);
+  });
+
+  it('saves the remote hash before reading the transaction and recovers it after an RPC error', async () => {
+    const [signer, recipient] = await hre.ethers.getSigners();
+    const provider = signer.provider as providers.JsonRpcProvider;
+    const send = provider.send;
+    const getTransaction = provider.getTransaction;
+    const journal = localTransactionJournal(path.join(directory, 'journal'));
+    const submit = () => sendTx(signer, journal, 'remote', { to: recipient.address, value: 1 });
+    const journalKey = `${(await provider.getNetwork()).chainId}-${signer.address.toLowerCase()}`;
+    const failure = new Error('RPC transaction lookup failed');
+    let broadcasts = 0;
+    let sentHash: string | undefined;
+    provider.send = async (method, params) => {
+      const result = await send.call(provider, method, params);
+      if (method === 'eth_sendTransaction') {
+        broadcasts++;
+        sentHash = result;
+      }
+      return result;
+    };
+
+    try {
+      provider.getTransaction = async hash => {
+        assert.ok(sentHash, 'Expected a hash from eth_sendTransaction before lookup');
+        const { value } = await journal.read(journalKey);
+        assert.strictEqual(await hash, sentHash);
+        assert.strictEqual(value.attempts[utils.id('remote')].hash, sentHash);
+        throw failure;
+      };
+      await assert.rejects(submit(), error => error === failure);
+      assert.ok(sentHash, 'Expected a hash for recovery');
+      provider.getTransaction = getTransaction;
+      assert.strictEqual((await submit()).hash, sentHash);
+      assert.strictEqual(broadcasts, 1);
+    } finally {
+      provider.getTransaction = getTransaction;
+      provider.send = send;
+    }
+  });
+
+  it('releases the reserved nonce when the remote signer declines the transaction', async () => {
+    const [signer, recipient] = await hre.ethers.getSigners();
+    const provider = signer.provider as providers.JsonRpcProvider;
+    const send = provider.send;
+    const journal = localTransactionJournal(path.join(directory, 'journal'));
+    const nonce = await signer.getTransactionCount('pending');
+    const submit = () => sendTx(signer, journal, 'declined', { to: recipient.address, value: 1 });
+    const rejected = Object.assign(new Error('User rejected the signature'), { code: 4001 });
+
+    provider.send = (method, params) => method === 'eth_sendTransaction'
+      ? Promise.reject(rejected)
+      : send.call(provider, method, params);
+    try {
+      await assert.rejects(submit(), error => error === rejected);
+      assert.strictEqual(await signer.getTransactionCount('pending'), nonce);
+    } finally {
+      provider.send = send;
+    }
+
+    assert.strictEqual((await submit()).nonce, nonce);
   });
 
   it('resumes a deployment when receipt waiting times out after the hash was saved', async () => {
@@ -171,9 +238,11 @@ describe('Transaction recovery', () => {
     const journalPath = path.join(directory, 'journal');
     const nonce = await signer.getTransactionCount();
     const failure = new Error('send timed out');
-    const originalSend = signer.sendTransaction;
+    const provider = signer.provider as providers.JsonRpcProvider;
+    const originalSend = provider.send;
     let attempts = 0;
-    signer.sendTransaction = async () => {
+    provider.send = async (method, params) => {
+      if (method !== 'eth_sendTransaction') return originalSend.call(provider, method, params);
       attempts++;
       throw failure;
     };
@@ -185,7 +254,7 @@ describe('Transaction recovery', () => {
       assert.strictEqual(attempts, 1);
       assert.strictEqual(await signer.getTransactionCount(), nonce);
     } finally {
-      signer.sendTransaction = originalSend;
+      provider.send = originalSend;
     }
   });
 
