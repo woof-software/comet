@@ -19,12 +19,6 @@
     "borrowSlopeHigh": 1.8,
     "borrowBase": 0.015
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "231_481_481_481e0",
-    "baseBorrowSpeed": "92_592_592_592e0",
-    "baseMinForRewards": "1000e6"
-  },
   "assets": {
     "cbETH": {
       "address": "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22",

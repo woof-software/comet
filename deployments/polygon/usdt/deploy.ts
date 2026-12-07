@@ -20,7 +20,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
   const cometFactory = await deploymentManager.fromDep('cometFactory', 'polygon', 'usdc');
   const $configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'polygon', 'usdc');
   const configurator = await deploymentManager.fromDep('configurator', 'polygon', 'usdc');
-  const rewards = await deploymentManager.fromDep('rewards', 'polygon', 'usdc');
   const bulker = await deploymentManager.fromDep('bulker', 'polygon', 'usdc');
   const localTimelock = await deploymentManager.fromDep('timelock', 'polygon', 'usdc');
   const bridgeReceiver = await deploymentManager.fromDep('bridgeReceiver', 'polygon', 'usdc');
@@ -33,7 +32,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
     bridgeReceiver, 
     bulker,
     fxChild,
-    rewards,
     COMP
   };
 }

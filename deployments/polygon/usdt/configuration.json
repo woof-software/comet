@@ -20,13 +20,6 @@
     "borrowSlopeHigh": 4.3,
     "borrowBase": 0.015
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "92592592592e0",
-    "baseBorrowSpeed": "46296296296e0",
-    "baseMinForRewards": "1000e6"
-  },
-  "rewardTokenAddress": "0x8505b9d2254A7Ae468c0E9dd10Ccea3A837aef5c",
   "assets": {
     "WMATIC": {
       "address": "0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270",

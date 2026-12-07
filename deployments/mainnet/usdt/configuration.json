@@ -20,13 +20,6 @@
     "borrowSlopeHigh": 3.2,
     "borrowBase": 0.015
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "810185185185e0",
-    "baseBorrowSpeed": "578703703703e0",
-    "baseMinForRewards": "100000e6"
-  },
-  "rewardTokenAddress": "0xc00e94Cb662C3520282E6f5717214004A7f26888",
   "assets": {
     "COMP": {
       "address": "0xc00e94Cb662C3520282E6f5717214004A7f26888",

@@ -19,12 +19,6 @@
     "supplyKink": 0.85,
     "supplySlopeHigh": 1.339
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "0e0",
-    "baseBorrowSpeed": "0e0",
-    "baseMinForRewards": "1000e18"
-  },
   "assets": {
     "USDC": {
       "address": "0x0b7007c13325c48911f73a2dad5fa5dcbf808adc",

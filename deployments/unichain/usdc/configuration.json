@@ -18,12 +18,6 @@
       "supplyKink": 0.9,
       "supplySlopeHigh": 3.034
     },
-    "tracking": {
-      "indexScale": "1e15",
-      "baseSupplySpeed": "11574074074e0",
-      "baseBorrowSpeed": "11574074074e0",
-      "baseMinForRewards": "10000e6"
-    },
     "assets": {
       "UNI": {
         "address": "0x8f187aa05619a017077f5308904739877ce9ea21",

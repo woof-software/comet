@@ -19,12 +19,6 @@
     "borrowSlopeHigh": 3.2,
     "borrowBase": 0.015
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "138888888888e0",
-    "baseBorrowSpeed": "115740740740e0",
-    "baseMinForRewards": "10000e6"
-  },
   "assets": {
     "ARB": {
       "address": "0x912ce59144191c1204e64559fe8253a0e49e6548",

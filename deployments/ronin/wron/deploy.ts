@@ -38,7 +38,6 @@ async function deployContracts(
   const _cometAdmin = await deploymentManager.fromDep('cometAdmin', 'ronin', 'weth');
   const _$configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'ronin', 'weth');
   const _configurator = await deploymentManager.fromDep('configurator', 'ronin', 'weth');
-  const _rewards = await deploymentManager.fromDep('rewards', 'ronin', 'weth');
   const bulker = await deploymentManager.fromDep('bulker', 'ronin', 'weth');
   const _localTimelock = await deploymentManager.fromDep('timelock', 'ronin', 'weth');
   const bridgeReceiver = await deploymentManager.fromDep('bridgeReceiver', 'ronin', 'weth');

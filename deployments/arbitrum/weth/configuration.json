@@ -6,7 +6,6 @@
     "borrowMin": "0.1e18",
     "governor": "0x3fB4d38ea7EC20D91917c09591490Eeda38Cf88A",
     "pauseGuardian": "0x78E6317DD6D43DdbDa00Dce32C2CbaFc99361a9d",
-    "rewardTokenAddress": "0x354A6dA3fcde098F8389cad84b0182725c6C91dE",
     "storeFrontPriceFactor": 0.7,
     "targetReserves": "5000e18",
     "maxSupportedUtilization": "2e18",
@@ -19,12 +18,6 @@
       "borrowSlopeLow": 0.014,
       "borrowSlopeHigh": 1.15,
       "borrowBase": 0.01
-    },
-    "tracking": {
-      "indexScale": "1e15",
-      "baseSupplySpeed": "69444444444e0",
-      "baseBorrowSpeed": "46296296296e0",
-      "baseMinForRewards": "1000e18"
     },
     "assets": {
       "weETH": {

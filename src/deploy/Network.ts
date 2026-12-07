@@ -110,15 +110,10 @@ export async function deployNetworkComet(
     borrowPerYearInterestRateSlopeHigh,
     borrowPerYearInterestRateBase,
     storeFrontPriceFactor,
-    trackingIndexScale,
-    baseTrackingSupplySpeed,
-    baseTrackingBorrowSpeed,
-    baseMinForRewards,
     baseBorrowMin,
     targetReserves,
     maxSupportedUtilization,
     assetConfigs,
-    rewardTokenAddress
   } = await getConfiguration(deploymentManager, configOverrides);
 
   /* Deploy contracts */
@@ -214,10 +209,6 @@ export async function deployNetworkComet(
     borrowPerYearInterestRateSlopeHigh,
     borrowPerYearInterestRateBase,
     storeFrontPriceFactor,
-    trackingIndexScale,
-    baseTrackingSupplySpeed,
-    baseTrackingBorrowSpeed,
-    baseMinForRewards,
     baseBorrowMin,
     targetReserves,
     maxSupportedUtilization,
@@ -236,13 +227,6 @@ export async function deployNetworkComet(
     'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
     [tmpCometImpl.address, cometAdmin.address, []], // NB: temporary implementation contract
     maybeForce(),
-  );
-
-  const rewards = await deploymentManager.deploy(
-    'rewards',
-    'CometRewards.sol',
-    [admin.address],
-    maybeForce(deploySpec.rewards)
   );
 
   /* Wire things up */
@@ -319,10 +303,10 @@ export async function deployNetworkComet(
         trace(await wait(configurator.connect(admin).setConfiguration(comet.address, configuration)));
       } else {
         // setConfiguration sets the asset list only once, so a market that already has one gets each changed field
-        // through its own setter, named set<Field>. The base token and tracking index scale never change, and the
-        // asset list proxy stays the one set first
+        // through its own setter, named set<Field>. The base token never changes, and the asset list proxy stays
+        // the one set first
         for (const field of Object.keys(configuration)) {
-          if (['baseToken', 'trackingIndexScale', 'assetList'].includes(field)) continue;
+          if (['baseToken', 'assetList'].includes(field)) continue;
           if (BigInt(storedConfiguration[field].toString()) === BigInt(configuration[field].toString())) continue;
           const setter = `set${field[0].toUpperCase()}${field.slice(1)}`;
           trace(`Calling ${setter} in Configurator for ${comet.address}`);
@@ -334,14 +318,6 @@ export async function deployNetworkComet(
       trace(await wait(cometAdmin.connect(admin).deployAndUpgradeTo(configurator.address, comet.address)));
 
       trace(`New Comet implementation at ${await cometAdmin.getProxyImplementation(comet.address)}`);
-    }
-  );
-
-  await deploymentManager.idempotent(
-    async () => amAdmin && rewardTokenAddress !== undefined && !sameAddress((await rewards.rewardConfig(comet.address)).token, rewardTokenAddress),
-    async () => {
-      trace(`Setting reward token in CometRewards to ${rewardTokenAddress} for ${comet.address}`);
-      trace(await wait(rewards.connect(admin).setRewardConfig(comet.address, rewardTokenAddress)));
     }
   );
 
@@ -363,13 +339,5 @@ export async function deployNetworkComet(
     }
   );
 
-  await deploymentManager.idempotent(
-    async () => !sameAddress(await rewards.governor(), governor),
-    async () => {
-      trace(`Transferring governor of CometRewards to ${governor}`);
-      trace(await wait(rewards.connect(admin).transferGovernor(governor)));
-    }
-  );
-
-  return { comet, configurator, rewards, cometFactory };
+  return { comet, configurator, cometFactory };
 }

@@ -20,13 +20,6 @@
     "supplyKink": 0.9,
     "supplySlopeHigh": 3.6
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "289351851851e0",
-    "baseBorrowSpeed": "289351851851e0",
-    "baseMinForRewards": "10000e18"
-  },
-  "rewardTokenAddress": "0xc00e94Cb662C3520282E6f5717214004A7f26888",
   "assets": {
     "WETH": {
       "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",

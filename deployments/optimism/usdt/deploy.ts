@@ -53,7 +53,6 @@ async function deployContracts(
   const cometFactory = await deploymentManager.fromDep('cometFactory', 'optimism', 'usdc');
   const $configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'optimism', 'usdc');
   const configurator = await deploymentManager.fromDep('configurator', 'optimism', 'usdc');
-  const rewards = await deploymentManager.fromDep('rewards', 'optimism', 'usdc');
   const bulker = await deploymentManager.fromDep('bulker', 'optimism', 'usdc');
   const localTimelock = await deploymentManager.fromDep('timelock', 'optimism', 'usdc');
   const bridgeReceiver = await deploymentManager.fromDep('bridgeReceiver', 'optimism', 'usdc');
@@ -65,7 +64,6 @@ async function deployContracts(
     ...deployed,
     bridgeReceiver, 
     bulker,
-    rewards,
     COMP
   };
 }

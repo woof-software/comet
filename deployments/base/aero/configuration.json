@@ -18,12 +18,6 @@
     "borrowSlopeHigh": 15,
     "borrowBase": 0.04
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "173611111111e0",
-    "baseBorrowSpeed": "173611111111e0",
-    "baseMinForRewards": "1000e18"
-  },
   "assets": {
     "WETH": {
       "address": "0x4200000000000000000000000000000000000006",

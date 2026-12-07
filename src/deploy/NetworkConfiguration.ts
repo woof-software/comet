@@ -65,13 +65,6 @@ interface NetworkRateConfiguration {
   borrowBase: number;
 }
 
-interface NetworkTrackingConfiguration {
-  indexScale: ScientificNotation;
-  baseSupplySpeed: ScientificNotation;
-  baseBorrowSpeed: ScientificNotation;
-  baseMinForRewards: ScientificNotation;
-}
-
 interface NetworkAssetConfiguration {
   address?: string;
   priceFeed: string;
@@ -94,10 +87,7 @@ export interface NetworkConfiguration {
   targetReserves: ScientificNotation;
   maxSupportedUtilization: ScientificNotation;
   rates: NetworkRateConfiguration;
-  tracking: NetworkTrackingConfiguration;
   assets: { [name: string]: NetworkAssetConfiguration };
-  rewardToken?: string;
-  rewardTokenAddress?: string;
 }
 
 function getContractAddress(contractName: string, contracts: ContractMap, fallbackAddress?: string): string {
@@ -142,12 +132,6 @@ function getOverridesOrConfig(
     borrowPerYearInterestRateSlopeHigh: _ => percentage(rates.borrowSlopeHigh, false),
     borrowPerYearInterestRateBase: _ => percentage(rates.borrowBase),
   });
-  const trackingInfoMapping = (tracking: NetworkTrackingConfiguration) => ({
-    trackingIndexScale: _ => stringToBigInt(tracking.indexScale),
-    baseTrackingSupplySpeed: _ => stringToBigInt(tracking.baseSupplySpeed),
-    baseTrackingBorrowSpeed: _ => stringToBigInt(tracking.baseBorrowSpeed),
-    baseMinForRewards: _ => stringToBigInt(tracking.baseMinForRewards),
-  });
   const mapping = () => ({
     name: _ => config.name,
     symbol: _ => config.symbol,
@@ -160,11 +144,7 @@ function getOverridesOrConfig(
     targetReserves: _ => stringToBigInt(config.targetReserves),
     maxSupportedUtilization: _ => stringToBigInt(config.maxSupportedUtilization),
     ...interestRateInfoMapping(config.rates),
-    ...trackingInfoMapping(config.tracking),
     assetConfigs: _ => getAssetConfigs(config.assets, contracts),
-    rewardTokenAddress: _ => (config.rewardToken || config.rewardTokenAddress) ?
-      getContractAddress(config.rewardToken, contracts, config.rewardTokenAddress) :
-      undefined,
   });
   const result = Object.entries(mapping()).reduce((acc, [k, f]) => {
     return { [k]: overrides[k] ?? f(config), ...acc };

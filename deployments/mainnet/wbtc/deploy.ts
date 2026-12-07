@@ -24,7 +24,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
   const _cometAdmin = await deploymentManager.fromDep('cometAdmin', 'mainnet', 'usdc');
   const _$configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'mainnet', 'usdc');
   const _configurator = await deploymentManager.fromDep('configurator', 'mainnet', 'usdc');
-  const rewards = await deploymentManager.fromDep('rewards', 'mainnet', 'usdc');
   const bulker = await deploymentManager.fromDep('bulker', 'mainnet', 'weth');
 
   // Deploy Comet
@@ -33,7 +32,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
   return {
     ...deployed,
     bulker,
-    rewards,
     COMP
   };
 }

@@ -23,7 +23,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
   const cometFactory = await deploymentManager.fromDep('cometFactory', 'arbitrum', 'usdc.e');
   const $configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'arbitrum', 'usdc.e');
   const configurator = await deploymentManager.fromDep('configurator', 'arbitrum', 'usdc.e');
-  const rewards = await deploymentManager.fromDep('rewards', 'arbitrum', 'usdc.e');
   const bulker = await deploymentManager.fromDep('bulker', 'arbitrum', 'usdc.e');
   const localTimelock = await deploymentManager.fromDep('timelock', 'arbitrum', 'usdc.e');
   const bridgeReceiver = await deploymentManager.fromDep('bridgeReceiver', 'arbitrum', 'usdc.e');
@@ -35,6 +34,5 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
     ...deployed,
     bridgeReceiver, 
     bulker, 
-    rewards, 
   };
 }

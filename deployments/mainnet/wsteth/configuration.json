@@ -19,13 +19,6 @@
     "borrowKink": 0.85,
     "borrowSlopeHigh": 1.15
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "92592592592e0",
-    "baseBorrowSpeed": "46296296296e0",
-    "baseMinForRewards": "10e18"
-  },
-  "rewardTokenAddress": "0xc00e94cb662c3520282e6f5717214004a7f26888",
   "assets": {
     "rsETH": {
       "address": "0xA1290d69c65A6Fe4DF752f95823fae25cB99e5A7",

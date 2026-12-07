@@ -80,7 +80,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
   const cometFactory = await deploymentManager.fromDep('cometFactory', 'optimism', 'usdc');
   const $configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'optimism', 'usdc');
   const configurator = await deploymentManager.fromDep('configurator', 'optimism', 'usdc');
-  const rewards = await deploymentManager.fromDep('rewards', 'optimism', 'usdc');
   const bulker = await deploymentManager.fromDep('bulker', 'optimism', 'usdc');
   const localTimelock = await deploymentManager.fromDep('timelock', 'optimism', 'usdc');
   const bridgeReceiver = await deploymentManager.fromDep('bridgeReceiver', 'optimism', 'usdc');
@@ -92,7 +91,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
     ...deployed,
     bridgeReceiver,
     bulker,
-    rewards,
     COMP
   };
 }

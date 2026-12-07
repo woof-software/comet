@@ -63,17 +63,6 @@ export default async function deploy(deploymentManager: DeploymentManager, deplo
     baseTokenPriceFeed: daiPriceFeed.address,
     assetConfigs: [assetConfig0, assetConfig1],
   });
-  const { rewards } = deployed;
-
-  await deploymentManager.idempotent(
-    async () => (await GOLD.balanceOf(rewards.address)).eq(0),
-    async () => {
-      trace(`Sending some GOLD to CometRewards`);
-      const amount = exp(2_000_000, 8);
-      trace(await wait(GOLD.connect(signer).transfer(rewards.address, amount)));
-      trace(`GOLD.balanceOf(${rewards.address}): ${await GOLD.balanceOf(rewards.address)}`);
-    }
-  );
 
   // Mint some tokens
   trace(`Attempting to mint as ${signer.address}...`);

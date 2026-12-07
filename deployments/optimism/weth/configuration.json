@@ -18,12 +18,6 @@
     "borrowKink": 0.85,
     "borrowSlopeHigh": 1.15
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "46296296296e0",
-    "baseBorrowSpeed": "34722222222e0",
-    "baseMinForRewards": "1e18"
-  },
   "assets": {
     "wstETH": {
       "address": "0x1F32b1c2345538c0c6f582fCB022739c4A194Ebb",

@@ -18,12 +18,6 @@
     "supplyKink": 0.9,
     "supplySlopeHigh": 1.125
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "0e0",
-    "baseBorrowSpeed": "0e0",
-    "baseMinForRewards": "10e18"
-  },
   "assets": {
     "WRON": {
       "address": "0xe514d9deb7966c8be0ca922de8a064264ea6bcd4",

@@ -18,12 +18,6 @@
     "supplyKink": 0.9,
     "supplySlopeHigh": 1.125
   },
-  "tracking": {
-    "indexScale": "1e15",
-    "baseSupplySpeed": "69444444444e0",
-    "baseBorrowSpeed": "46296296296e0",
-    "baseMinForRewards": "10e18"
-  },
   "assets": {
     "ezETH": {
       "address": "0x2416092f143378750bb29b79eD961ab195CcEea5",

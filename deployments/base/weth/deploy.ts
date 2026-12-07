@@ -35,7 +35,6 @@ async function deployContracts(
   const cometFactory = await deploymentManager.fromDep('cometFactory', 'base', 'usdbc');
   const $configuratorImpl = await deploymentManager.fromDep('configurator:implementation', 'base', 'usdbc');
   const configurator = await deploymentManager.fromDep('configurator', 'base', 'usdbc');
-  const rewards = await deploymentManager.fromDep('rewards', 'base', 'usdbc');
   const bulker = await deploymentManager.fromDep('bulker', 'base', 'usdbc');
   const l2CrossDomainMessenger = await deploymentManager.fromDep('l2CrossDomainMessenger', 'base', 'usdbc');
   const l2StandardBridge = await deploymentManager.fromDep('l2StandardBridge', 'base', 'usdbc');
