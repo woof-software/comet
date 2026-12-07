@@ -167,10 +167,6 @@ abstract contract ProtocolFixture is Test, AssetListDeployer {
             borrowPerYearInterestRateSlopeHigh: 3e18,
             borrowPerYearInterestRateBase: 0.005e18,
             storeFrontPriceFactor: FACTOR_SCALE,
-            trackingIndexScale: 1e15,
-            baseTrackingSupplySpeed: 1e15,
-            baseTrackingBorrowSpeed: 1e15,
-            baseMinForRewards: baseUnit,
             // In dollars, converted at the price the base token is configured with.
             baseBorrowMin: uint104(BASE_BORROW_MIN_USD * uint256(baseUnit) / assetSpecs[0].price),
             targetReserves: 0,

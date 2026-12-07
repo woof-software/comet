@@ -151,17 +151,14 @@ contract ConfiguratorMigrationTest is Test {
         assertEq(actual.borrowPerYearInterestRateSlopeHigh, expected.borrowPerYearInterestRateSlopeHigh);
         assertEq(actual.borrowPerYearInterestRateBase, expected.borrowPerYearInterestRateBase);
         assertEq(actual.storeFrontPriceFactor, expected.storeFrontPriceFactor);
-        assertEq(actual.trackingIndexScale, expected.trackingIndexScale);
-        assertEq(actual.baseTrackingSupplySpeed, expected.baseTrackingSupplySpeed);
-        assertEq(actual.baseTrackingBorrowSpeed, expected.baseTrackingBorrowSpeed);
-        assertEq(actual.baseMinForRewards, expected.baseMinForRewards);
         assertEq(actual.baseBorrowMin, expected.baseBorrowMin);
         assertEq(actual.targetReserves, expected.targetReserves);
-        // V1 has no maxSupportedUtilization. It takes the free bytes of the targetReserves slot, which V1 never wrote
+        // V1 has no maxSupportedUtilization. It shares the old baseMinForRewards and baseBorrowMin slot with assetList,
+        // which the migration clears
         assertEq(actual.maxSupportedUtilization, 0);
 
-        // The slot the old array used is now assetList, and it must read as no list yet.
-        // Every slot the old array's elements used is zeroed
+        // assetList takes the old baseMinForRewards and baseBorrowMin slot, which the migration clears, so it must read as
+        // no list yet. Every slot the old array's elements used is zeroed
         assertEq(actual.assetList, address(0));
         assertOldElementsZeroed(comet, expectedAssetConfigs[comet].length);
     }
