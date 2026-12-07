@@ -1,5 +1,6 @@
 import '../../plugins/scenario/type-extensions';
-import config from '../../hardhat.config';
+import config, { networkConfigs } from '../../hardhat.config';
+import { getSharedForkBlocks } from '../../plugins/scenario/utils/forkBlock';
 
 function resolveBases(all: string[], inputBases: string, inputNetwork: string): string[] {
   if (inputBases) {
@@ -22,7 +23,7 @@ function groupBy(names: string[], keyOf: (name: string) => string): { name: stri
   return [...groups.entries()].map(([name, groupBases]) => ({ name, bases: groupBases.join(',') }));
 }
 
-function main() {
+async function main() {
   const allBases = config.scenario.bases;
   const all = allBases.map((base) => base.name);
   const networkMap: Record<string, string> = {};
@@ -35,11 +36,20 @@ function main() {
   const runNetworkGroups = groupBy(bases, (name) => networkMap[name]);
   const runBaseGroups = groupBy(bases, (name) => name);
 
+  // Picked once here, so that every job forks a network at the same block. mainnet is always included, as the
+  // auxiliary base of every L2.
+  const networks = new Set(['mainnet', ...bases.map((name) => networkMap[name])]);
+  const forkBlocks = await getSharedForkBlocks(networkConfigs.filter((c) => networks.has(c.network)));
+
   process.stdout.write(JSON.stringify({
     bases,
     run_network_groups: runNetworkGroups,
     run_base_groups: runBaseGroups,
+    fork_blocks: forkBlocks,
   }));
 }
 
-main();
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

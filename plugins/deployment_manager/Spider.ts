@@ -24,6 +24,7 @@ export interface Spider {
   roots: Roots;
   aliases: Aliases;
   contracts: ContractMap;
+  context: Ctx;
 }
 
 interface Build {
@@ -245,11 +246,12 @@ export async function spider(
   hre: HRE,
   relations: RelationConfigMap,
   roots: Roots,
-  trace: TraceFn = debug
+  trace: TraceFn = debug,
+  previous?: Spider // crawl to build upon: what it found isn't crawled again
 ): Promise<Spider> {
-  const context = {};
-  const aliases = new Map();
-  const contracts = new Map();
+  const context: Ctx = Object.fromEntries(Object.entries(previous?.context ?? {}).map(([k, v]) => [k, [...v]]));
+  const aliases: Aliases = new Map(previous?.aliases);
+  const contracts: ContractMap = new Map(previous?.contracts);
 
   for (const [alias, address] of roots) {
     const node = { aliasRender: { template: alias, i: 0 }, address, path: [] };
@@ -274,5 +276,5 @@ export async function spider(
     maybeStore(alias, address, aliases);
   }
 
-  return { roots, aliases, contracts };
+  return { roots: new Map([...(previous?.roots ?? []), ...roots]), aliases, contracts, context };
 }

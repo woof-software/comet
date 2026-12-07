@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { ForkSpec } from '../../plugins/scenario/World';
+import { FORK_BLOCKS_ENV, getSharedForkBlocks } from '../../plugins/scenario/utils/forkBlock';
+import { networkConfigs } from '../../hardhat.config';
 import { mergeResults } from './mergeResults';
 import { JsonSuiteResult } from '../../plugins/scenario/Report';
 
@@ -79,6 +81,15 @@ export async function runMultistream(bases: ForkSpec[], perBase: boolean = false
 
   console.log(`Preparing: yarn build`);
   await run('yarn', ['build']);
+
+  // Child processes inherit the env, so the spiders and streams below all fork each network at the same block.
+  // mainnet is always included, as the auxiliary base of every L2.
+  if (!process.env[FORK_BLOCKS_ENV]) {
+    const networks = new Set(['mainnet', ...bases.map((b) => b.network)]);
+    const forkBlocks = await getSharedForkBlocks(networkConfigs.filter((c) => networks.has(c.network)));
+    process.env[FORK_BLOCKS_ENV] = JSON.stringify(forkBlocks);
+    console.log(`Preparing: forking at blocks ${process.env[FORK_BLOCKS_ENV]}`);
+  }
 
   if (mainnetBases.length > 0) {
     console.log(`Preparing: warming spider cache for mainnet (${mainnetBases.length} base(s)) first`);

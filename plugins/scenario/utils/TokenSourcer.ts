@@ -1,10 +1,10 @@
-import { HardhatRuntimeEnvironment } from 'hardhat/types';
-import { BigNumber, Contract, Event, EventFilter } from 'ethers';
+import { BigNumber, Contract, Event } from 'ethers';
 import { erc20 } from './ERC20';
+import { ForkSource, fetchLogs, getForkSource } from './fetchLogs';
 import { DeploymentManager } from '../../deployment_manager/DeploymentManager';
 
-const getMaxEntry = (args: [string, BigNumber][]) =>
-  args.reduce(([a1, m], [a2, e]) => (m.gte(e) == true ? [a1, m] : [a2, e]));
+const CONCURRENT_WINDOWS = 4;
+const CONCURRENT_BALANCES = 40;
 
 interface SourceTokenParameters {
   dm: DeploymentManager;
@@ -13,40 +13,6 @@ interface SourceTokenParameters {
   address: string;
   blacklist: string[];
   blockNumber?: number;
-}
-
-export async function fetchQuery(
-  contract: Contract,
-  filter: EventFilter,
-  fromBlock: number,
-  toBlock: number,
-  originalBlock: number,
-  MAX_SEARCH_BLOCKS = 40000,
-  BLOCK_SPAN = 2048
-): Promise<{ recentLogs: Event[], blocksDelta: number }> {
-  if (originalBlock - fromBlock > MAX_SEARCH_BLOCKS) {
-    throw(new Error(`No events found within ${MAX_SEARCH_BLOCKS} blocks for ${contract.address}`));
-  }
-  try {
-    const res = await contract.queryFilter(filter, fromBlock, toBlock);
-    if (res.length > 0) {
-      return { recentLogs: res, blocksDelta: toBlock - fromBlock };
-    } else {
-      const nextToBlock = fromBlock;
-      const nextFrom = fromBlock - BLOCK_SPAN;
-      if (nextFrom < 0) {
-        throw(new Error('No events found by chain genesis'));
-      }
-      return fetchQuery(contract, filter, nextFrom, nextToBlock, originalBlock);
-    }
-  } catch (err) {
-    if (err.message.includes('query returned more')) {
-      const midBlock = (fromBlock + toBlock) / 2;
-      return fetchQuery(contract, filter, midBlock, toBlock, originalBlock);
-    } else {
-      throw(err);
-    }
-  }
 }
 
 /// ETH balance is used for transfer out when amount is negative
@@ -107,7 +73,6 @@ async function addTokens(
   address: string,
   blacklist: string[],
   block?: number,
-  offsetBlocks?: number,
   MAX_SEARCH_BLOCKS = 40000,
   BLOCK_SPAN = 2048
 ) {
@@ -122,7 +87,6 @@ async function addTokens(
   let ethers = dm.hre.ethers;
   block = block ?? (await ethers.provider.getBlockNumber());
   let tokenContract = new ethers.Contract(asset, erc20, ethers.provider);
-  let filter = tokenContract.filters.Transfer();
   if (mintableByBridgeConfig[dm.network] && mintableByBridgeConfig[dm.network].map((addr: string) => addr.toLowerCase()).includes(asset.toLowerCase())) {
     await dm.hre.network.provider.request({
       method: 'hardhat_impersonateAccount',
@@ -135,64 +99,91 @@ async function addTokens(
     await tokenContract.connect(signer).mint(address, amount);
     return;
   }
-  let { recentLogs, blocksDelta } = await fetchQuery(
-    tokenContract,
-    filter,
-    block - BLOCK_SPAN - (offsetBlocks ?? 0),
-    block - (offsetBlocks ?? 0),
-    block,
-    MAX_SEARCH_BLOCKS,
-    BLOCK_SPAN
-  );
-  let holder = await searchLogs(recentLogs, amount, tokenContract, ethers, blacklist);
-  if (holder) {
-    await dm.hre.network.provider.request({
-      method: 'hardhat_impersonateAccount',
-      params: [holder],
-    });
-    let impersonatedSigner = await dm.getSigner(holder);
-    let impersonatedProviderTokenContract = tokenContract.connect(impersonatedSigner);
-    await dm.hre.network.provider.send('hardhat_setNextBlockBaseFeePerGas', ['0x0']);
-    await impersonatedProviderTokenContract.transfer(address, amount, { gasPrice: 0 });
-    await dm.hre.network.provider.request({
-      method: 'hardhat_stopImpersonatingAccount',
-      params: [holder],
-    });
-  } else {
-    if ((offsetBlocks ?? 0) > MAX_SEARCH_BLOCKS) throw "Error: Couldn't find sufficient tokens";
-    await addTokens(dm, amount, asset, address, blacklist, block, (offsetBlocks ?? 0) + blocksDelta);
+  const holder = await findHolder(dm, tokenContract, amount, blacklist, block, MAX_SEARCH_BLOCKS, BLOCK_SPAN);
+  await dm.hre.network.provider.request({
+    method: 'hardhat_impersonateAccount',
+    params: [holder],
+  });
+  let impersonatedSigner = await dm.getSigner(holder);
+  let impersonatedProviderTokenContract = tokenContract.connect(impersonatedSigner);
+  await dm.hre.network.provider.send('hardhat_setNextBlockBaseFeePerGas', ['0x0']);
+  await impersonatedProviderTokenContract.transfer(address, amount, { gasPrice: 0 });
+  await dm.hre.network.provider.request({
+    method: 'hardhat_stopImpersonatingAccount',
+    params: [holder],
+  });
+}
+
+// Finds an account that holds enough of the token, among those that transferred it most recently
+async function findHolder(
+  dm: DeploymentManager,
+  tokenContract: Contract,
+  amount: BigNumber,
+  blacklist: string[],
+  block: number,
+  maxSearchBlocks: number,
+  blockSpan: number
+): Promise<string> {
+  const source = getForkSource(dm.hre);
+  const filter = tokenContract.filters.Transfer();
+  const checked = new Set(blacklist.map((address) => address.toLowerCase()));
+
+  // Newest first, so that the search can stop early
+  const windows: [number, number][] = [];
+  for (let to = block; to - blockSpan >= Math.max(block - maxSearchBlocks, 0); to -= blockSpan) {
+    windows.push([to - blockSpan + 1, to]);
   }
+
+  // The newest window usually has a holder already, so only look at several at once after that
+  for (let i = 0; i < windows.length; i += i === 0 ? 1 : CONCURRENT_WINDOWS) {
+    const batch = windows.slice(i, i + (i === 0 ? 1 : CONCURRENT_WINDOWS));
+    const logsByWindow = await Promise.all(
+      batch.map(([from, to]) => fetchLogs(dm.hre, tokenContract, filter, from, to))
+    );
+    for (const logs of logsByWindow) {
+      // Accounts that got tokens on the fork have a balance the remote chain doesn't know about
+      const localLogs = logs.filter(({ blockNumber }) => !source || blockNumber > source.blockNumber);
+      const remoteLogs = logs.filter(({ blockNumber }) => source && blockNumber <= source.blockNumber);
+      const holder = await searchLogs(localLogs, amount, tokenContract, checked)
+        ?? await searchLogs(remoteLogs, amount, tokenContract, checked, source);
+      if (holder) return holder;
+    }
+  }
+  throw new Error(`No holder of ${amount} found within ${maxSearchBlocks} blocks for ${tokenContract.address}`);
 }
 
 async function searchLogs(
-  recentLogs: Event[],
+  logs: Event[],
   amount: BigNumber,
   tokenContract: Contract,
-  ethers: HardhatRuntimeEnvironment['ethers'],
-  blacklist?: string[],
-  logOffset?: number,
+  checked: Set<string>, // lowercase addresses to skip; the ones looked at here are added
+  source?: ForkSource // where to read balances, if not from the fork: reads can run concurrently there
 ): Promise<string | null> {
-  let addresses = new Set<string>();
-  if ((logOffset ?? 0) >= recentLogs.length) return null;
-  recentLogs.slice(logOffset ?? 0, (logOffset ?? 0) + 20).map((log) => {
-    addresses.add(log.args![0]);
-    addresses.add(log.args![1]);
-  });
-  let balancesDict = new Map<string, BigNumber>();
-  await Promise.all([
-    ...Array.from(addresses).map(async (address) => {
-      balancesDict.set(address, await tokenContract.balanceOf(address));
-    })
-  ]);
-  for (let address of blacklist) {
-    balancesDict.delete(address);
+  const addresses: string[] = [];
+  for (const address of logs.flatMap(({ args: [from, to] }): string[] => [from, to])) {
+    if (checked.has(address.toLowerCase())) continue;
+    checked.add(address.toLowerCase());
+    addresses.push(address);
   }
-  let balances = Array.from(balancesDict.entries());
-  if (balances.length > 0) {
-    let max = getMaxEntry(balances);
-    if (max[1].gte(amount)) {
-      return max[0];
+
+  const balanceReader = source ? tokenContract.connect(source.provider) : tokenContract;
+  const overrides = source ? { blockTag: source.blockNumber } : {};
+
+  for (let i = 0; i < addresses.length; i += CONCURRENT_BALANCES) {
+    const balances = await Promise.all(
+      addresses.slice(i, i + CONCURRENT_BALANCES).map(async (address) => ({
+        address,
+        balance: await balanceReader.balanceOf(address, overrides) as BigNumber,
+      }))
+    );
+    const candidates = balances
+      .filter(({ balance }) => balance.gte(amount))
+      .sort((a, b) => a.balance.gt(b.balance) ? -1 : 1);
+    for (const { address } of candidates) {
+      // It may have been spent on the fork since
+      const balance: BigNumber = await tokenContract.balanceOf(address);
+      if (balance.gte(amount)) return address;
     }
   }
-  return searchLogs(recentLogs, amount, tokenContract, ethers, blacklist, (logOffset ?? 0) + 20);
+  return null;
 }

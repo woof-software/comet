@@ -1,7 +1,7 @@
 import { StaticConstraint, debug } from '../../plugins/scenario';
 import { IGovernorBravo, ProposalState, OpenProposal } from '../context/Gov';
 import { CometContext } from '../context/CometContext';
-import { fetchLogs } from '../utils';
+import { fetchLogs } from '../../plugins/scenario/utils/fetchLogs';
 import { DeploymentManager } from '../../plugins/deployment_manager';
 import { isBridgedDeployment, voteForOpenProposal, executeOpenProposalAndRelay } from '../utils';
 import { getOpenBridgedProposals, executeBridgedProposal } from '../utils/bridgeProposal';
@@ -13,32 +13,30 @@ export async function getOpenProposals(deploymentManager: DeploymentManager, gov
   const searchBlocks = votingDelay + votingPeriod + timelockBuf;
   const block = await deploymentManager.hre.ethers.provider.getBlockNumber();
   const filter = governor.filters.ProposalCreated();
-  const logs = await fetchLogs(governor, filter, block - searchBlocks, block);
+  const allLogs = await fetchLogs(deploymentManager.hre, governor, filter, block - searchBlocks, block);
+  const logs = allLogs.filter((log) => log.args !== undefined);
+  const states = await Promise.all(logs.map(({ args: [id] }) => governor.state(id)));
   const proposals: OpenProposal[] = [];
-  if (logs) {
-    for (let log of logs) {
-      if (log.args === undefined) continue;
-      const [id, proposer, targets, values, signatures, calldatas, startBlock, endBlock] = log.args;
-      const state = await governor.state(id);
-      if ([
-        ProposalState.Pending,
-        ProposalState.Active,
-        ProposalState.Succeeded,
-        ProposalState.Queued,
-      ].includes(state)) {
-        proposals.push(
-          {
-            id,
-            proposer,
-            targets,
-            values,
-            signatures,
-            calldatas,
-            startBlock,
-            endBlock
-          }
-        );
-      }
+  for (const [i, log] of logs.entries()) {
+    const [id, proposer, targets, values, signatures, calldatas, startBlock, endBlock] = log.args;
+    if ([
+      ProposalState.Pending,
+      ProposalState.Active,
+      ProposalState.Succeeded,
+      ProposalState.Queued,
+    ].includes(states[i])) {
+      proposals.push(
+        {
+          id,
+          proposer,
+          targets,
+          values,
+          signatures,
+          calldatas,
+          startBlock,
+          endBlock
+        }
+      );
     }
   }
   return proposals;

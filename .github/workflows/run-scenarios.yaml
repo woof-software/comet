@@ -45,6 +45,7 @@ jobs:
       bases: ${{ steps.set-matrix.outputs.bases }}
       run_network_groups: ${{ steps.set-matrix.outputs.run_network_groups }}
       run_base_groups: ${{ steps.set-matrix.outputs.run_base_groups }}
+      fork_blocks: ${{ steps.set-matrix.outputs.fork_blocks }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -81,11 +82,14 @@ jobs:
           echo "bases=$(echo "$RESULT" | jq -c '.bases')" >> "$GITHUB_OUTPUT"
           echo "run_network_groups=$(echo "$RESULT" | jq -c '.run_network_groups')" >> "$GITHUB_OUTPUT"
           echo "run_base_groups=$(echo "$RESULT" | jq -c '.run_base_groups')" >> "$GITHUB_OUTPUT"
+          echo "fork_blocks=$(echo "$RESULT" | jq -c '.fork_blocks')" >> "$GITHUB_OUTPUT"
 
   prepare:
     name: Prepare Repository
     needs: [ generate-matrix ]
     runs-on: ubuntu-latest
+    env:
+      SCENARIO_FORK_BLOCKS: ${{ needs.generate-matrix.outputs.fork_blocks }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -163,6 +167,9 @@ jobs:
         group: ${{ inputs.multistream && fromJson(needs.generate-matrix.outputs.run_network_groups) || fromJson(needs.generate-matrix.outputs.run_base_groups) }}
     name: Run scenarios (${{ matrix.group.name }})
     runs-on: ubuntu-latest
+    # Same blocks as `prepare`, so the state it downloaded (in the cache/ it uploads) is reused
+    env:
+      SCENARIO_FORK_BLOCKS: ${{ needs.generate-matrix.outputs.fork_blocks }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

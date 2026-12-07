@@ -5,7 +5,7 @@ import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 import { Alias, Address, BuildFile, TraceFn } from './Types';
 import { getAliases, storeAliases, putAlias } from './Aliases';
 import { Cache } from './Cache';
-import { ContractMap, getBuildFile, seedArchiveCache } from './ContractMap';
+import { ContractMap, seedArchiveCache } from './ContractMap';
 import { DeployOpts, deploy, deployBuild } from './Deploy';
 import { fetchAndCacheContract, readContract } from './Import';
 import { getRelationConfig } from './RelationConfig';
@@ -52,6 +52,7 @@ export class DeploymentManager {
   contractsCache: ContractMap | null;
   _signers: SignerWithAddress[];
   bridgedDeploymentManagers: Map<string, DeploymentManager> = new Map();
+  private otherSpiders: Map<string, Spider> = new Map();
 
   constructor(
     network: string,
@@ -83,7 +84,6 @@ export class DeploymentManager {
         throw new Error(`Must provide hre to bridge to a different network deployment manager`);
       }
       const dm = new DeploymentManager(network, deployment, hre ?? this.hre, { writeCacheToDisk: true });
-      await dm.loadContractsFromExistingCache();
       await dm.spider();
       this.bridgedDeploymentManagers.set(key, dm);
     }
@@ -368,9 +368,11 @@ export class DeploymentManager {
 
   /* Deploys missing contracts from the deployment, using the user-space deploy.ts script */
   async runDeployScript(deploySpec: object): Promise<DeploymentDelta> {
+    this.otherSpiders.clear(); // may be outdated since the last run
     const oldStart = new Date;
     const oldCount = this.counter;
     const oldSpider = await this.spider();
+    const oldBlock = await this.hre.ethers.provider.getBlockNumber();
     const deployScript = this.cache.getFilePath({ rel: 'deploy.ts' });
     const { default: deployFn } = await import(deployScript);
     if (!deployFn || !deployFn.call) {
@@ -379,7 +381,16 @@ export class DeploymentManager {
     const deployed = await deployFn(this, deploySpec);
     const newStart = new Date;
     const newCount = this.counter;
-    const newSpider = await this.spider(deployed);
+    const newBlock = await this.hre.ethers.provider.getBlockNumber();
+
+    // The local network mines a block per transaction, so this tells whether the script did anything but deploy.
+    // If not, the existing contracts still relate to each other as before, and only the new ones need crawling.
+    const onlyDeployed = this.hre.network.name === 'hardhat' && newBlock - oldBlock === newCount - oldCount;
+    const noneReplaced = Object.entries(deployed as Deployed).every(([alias, { address }]) => {
+      const oldAddress = oldSpider.aliases.get(alias);
+      return oldAddress === undefined || oldAddress.toLowerCase() === address.toLowerCase();
+    });
+    const newSpider = await this.spider(deployed, onlyDeployed && noneReplaced ? oldSpider : undefined);
     return {
       old: { start: oldStart, count: oldCount, spider: oldSpider },
       new: { start: newStart, count: newCount, spider: newSpider }
@@ -403,51 +414,9 @@ export class DeploymentManager {
     return await verifyContract(args, this.hre, (await this.deployOpts()).raiseOnVerificationFailure);
   }
 
-  /* Loads contracts from existing cache (aliases.json and .contracts/*.json files) */
-  async loadContractsFromExistingCache() {
-    const trace = this.tracer();
-    
-    // Load aliases from deployments/{network}/{deployment}/aliases.json
-    const aliases = await getAliases(this.cache);
-    
-    if (aliases.size === 0) {
-      trace('No aliases found in cache');
-      return;
-    }
-    
-    trace(`Loading ${aliases.size} contracts from existing cache`);
-    
-    // Initialize contractsCache if it's empty
-    if (this.contractsCache === null) {
-      this.contractsCache = new Map();
-    }
-    
-    // Load build files for each alias
-    for (const [alias, address] of aliases.entries()) {
-      try {
-        // Read build file from cache by address
-        // Build files are stored in deployments/{network}/.contracts/{address}.json
-        const buildFile = await getBuildFile(this.cache, this.network, address);
-        
-        if (buildFile) {
-          // Create ethers Contract from build file
-          const contract = getEthersContract(address, buildFile, this.hre);
-          
-          // Store in contractsCache
-          this.contractsCache.set(alias, contract);
-          
-          trace(`Loaded ${alias} @ ${address} from cache`);
-        }
-      } catch (e) {
-        console.warn(`Failed to load contract ${alias} @ ${address} from cache:`, e.message);
-      }
-    }
-    
-    trace(`Successfully loaded ${this.contractsCache.size} contracts from cache`);
-  }
-
   /* Loads contract configuration by tracing from roots outwards, based on relationConfig */
-  async spider(deployed: Deployed = {}): Promise<Spider> {
+  /* Given the result of a previous crawl, only the newly deployed contracts are crawled, on top of it */
+  async spider(deployed: Deployed = {}, previous?: Spider): Promise<Spider> {
 
     // seed the cache with archived build files for the current network
     // the source is the comet-contracts-archive submodule (plugins/import/contracts-archive/<network>/.contracts/*.json)
@@ -458,29 +427,32 @@ export class DeploymentManager {
       this.network,
       this.deployment
     );
-    const roots = new Map([
-      ...await getRoots(this.cache),
-      ...Object.entries(deployed).map(([a, c]): [Alias, Address] => [a, c.address])
-    ]);
+    const deployedRoots = Object.entries(deployed).map(([a, c]): [Alias, Address] => [a, c.address]);
+    const roots = previous ? new Map(deployedRoots) : new Map([...await getRoots(this.cache), ...deployedRoots]);
     const crawl = await spider(
       this.cache,
       this.network,
       this.hre,
       relationConfigMap,
       roots,
-      this.tracer()
+      this.tracer(),
+      previous
     );
-    await putRoots(this.cache, roots);
+    await putRoots(this.cache, crawl.roots);
     await storeAliases(this.cache, crawl.aliases);
-    this.contractsCache = crawl.contracts;
+    this.contractsCache = new Map(crawl.contracts); // copied, as putAlias adds to it
     return crawl;
   }
 
   /* Spiders a different deployment, generally for a dependency on another deployment */
   async spiderOther(network: string, deployment: string): Promise<Spider> {
-    // TODO: cache these at a higher level to avoid all the unnecessary noise/ops?
-    const dm = new DeploymentManager(network, deployment, this.hre, { writeCacheToDisk: true });
-    return await dm.spider();
+    // Deploy scripts take many contracts from the same deployment, one call each, so it's only crawled once
+    const key = `${network}:${deployment}`;
+    if (!this.otherSpiders.has(key)) {
+      const dm = new DeploymentManager(network, deployment, this.hre, { writeCacheToDisk: true });
+      this.otherSpiders.set(key, await dm.spider());
+    }
+    return this.otherSpiders.get(key);
   }
 
   /* Stores a new alias, which can then be referenced via `deploymentManager.contract()` */
@@ -621,7 +593,7 @@ export class DeploymentManager {
   }
 
   diffDelta(delta: DeploymentDelta): string {
-    const withoutContracts = ({ contracts: _, ...rest }) => rest;
+    const withoutContracts = ({ contracts: _, context: __, ...rest }: Spider) => rest;
     const new_ = { ...delta.new, spider: withoutContracts(delta.new.spider) };
     const old_ = { ...delta.old, spider: withoutContracts(delta.old.spider) };
     return diff(new_, old_, {
