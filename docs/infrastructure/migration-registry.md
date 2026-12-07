@@ -27,6 +27,13 @@ enact. It adds the transaction hash as soon as the sender returns it. A later
 run with a recorded hash can recover the registry entry from the confirmed
 receipt without submitting again.
 
+When `govDm.propose(...)` submits a proposal, the transaction journal records
+the hash as soon as the RPC returns it. If writing that hash to the migration
+journal fails, rerun the same migration. The CLI reads the hash from the
+transaction journal, verifies the confirmed receipt and proposer, and updates
+the migration journal and registry. Without confirmed transaction evidence,
+the command stops for review.
+
 ### Recovering an interrupted enactment
 
 Wait for the original run to finish and coordinate with anyone else running
