@@ -328,18 +328,18 @@ describe('Transaction recovery', () => {
     (await first.contracts()).set('governor', governor);
     (await fresh.contracts()).set('governor', governor);
 
-    const tx = await first.propose(actions, 'P5 proposal');
-    const recovered = await fresh.propose(actions, 'P5 proposal');
+    const tx = await first.propose(actions, 'Recoverable proposal');
+    const recovered = await fresh.propose(actions, 'Recoverable proposal');
     const receipt = await recovered.wait();
 
     assert.strictEqual(recovered.hash, tx.hash);
     assert.strictEqual(receipt.events?.filter(event => event.event === 'ProposalCreated').length, 1);
     assert.strictEqual((await governor.proposalCount()).toNumber(), 1);
-    await assert.rejects(fresh.propose([{ ...actions[0], value: 1 }], 'P5 proposal'), /Transaction inputs changed/);
+    await assert.rejects(fresh.propose([{ ...actions[0], value: 1 }], 'Recoverable proposal'), /Transaction inputs changed/);
 
-    const external = await governor.propose([target.address], [0], [''], ['0x'], 'Outside P5');
+    const external = await governor.propose([target.address], [0], [''], ['0x'], 'Previously submitted proposal');
     await external.wait();
-    assert.strictEqual((await first.propose(actions, 'Outside P5')).hash, external.hash);
+    assert.strictEqual((await first.propose(actions, 'Previously submitted proposal')).hash, external.hash);
     assert.strictEqual((await governor.proposalCount()).toNumber(), 2);
   });
 });
