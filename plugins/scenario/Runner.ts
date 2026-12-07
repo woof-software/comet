@@ -4,10 +4,6 @@ import { Loader } from './Loader';
 import { showReport, pluralize, Result, FormatConfig } from './Report';
 import { AssertionError } from 'chai';
 
-export type Address = string;
-
-export type ResultFn<T, U, R> = (base: ForkSpec, scenario: Scenario<T, U, R>, err?: any) => void;
-
 function* combos<T>(choices: T[][]): Generator<T[]> {
   if (choices.length == 0) {
     yield [];
@@ -17,23 +13,11 @@ function* combos<T>(choices: T[][]): Generator<T[]> {
   }
 }
 
-async function identity<T>(ctx: T, _world: World): Promise<T> {
-  return ctx;
+function asList<Context>(solutions: Solution<Context> | Solution<Context>[]): Solution<Context>[] {
+  return Array.isArray(solutions) ? solutions : [solutions];
 }
 
-function asList<T>(v: T | T[]): T[] {
-  return [].concat(v);
-}
-
-function mapSolution<T>(s: Solution<T> | Solution<T>[] | null): Solution<T>[] {
-  if (s == null) {
-    return [identity];
-  } else {
-    return asList(s);
-  }
-}
-
-export class Runner<T, U, R> {
+export class Runner {
   base: ForkSpec;
   world: World;
 
@@ -42,7 +26,7 @@ export class Runner<T, U, R> {
     this.world = world;
   }
 
-  async *applyStaticConstraints<T, U>(env: ScenarioEnv<T, U>): AsyncGenerator<T> {
+  async *applyStaticConstraints<Context, Properties>(env: ScenarioEnv<Context, Properties>): AsyncGenerator<Context> {
     const { world } = this;
     const { constraints } = env;
 
@@ -51,29 +35,33 @@ export class Runner<T, U, R> {
 
     // generate worlds which satisfy the constraints
     // note: constraints should be independent or conflicts will be detected
-    const solutionChoices: Solution<T>[][] = await Promise.all(
-      constraints.map((c) => c.solve(world).then(mapSolution))
+    const solutions = await Promise.all(
+      constraints.map((c) => c.solve(world))
     );
-    const baseSolutions: Solution<T>[][] = [[identity]];
+    // null means the constraint has nothing to change, unlike [] which means it has no solution
+    const solutionChoices = solutions.filter((s) => s != null).map((s) => asList(s));
 
-    for (const combo of combos(baseSolutions.concat(solutionChoices))) {
+    for (const combo of combos(solutionChoices)) {
       // create a fresh copy of context that solutions can modify
-      // note: changes to the static ctx won't currently be shared with dynamic constraints
+      // note: changes to the static context won't currently be shared with dynamic constraints
       //  if context forking is added back to the env it could be supported
-      let ctx: T = await env.initializer(world);
+      let context: Context = await env.initializer(world);
 
       // apply each solution in the combo, then check they all still hold
       for (const solution of combo)
-        ctx = (await solution(ctx, world)) || ctx;
+        context = (await solution(context, world)) || context;
       for (const constraint of constraints)
         await constraint.check(world);
-      yield ctx;
+      yield context;
 
       worldSnapshot = await world._revertAndSnapshot(worldSnapshot);
     }
   }
 
-  async run(scenario: Scenario<T, U, R>, context: T): Promise<Result> {
+  async run<Context, Properties, Requirements>(
+    scenario: Scenario<Context, Properties, Requirements>,
+    staticContext: Context
+  ): Promise<Result> {
     const { base, world } = this;
     const { constraints = [], env } = scenario;
 
@@ -85,30 +73,31 @@ export class Runner<T, U, R> {
 
     // generate worlds which satisfy the constraints
     // note: constraints should be independent or conflicts will be detected
-    const solutionChoices: Solution<T>[][] = await Promise.all(
-      constraints.map((c) => c.solve(scenario.requirements, context, world).then(mapSolution))
+    const solutions = await Promise.all(
+      constraints.map((c) => c.solve(scenario.requirements, staticContext, world))
     );
-    const baseSolutions: Solution<T>[][] = [[identity]];
+    // null means the constraint has nothing to change, unlike [] which means it has no solution
+    const solutionChoices = solutions.filter((s) => s != null).map((s) => asList(s));
 
-    let cumulativeGas = 0;
-    for (const combo of combos(baseSolutions.concat(solutionChoices))) {
+    let cumulativeGas: number;
+    for (const combo of combos(solutionChoices)) {
       // create a fresh copy of context that solutions can modify
       // note: context is not 'forked' from the static constraint context
       //  a forker could be added back to the env if needed to support that
-      let ctx: T = await env.initializer(world);
+      let context: Context = await env.initializer(world);
 
       try {
         // apply each solution in the combo, then check they all still hold
         for (const solution of combo) {
-          ctx = (await solution(ctx, world)) || ctx;
+          context = (await solution(context, world)) || context;
         }
 
         for (const constraint of constraints) {
-          await constraint.check(scenario.requirements, ctx, world);
+          await constraint.check(scenario.requirements, context, world);
         }
 
         // requirements met, run the property
-        let txnReceipt = await scenario.property(await env.transformer(ctx), ctx, world);
+        let txnReceipt = await scenario.property(await env.transformer(context), context, world);
         if (txnReceipt) {
           cumulativeGas += txnReceipt.cumulativeGasUsed.toNumber();
         }
@@ -124,9 +113,9 @@ export class Runner<T, U, R> {
     return this.generateResult(base, scenario, startTime, cumulativeGas, numSolutionSets);
   }
 
-  private generateResult(
+  private generateResult<Context, Properties, Requirements>(
     base: ForkSpec,
-    scenario: Scenario<T, U, R>,
+    scenario: Scenario<Context, Properties, Requirements>,
     startTime: number,
     totalGas: number,
     numSolutionSets: number,
@@ -193,7 +182,7 @@ export async function runScenarios(bases: ForkSpec[], glob: string = 'scenario/*
   const results: Result[] = [];
 
   for (const base of bases) {
-    let runner: Runner<unknown, unknown, unknown>;
+    let runner: Runner;
     await retry(async () => {
       const world = new World(base);
       await world.initialize(base);
@@ -212,7 +201,7 @@ export async function runScenarios(bases: ForkSpec[], glob: string = 'scenario/*
     // NB: contexts are (still) a bit awkward
     //  they prob dont even really need to get passed through here currently
     //  and story around context and world is weird
-    for await (const context of await runner.applyStaticConstraints(loader.env())) {
+    for await (const context of runner.applyStaticConstraints(loader.env())) {
       for (const scenario of skippedScenarios) {
         results.push({
           base: base.name,
