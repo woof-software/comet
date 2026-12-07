@@ -79,7 +79,7 @@ export class Runner {
     // null means the constraint has nothing to change, unlike [] which means it has no solution
     const solutionChoices = solutions.filter((s) => s != null).map((s) => asList(s));
 
-    let cumulativeGas: number;
+    let cumulativeGas = 0;
     for (const combo of combos(solutionChoices)) {
       // create a fresh copy of context that solutions can modify
       // note: context is not 'forked' from the static constraint context
@@ -132,12 +132,13 @@ export class Runner {
       base: base.name,
       file: scenario.file || scenario.name,
       scenario: scenario.name,
-      gasUsed: totalGas / numSolutionSets,
+      gasUsed: numSolutionSets > 0 ? totalGas / numSolutionSets : 0,
       numSolutionSets,
       elapsed: Date.now() - startTime,
       error: err || null,
       trace: err && err.stack ? err.stack : err,
       diff,
+      skipped: numSolutionSets === 0, // empty constraint solution space, the property never ran
     };
   }
 }
