@@ -543,7 +543,7 @@ const comet = await dm.getContractOrThrow('comet');
 ## 15. Known quirks
 
 - `contracts()` **spiders implicitly** on first use; unexpected explorer/RPC traffic usually comes from here.
-- **Spider rewrites** `roots.json` on every run. With `deployed` contracts passed in, they are added permanently (that is how deploys record new roots). Don't commit an accidental change.
+- **Spider merges** deployed roots and discovered aliases into the deployment cache. Disk-backed updates coordinate processes that share the same checkout.
 - **Aliases are unique, addresses are not** - the same contract under two aliases is crawled twice.
 - `raiseOnVerificationFailure` **is never set** by the DM, so verification failures are always logged and ignored.
 - **Retry defaults differ**: DM imports use 4 retries / 5s; direct `Import.ts` calls default to 7 / 10s.

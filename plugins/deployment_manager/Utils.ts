@@ -112,7 +112,7 @@ export function mergeIntoProxyContract<C extends Contract>(contracts: Contract[]
   return mergeContracts(contracts.slice(-1)[0].address, contracts, hre);
 }
 
-export function objectToMap<V>(obj: object | { [k: string]: V }): Map<string, V> {
+export function objectToMap<V>(obj: object | { [k: string]: V } | undefined): Map<string, V> {
   if (obj === undefined) {
     return new Map();
   } else {

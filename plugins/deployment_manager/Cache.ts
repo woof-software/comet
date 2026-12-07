@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as nodepath from 'path';
 import { inspect } from 'util';
 import { randomUUID } from 'crypto';
+import lockfile from 'proper-lockfile';
 import { fileExists, objectFromMap, objectToMap, stringifyJson } from './Utils';
 
 export type FileSpec = string | string[] | { rel: string | string[] } | { top: string | string[] };
@@ -22,7 +23,7 @@ function deepClone(c: CacheMap): CacheMap {
   return res;
 }
 
-function parseJson<K>(x: string | undefined): K {
+function parseJson<K>(x: string | undefined): K | undefined {
   if (x === undefined) {
     return undefined;
   } else {
@@ -68,6 +69,7 @@ export class Cache {
     } else if (spec.hasOwnProperty('top')) {
       return this.getPath(spec['top']);
     }
+    throw new Error('Invalid cache file specification');
   }
 
   getFilePath(spec: FileSpec): string {
@@ -138,13 +140,13 @@ export class Cache {
 
   async readCache<T>(
     spec: FileSpec,
-    diskTransformer: (x: string | undefined) => T = parseJson
+    diskTransformer: (x: string | undefined) => T | undefined = parseJson
   ): Promise<T | undefined> {
     let cached = this.getMemory<T>(spec);
     if (cached) {
       return cached;
     } else {
-      return await this.getDisk<T>(spec, diskTransformer);
+      return await this.getDisk(spec, diskTransformer);
     }
   }
 
@@ -155,14 +157,42 @@ export class Cache {
     }
   }
 
-  async readMap<V>(spec: FileSpec): Promise<Map<string, V>> {
-    // make sure others have their own copy of the map so they don't modify the memory version
-    return new Map(await this.readCache(spec, compose<string, object, Map<string, V>>(parseJson, objectToMap)));
+  async readMap<V>(spec: FileSpec, fromDisk = false): Promise<Map<string, V>> {
+    const decode = (json: string | undefined) => objectToMap<V>(parseJson<Record<string, V>>(json));
+    const map = fromDisk && this.writeCacheToDisk
+      ? await this.getDisk(spec, decode)
+      : await this.readCache(spec, decode);
+    return new Map(map);
   }
 
   async storeMap<K, V>(spec: FileSpec, map: Map<K, V>) {
     // make sure we have our own copy of the map so others don't modify the memory version
     await this.storeCache(spec, new Map(map), compose(objectFromMap, stringifyJson));
+  }
+
+  async updateMap<V>(spec: FileSpec, update: (map: Map<string, V>) => void) {
+    if (!this.writeCacheToDisk) {
+      const loaded = await this.readMap<V>(spec);
+      const current = new Map(this.getMemory<Map<string, V>>(spec) ?? loaded);
+      update(current);
+      await this.storeMap(spec, current);
+      return;
+    }
+
+    const file = this.getFilePath(spec);
+    await fs.mkdir(nodepath.dirname(file), { recursive: true });
+    const release = await lockfile.lock(file, {
+      realpath: false,
+      retries: { retries: 10, minTimeout: 25, maxTimeout: 250 },
+    });
+    try {
+      const current = await this.readMap<V>(spec, true);
+      update(current);
+      await this.putDisk(spec, current, compose(objectFromMap, stringifyJson));
+      this.putMemory(spec, current);
+    } finally {
+      await release();
+    }
   }
 
   clearMemory() {

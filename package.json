@@ -87,6 +87,7 @@
     "mocha-junit-reporter": "^2.0.2",
     "mocha-multi-reporters": "hayesgm/mocha-multi-reporters#hayesgm/reporter-options-to-option",
     "nock": "^13.2.2",
+    "proper-lockfile": "^4.1.1",
     "sc-istanbul": "^0.4.5",
     "solhint": "^3.3.6",
     "ts-node": "^10.4.0",

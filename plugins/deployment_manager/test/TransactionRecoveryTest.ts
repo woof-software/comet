@@ -9,6 +9,7 @@ import { DeploymentManager } from '../DeploymentManager';
 import { githubTransactionJournal, localTransactionJournal, memoryTransactionJournal } from '../TransactionJournal';
 import { sendTx } from '../SendTransaction';
 import { storeBuildFile } from '../ContractMap';
+import { getRoots } from '../Roots';
 import { faucetTokenBuildFile, tokenArgs } from './DeployHelpers';
 import { World } from '../../scenario/World';
 
@@ -268,6 +269,21 @@ describe('Transaction recovery', () => {
     assert.strictEqual(first.hash, repeated.hash);
     assert.notStrictEqual(first.nonce, second.nonce);
     assert.strictEqual(await signer.getTransactionCount(), nonce + 2);
+  });
+
+  it('stores both aliases when different managers deploy in parallel', async () => {
+    const [first, second] = await Promise.all([
+      manager().deploy('first', 'test/FaucetToken.sol', tokenArgs),
+      manager().deploy('second', 'test/FaucetToken.sol', tokenArgs),
+    ]);
+    await Promise.all([manager().spider({ first }), manager().spider({ second })]);
+    const fresh = manager();
+    assert.notStrictEqual(first.deployTransaction.nonce, second.deployTransaction.nonce);
+    assert.strictEqual(await fresh.readAlias('hardhat', 'recovery-test', 'first'), first.address);
+    assert.strictEqual(await fresh.readAlias('hardhat', 'recovery-test', 'second'), second.address);
+    assert.deepStrictEqual(await getRoots(fresh.cache), new Map([
+      ['first', first.address], ['second', second.address],
+    ]));
   });
 
   it('uses the saved file revision for writes to the shared journal branch', async () => {

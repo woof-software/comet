@@ -9,7 +9,7 @@ import { ContractMap, getBuildFile, seedArchiveCache } from './ContractMap';
 import { DeployOpts, deploy, deployBuild } from './Deploy';
 import { fetchAndCacheContract, readContract } from './Import';
 import { getRelationConfig } from './RelationConfig';
-import { getRoots, putRoots } from './Roots';
+import { getRoots, mergeRoots } from './Roots';
 import { Spider, spider } from './Spider';
 import { Migration, getArtifactSpec } from './Migration';
 import { generateMigration } from './MigrationTemplate';
@@ -499,10 +499,9 @@ export class DeploymentManager {
       this.network,
       this.deployment
     );
-    const roots = new Map([
-      ...await getRoots(this.cache),
-      ...Object.entries(deployed).map(([a, c]): [Alias, Address] => [a, c.address])
-    ]);
+    const deployedRoots = new Map(Object.entries(deployed).map(([alias, contract]) => [alias, contract.address]));
+    const roots = new Map([...await getRoots(this.cache, true), ...deployedRoots]);
+    const beforeCrawl = await getAliases(this.cache, true);
     const crawl = await spider(
       this.cache,
       this.network,
@@ -511,8 +510,8 @@ export class DeploymentManager {
       roots,
       this.tracer()
     );
-    await putRoots(this.cache, roots);
-    await storeAliases(this.cache, crawl.aliases);
+    await mergeRoots(this.cache, deployedRoots);
+    await storeAliases(this.cache, crawl.aliases, beforeCrawl);
     this.contractsCache = crawl.contracts;
     return crawl;
   }
