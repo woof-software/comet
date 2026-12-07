@@ -7,10 +7,11 @@ export interface MigrationAttempt {
   expectedDestinationActions: number[];
   startedAt: string;
   transactionHash?: string;
+  proposalSigner?: string;
 }
 
 export interface MigrationJournal {
-  read(): Promise<MigrationAttempt | undefined>;
+  read(): Promise<{ attempt: MigrationAttempt, revision: string } | undefined>;
   reserve(attempt: MigrationAttempt): Promise<string>;
   recordHash(attempt: MigrationAttempt, revision: string, hash: string): Promise<void>;
 }
@@ -59,16 +60,17 @@ export function migrationJournal(network: string, deployment: string, name: stri
         if (response.status === 404) return;
         throw new Error(`Could not read migration attempt (${response.status})`);
       }
-      const result = await response.json() as { content?: string, encoding?: string };
-      if (result.encoding !== 'base64' || !result.content) throw new Error('Invalid response from migration journal');
+      const result = await response.json() as { content?: string, encoding?: string, sha?: string };
+      if (result.encoding !== 'base64' || !result.content || !result.sha) throw new Error('Invalid response from migration journal');
       const attempt = JSON.parse(Buffer.from(result.content, 'base64').toString('utf8')) as MigrationAttempt;
       if (!attempt || !Number.isSafeInteger(attempt.governanceChainId) || attempt.governanceChainId <= 0 ||
           !/^0x[0-9a-f]{40}$/i.test(attempt.governor) || !validDestinationActions(attempt.expectedDestinationActions) ||
           typeof attempt.startedAt !== 'string' ||
+          (attempt.proposalSigner !== undefined && !/^0x[0-9a-f]{40}$/i.test(attempt.proposalSigner)) ||
           (attempt.transactionHash !== undefined && !/^0x[0-9a-f]{64}$/i.test(attempt.transactionHash))) {
         throw new Error('Invalid migration attempt in shared journal');
       }
-      return attempt;
+      return { attempt, revision: result.sha };
     },
     // Create without a SHA. Updating the attempt requires the SHA from that creation.
     reserve: attempt => write(attempt),

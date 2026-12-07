@@ -43,6 +43,9 @@ export function confirmedProposal(attempt: MigrationAttempt, receipt: providers.
     throw new Error('The submission receipt is unavailable or does not match the attempt. Review before retrying.');
   }
   const proposal = proposalCreated(receipt, attempt.governor);
+  if (attempt.proposalSigner && proposal.proposer.toLowerCase() !== attempt.proposalSigner.toLowerCase()) {
+    throw new Error('The confirmed proposal was created by a different signer. Review before retrying.');
+  }
   checkDestinationActions(proposal, attempt.expectedDestinationActions);
   return {
     status: 'proposed',

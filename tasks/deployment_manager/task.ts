@@ -56,6 +56,22 @@ async function loadTaskMigration(network: string, deployment: string, name: stri
   return { migration, registryFile, destinationActions };
 }
 
+type Enact = () => Promise<void | ContractTransaction>;
+
+interface ProposalRecovery {
+  trackMigrationProposal(operation?: string): void;
+  recordedMigrationProposal(operation: string, signerAddress: string): Promise<string | undefined>;
+}
+
+// A deployment manager may support receipt recovery without a transaction submission journal.
+function getProposalRecovery(manager: DeploymentManager): ProposalRecovery | undefined {
+  const candidate = manager as DeploymentManager & Partial<ProposalRecovery>;
+  if (typeof candidate.trackMigrationProposal === 'function' &&
+      typeof candidate.recordedMigrationProposal === 'function') {
+    return candidate as ProposalRecovery;
+  }
+}
+
 async function beginProposalAttempt(
   loaded: NonNullable<Awaited<ReturnType<typeof loadTaskMigration>>>,
   name: string,
@@ -68,10 +84,14 @@ async function beginProposalAttempt(
   const journal = migrationJournal(dm.network, dm.deployment, name);
   const provider = govDm.hre.ethers.provider;
   const governanceChainId = (await provider.getNetwork()).chainId;
-  const existing = await journal.read();
+  const snapshot = await journal.read();
+  const recovery = getProposalRecovery(govDm);
+  const proposalOperation = (startedAt: string) => JSON.stringify(['migration-proposal', dm.network, dm.deployment, name, startedAt]);
 
-  async function save(attempt: MigrationAttempt, hash: string) {
+  async function save(attempt: MigrationAttempt & { transactionHash: string }, persistHash?: () => Promise<void>) {
+    const hash = attempt.transactionHash;
     const entry = confirmedProposal(attempt, await provider.getTransactionReceipt(hash));
+    await persistHash?.();
     await updateMigrationRegistry(registryFile, entries => {
       const previous = entries.get(name);
       if (!previous || previous.status === 'pending') entries.set(name, entry);
@@ -83,23 +103,38 @@ async function beginProposalAttempt(
   }
 
   // Recover the registry from a known transaction instead of submitting again.
-  if (existing) {
-    if (existing.governanceChainId !== governanceChainId || !existing.transactionHash) {
-      throw new Error(`Unresolved submission attempt for ${name}. Review the shared journal before retrying.`);
+  if (snapshot) {
+    const { attempt, revision } = snapshot;
+    if (attempt.governanceChainId !== governanceChainId) {
+      throw new Error(`The recorded submission for ${name} belongs to a different governance chain. Review before retrying.`);
     }
-    await save(existing, existing.transactionHash);
+    const hash = attempt.transactionHash ?? (attempt.proposalSigner
+      ? await recovery?.recordedMigrationProposal(proposalOperation(attempt.startedAt), attempt.proposalSigner)
+      : undefined);
+    if (!hash) throw new Error(`Unresolved submission attempt for ${name}. Review the shared journal before retrying.`);
+    const persistHash = attempt.transactionHash ? undefined : () => journal.recordHash(attempt, revision, hash);
+    await save({ ...attempt, transactionHash: hash }, persistHash);
     return { stop: true };
   }
 
   const governor = await govDm.getContractOrThrow('governor');
-  const attempt = {
+  const attempt: MigrationAttempt = {
     governanceChainId, governor: governor.address, startedAt: new Date().toISOString(),
     expectedDestinationActions: destinationActions,
+    ...(recovery && { proposalSigner: (await govDm.getSigner()).address }),
   };
   // Reserve the migration before any deploy, prepare, or enact work begins.
   const revision = await journal.reserve(attempt);
   return {
     stop: false,
+    track: recovery && (async (submit: Enact) => {
+      recovery.trackMigrationProposal(proposalOperation(attempt.startedAt));
+      try {
+        return await submit();
+      } finally {
+        recovery.trackMigrationProposal();
+      }
+    }),
     async record(tx: void | ContractTransaction) {
       if (!tx || !/^0x[0-9a-f]{64}$/i.test(tx.hash)) {
         throw new Error(`Migration ${name} did not return the submission transaction. Review the shared journal before retrying.`);
@@ -108,7 +143,7 @@ async function beginProposalAttempt(
       // Save the hash before waiting so a retry can look up the same transaction.
       await journal.recordHash(attempt, revision, tx.hash);
       await tx.wait(1);
-      await save({ ...attempt, transactionHash: tx.hash }, tx.hash);
+      await save({ ...attempt, transactionHash: tx.hash });
     },
   };
 }
@@ -122,7 +157,8 @@ async function runMigration<T>(
   overwrite: boolean,
   tenderly: boolean = false,
   tenderlyVnet: boolean = false,
-  recordSubmission?: (tx: void | ContractTransaction) => Promise<void>
+  recordSubmission?: (tx: void | ContractTransaction) => Promise<void>,
+  trackSubmission?: (submit: Enact) => ReturnType<Enact>
 ) {
   await deploymentManager.cleanCache();
   console.log(`Reading artifact for migration: ${migration.name}`);
@@ -153,11 +189,12 @@ async function runMigration<T>(
     } = await govDeploymentManager.getContracts();
 
     console.log('Running enact...');
-    const tx = await migration.actions.enact(
+    const submit = () => migration.actions.enact(
       deploymentManager,
       govDeploymentManager,
       artifact
     );
+    const tx = await (trackSubmission ? trackSubmission(submit) : submit());
     if (recordSubmission) await recordSubmission(tx);
     else if (tx) await tx.wait();
     console.log('Enactment complete');
@@ -410,7 +447,7 @@ task('migrate', 'Runs migration')
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet, attempt.record);
+      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet, attempt.record, attempt.track);
     }
   );
 
@@ -522,5 +559,5 @@ task('deploy_and_migrate', 'Runs deploy and migration')
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, false, false, attempt.record);
+      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, false, false, attempt.record, attempt.track);
     });
