@@ -35,6 +35,8 @@ contract CometProxyAdminOptimism is ProxyAdmin {
      *  Requirements:
      *   - This contract must be the admin of `CometProxy`
      *   - This contract must be the admin of the AssetList proxy of the Comet
+     *  Note: `configuratorProxy` is not checked, so the trusted market admin can install any implementation it returns
+     *  on any proxy this contract owns
      */
     function deployAndUpgradeTo(Deployable configuratorProxy, TransparentUpgradeableProxy cometProxy) public virtual ownerOrMarketAdmin {
         _deployAndUpgradeAssetList(configuratorProxy, cometProxy);
@@ -48,6 +50,8 @@ contract CometProxyAdminOptimism is ProxyAdmin {
      *  Requirements:
      *   - This contract must be the admin of `CometProxy`
      *   - This contract must be the admin of the AssetList proxy of the Comet
+     *  Note: `configuratorProxy` is not checked, so the trusted market admin can install any implementation it returns
+     *  on any proxy this contract owns
      */
     function deployUpgradeToAndCall(Deployable configuratorProxy, TransparentUpgradeableProxy cometProxy, bytes memory data) public virtual ownerOrMarketAdmin {
         _deployAndUpgradeAssetList(configuratorProxy, cometProxy);

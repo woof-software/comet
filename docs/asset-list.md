@@ -40,6 +40,8 @@ The list joins two halves in each answer: the asset, scale and price feed come f
 
 Each market has one AssetList proxy (`TransparentUpgradeableProxy`). Its implementation holds the immutable half of the asset configs, and its storage holds the mutable half.
 
+Each market must have its own asset list proxy.
+
 ```mermaid
 flowchart LR
     C["Comet proxy<br/>(CometWithExtendedAssetList)<br/>immutable assetList"] -- "getAssetInfo(i)" --> P["AssetList proxy<br/>storage: factors,<br/>supply caps"]
@@ -65,7 +67,7 @@ The constructor takes up to 24 configs (`MAX_ASSETS`) and checks each one:
 - the price feed has 8 decimals;
 - the token's decimals are at most 19, so the scale fits in `uint64`.
 
-It also stores `numAssets`, `configHash` and `configurator`, the only address allowed to call the setters. `Configurator.deployAssetList` passes its own address, so every implementation it deploys answers only to it.
+It also stores `numAssets`, `configHash` and `configurator`, the only address allowed to call the setters. The factory sets `configurator` to the Configurator proxy it was deployed with, and `Configurator.deployAssetList` reverts with `AssetListConfiguratorMismatch` if a new implementation answers to any other address.
 
 ### Storage config
 
@@ -108,7 +110,7 @@ Only the Configurator can change a single asset's factors or supply cap, and onl
 | Role | Contract | What it does to the asset list |
 |---|---|---|
 | **Governor** (timelock) | Governor of the Configurator, owner of the proxy admin | Calls every Configurator setter, sets the factories, sets the list proxy once through `setConfiguration` |
-| **Market admin** (L2s with market updates, e.g. Optimism) | `ConfiguratorOptimism` and `CometProxyAdminOptimism`, through `MarketAdminPermissionChecker` | Factor and supply cap setters, `deployAndUpgradeTo`, `deployUpgradeToAndCall`, `deployAndUpgradeAssetListTo`. Not `addAsset` or `updateAssetPriceFeed` |
+| **Market admin** (L2s with market updates, e.g. Optimism) | `ConfiguratorOptimism` and `CometProxyAdminOptimism`, through `MarketAdminPermissionChecker` | Factor and supply cap setters, `deployAndUpgradeTo`, `deployUpgradeToAndCall`, `deployAndUpgradeAssetListTo`. Not `addAsset` or `updateAssetPriceFeed`. Trusted: the deploy functions take any `configuratorProxy`, so it can install any implementation on any proxy this admin owns |
 | **Configurator** | `Configurator` / `ConfiguratorOptimism` | The only caller the list's `onlyConfigurator` allows. Keeps the full `AssetConfig[]` of each market as the source of truth |
 | **Proxy admin** | `CometProxyAdmin` | Admin of both the Comet proxy and the AssetList proxy. Upgrades the list when `deployAssetList` returns a new implementation, calling the list's `setAssetConfigs` (`onlyProxyAdmin`) in the same `upgradeAndCall` |
 | **Asset list factory** | `AssetListFactory` | Deploys a new implementation from the immutable configs. No access control |

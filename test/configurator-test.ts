@@ -1,6 +1,7 @@
 import { DEFAULT_MAX_SUPPORTED_UTILIZATION, ethers, exp, expect, makeConfigurator, SnapshotRestorer, takeSnapshot, ZERO_ADDRESS } from './helpers';
 import {
   AssetList,
+  AssetListFactory__factory,
   CometExt,
   CometExt__factory,
   CometFactoryWithExtendedAssetList,
@@ -268,9 +269,29 @@ describe('configurator', function () {
           .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
       });
 
+      it('reverts if a new market is configured without a base token', async () => {
+        const newMarket = (await ethers.getSigners())[9].address;
+        expect((await configuratorProxy.getConfiguration(newMarket)).baseToken).to.equal(ZERO_ADDRESS);
+
+        await expect(configuratorProxy.connect(governor).setConfiguration(newMarket, { ...oldConfiguration, baseToken: ZERO_ADDRESS }))
+          .to.be.revertedWithCustomError(configurator, 'ZeroBaseTokenAddress');
+      });
+
       it('reverts if comet proxy is zero address', async () => {
         await expect(configuratorProxy.connect(governor).setConfiguration(ZERO_ADDRESS, newConfiguration))
           .to.be.revertedWithCustomError(configurator, 'ZeroCometProxyAddress');
+      });
+
+      // Assets can be added before the configuration, so the configuration can't set one of them as the base token
+      it('reverts if the base token of a new market is already one of its assets', async () => {
+        const snapshot = await takeSnapshot();
+        const newMarket = (await ethers.getSigners())[9].address;
+        const [assetConfig] = await configuratorProxy.getAssetConfigs(cometProxy.address);
+        await configuratorProxy.connect(governor).addAsset(newMarket, assetConfig);
+
+        await expect(configuratorProxy.connect(governor).setConfiguration(newMarket, { ...oldConfiguration, baseToken: assetConfig.asset }))
+          .to.be.revertedWithCustomError(configurator, 'BaseTokenAsCollateral');
+        await snapshot.restore();
       });
     });
 
@@ -462,6 +483,20 @@ describe('configurator', function () {
 
         await expect(configuratorProxy.deployAssetList(market))
           .to.be.revertedWithCustomError(configurator, 'AssetListFactoryNotSet');
+      });
+
+      it('reverts if the new asset list answers to another configurator', async () => {
+        // The market has the fixture's list but only one of its assets, so the hashes differ and a new list must be deployed
+        const market = (await ethers.getSigners())[14].address;
+        await configuratorProxy.connect(governor).setConfiguration(market, fixtureConfiguration);
+        const [assetConfig] = await configuratorProxy.getAssetConfigs(cometProxy.address);
+        await configuratorProxy.connect(governor).addAsset(market, assetConfig);
+        const AssetListFactory = (await ethers.getContractFactory('AssetListFactory')) as AssetListFactory__factory;
+        const otherConfiguratorFactory = await AssetListFactory.deploy(alice.address);
+        await configuratorProxy.connect(governor).setAssetListFactory(market, otherConfiguratorFactory.address);
+
+        await expect(configuratorProxy.deployAssetList(market))
+          .to.be.revertedWithCustomError(configurator, 'AssetListConfiguratorMismatch');
       });
 
       it('reverts if comet proxy is zero address', async () => {
@@ -2328,6 +2363,13 @@ describe('configurator', function () {
 
             await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, { ...existingAsset, asset: ZERO_ADDRESS }))
               .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
+          });
+
+          it('reverts if the asset is the base token', async () => {
+            const { baseToken } = await configuratorProxy.getConfiguration(cometProxy.address);
+
+            await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, { ...newAssetConfig, asset: baseToken }))
+              .to.be.revertedWithCustomError(configurator, 'BaseTokenAsCollateral');
           });
         });
 

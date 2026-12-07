@@ -178,20 +178,81 @@ describe('transfer', function () {
         await comet.connect(pauseGuardian).pauseBorrowersTransfer(false);
       });
 
-      it('zero amount', async () => {
-        await expect(comet.connect(alice).transfer(bob.address, 0)).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+    });
+
+    // ERC-20 requires a zero-value transfer to succeed, so it only emits Transfer and leaves every balance as it was
+    describe('zero amount', function () {
+      describe('revert on', function () {
+        it('transfer is paused', async () => {
+          await comet.connect(pauseGuardian).pause(false, true, false, false, false);
+
+          await expect(comet.connect(alice).transfer(bob.address, 0)).to.be.revertedWithCustomError(comet, 'Paused');
+
+          await comet.connect(pauseGuardian).pause(false, false, false, false, false);
+        });
+
+        it('self-transfer', async () => {
+          await expect(comet.connect(alice).transfer(alice.address, 0)).to.be.revertedWithCustomError(comet, 'NoSelfTransfer');
+        });
       });
 
-      it('zero amount from an account without balance to a supplier', async () => {
-        await expect(comet.connect(bob).transfer(alice.address, 0)).to.be.revertedWithCustomError(comet, 'ZeroAmount');
-      });
+      describe('happy case: zero amount', function () {
+        let snapshot: SnapshotRestorer;
 
-      it('zero amount via transferAsset', async () => {
-        await expect(comet.connect(alice).transferAsset(bob.address, baseToken.address, 0)).to.be.revertedWithCustomError(comet, 'ZeroAmount');
-      });
+        let srcBalanceBefore: BigNumber;
+        let dstBalanceBefore: BigNumber;
+        let totalSupplyBefore: BigNumber;
+        let totalBorrowBefore: BigNumber;
+        let srcPrincipalBefore: BigNumber;
+        let dstPrincipalBefore: BigNumber;
+        let transferTx: ContractTransaction;
 
-      it('max amount from an account without balance', async () => {
-        await expect(comet.connect(bob).transfer(alice.address, ethers.constants.MaxUint256)).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+        before(async () => {
+          snapshot = await takeSnapshot();
+          
+          srcBalanceBefore = await comet.balanceOf(alice.address);
+          dstBalanceBefore = await comet.balanceOf(bob.address);
+          totalSupplyBefore = await comet.totalSupply();
+          totalBorrowBefore = await comet.totalBorrow();
+          srcPrincipalBefore = (await comet.userBasic(alice.address)).principal;
+          dstPrincipalBefore = (await comet.userBasic(bob.address)).principal;
+        });
+
+        // The zero transfer still accrues, so the later index-sensitive tests need the state from before it
+        after(async () => await snapshot.restore());
+
+        it('transfer is successful', async () => {
+          transferTx = await comet.connect(alice).transfer(bob.address, 0);
+          await expect(transferTx).to.not.be.reverted;
+        });
+
+        it('emits Transfer from alice to bob of zero', async () => {
+          await expect(transferTx).to.emit(comet, 'Transfer').withArgs(alice.address, bob.address, 0);
+        });
+
+        it('alice balanceOf is not changed', async () => {
+          expect(await comet.balanceOf(alice.address)).to.equal(srcBalanceBefore);
+        });
+
+        it('bob balanceOf is not changed', async () => {
+          expect(await comet.balanceOf(bob.address)).to.equal(dstBalanceBefore);
+        });
+
+        it('total supply is not changed', async () => {
+          expect(await comet.totalSupply()).to.equal(totalSupplyBefore);
+        });
+
+        it('total borrow is not changed', async () => {
+          expect(await comet.totalBorrow()).to.equal(totalBorrowBefore);
+        });
+
+        it('alice principal is not changed', async () => {
+          expect((await comet.userBasic(alice.address)).principal).to.equal(srcPrincipalBefore);
+        });
+
+        it('bob principal is not changed', async () => {
+          expect((await comet.userBasic(bob.address)).principal).to.equal(dstPrincipalBefore);
+        });
       });
     });
 
@@ -1385,29 +1446,88 @@ describe('transfer', function () {
           await expect(comet.connect(operator).transferFrom(holder.address,receiver.address, amountToTransfer)).to.be.revertedWithCustomError(comet, 'NotCollateralized');
         });
 
-        it('zero amount', async () => {
-          await expect(comet.connect(operator).transferFrom(
-            holder.address,
-            receiver.address,
-            0
-          )).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+      });
+
+      // ERC-20 requires a zero-value transfer to succeed, so it only emits Transfer and leaves every balance as it was
+      describe('zero amount', function () {
+        describe('revert on', function () {
+          it('pause', async () => {
+            await comet.connect(pauseGuardian).pause(false, true, false, false, false);
+
+            await expect(comet.connect(operator).transferFrom(holder.address, receiver.address, 0))
+              .to.be.revertedWithCustomError(comet, 'Paused');
+
+            await comet.connect(pauseGuardian).pause(false, false, false, false, false);
+          });
+
+          it('operator has no permission from holder', async () => {
+            await expect(comet.connect(receiver).transferFrom(holder.address, receiver.address, 0))
+              .to.be.revertedWithCustomError(comet, 'Unauthorized');
+          });
+
+          it('src == dst', async () => {
+            await expect(comet.connect(operator).transferFrom(holder.address, holder.address, 0))
+              .to.be.revertedWithCustomError(comet, 'NoSelfTransfer');
+          });
         });
 
-        it('zero amount from an account without balance to a supplier', async () => {
-          await expect(comet.connect(receiver).transferFrom(
-            receiver.address,
-            holder.address,
-            0
-          )).to.be.revertedWithCustomError(comet, 'ZeroAmount');
-        });
+        describe('happy case: zero amount', function () {
+          let snapshot: SnapshotRestorer;
 
-        it('zero amount via transferAssetFrom', async () => {
-          await expect(comet.connect(operator).transferAssetFrom(
-            holder.address,
-            receiver.address,
-            baseToken.address,
-            0
-          )).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+          let srcBalanceBefore: BigNumber;
+          let dstBalanceBefore: BigNumber;
+          let totalSupplyBefore: BigNumber;
+          let totalBorrowBefore: BigNumber;
+          let srcPrincipalBefore: BigNumber;
+          let dstPrincipalBefore: BigNumber;
+          let transferTx: ContractTransaction;
+
+          before(async () => {
+            snapshot = await takeSnapshot();
+
+            srcBalanceBefore = await comet.balanceOf(holder.address);
+            dstBalanceBefore = await comet.balanceOf(receiver.address);
+            totalSupplyBefore = await comet.totalSupply();
+            totalBorrowBefore = await comet.totalBorrow();
+            srcPrincipalBefore = (await comet.userBasic(holder.address)).principal;
+            dstPrincipalBefore = (await comet.userBasic(receiver.address)).principal;
+          });
+
+          // The zero transfer still accrues, so the later index-sensitive tests need the state from before it
+          after(async () => await snapshot.restore());
+
+          it('transferFrom is successful', async () => {
+            transferTx = await comet.connect(operator).transferFrom(holder.address, receiver.address, 0);
+            await expect(transferTx).to.not.be.reverted;
+          });
+
+          it('emits Transfer from holder to receiver of zero', async () => {
+            await expect(transferTx).to.emit(comet, 'Transfer').withArgs(holder.address, receiver.address, 0);
+          });
+
+          it('holder balanceOf is not changed', async () => {
+            expect(await comet.balanceOf(holder.address)).to.equal(srcBalanceBefore);
+          });
+
+          it('receiver balanceOf is not changed', async () => {
+            expect(await comet.balanceOf(receiver.address)).to.equal(dstBalanceBefore);
+          });
+
+          it('total supply is not changed', async () => {
+            expect(await comet.totalSupply()).to.equal(totalSupplyBefore);
+          });
+
+          it('total borrow is not changed', async () => {
+            expect(await comet.totalBorrow()).to.equal(totalBorrowBefore);
+          });
+
+          it('holder principal is not changed', async () => {
+            expect((await comet.userBasic(holder.address)).principal).to.equal(srcPrincipalBefore);
+          });
+
+          it('receiver principal is not changed', async () => {
+            expect((await comet.userBasic(receiver.address)).principal).to.equal(dstPrincipalBefore);
+          });
         });
       });
 
@@ -2277,6 +2397,23 @@ describe('transfer', function () {
       }
     }
 
+    // A zero transfer moves no balance, so the lenders and borrowers pauses do not apply to it
+    it('transfer of zero from a lender does not revert under lenders pause', async () => {
+      await expect(comet.connect(alice).transfer(eve.address, 0)).to.not.be.reverted;
+    });
+
+    it('transferFrom of zero from a lender does not revert under lenders pause', async () => {
+      await expect(comet.connect(eve).transferFrom(alice.address, dave.address, 0)).to.not.be.reverted;
+    });
+
+    it('transfer of zero from a borrower does not revert under lenders pause', async () => {
+      await expect(comet.connect(bob).transfer(eve.address, 0)).to.not.be.reverted;
+    });
+
+    it('transferFrom of zero from a borrower does not revert under lenders pause', async () => {
+      await expect(comet.connect(eve).transferFrom(bob.address, dave.address, 0)).to.not.be.reverted;
+    });
+
     describe('borrower without supply should transfer under lender transfer pause', function () {
       before(async () => {
         lendersPauseSnapshot = await takeSnapshot();
@@ -2311,6 +2448,18 @@ describe('transfer', function () {
 
       it('lifts lenders pause', async () => {
         await expect(comet.connect(pauseGuardian).pauseLendersTransfer(false)).to.not.be.reverted;
+      });
+
+      it('transfer of zero from a borrower does not revert under borrowers pause', async () => {
+        await expect(comet.connect(bob).transfer(eve.address, 0)).to.not.be.reverted;
+      });
+
+      it('transferFrom of zero from a borrower does not revert under borrowers pause', async () => {
+        await expect(comet.connect(eve).transferFrom(bob.address, dave.address, 0)).to.not.be.reverted;
+      });
+
+      it('transfer of zero from a lender does not revert under borrowers pause', async () => {
+        await expect(comet.connect(alice).transfer(eve.address, 0)).to.not.be.reverted;
       });
 
       for (const { name, transfer } of transferMethods) {
