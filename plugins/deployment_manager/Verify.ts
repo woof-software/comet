@@ -5,7 +5,7 @@ import { manualVerifyContract } from './ManualVerify';
 import { BuildFile } from './Types';
 import { debug } from './Utils';
 import { isTransientReadError, withRetry } from './Retry';
-import { withVerificationPolling } from './VerificationStatus';
+import { VerificationStatusError, withVerificationPolling } from './VerificationStatus';
 
 export type VerifyArgs =
   | { via: 'artifacts', address: string, constructorArguments: any, contract?: string }
@@ -14,6 +14,7 @@ export type VerifyArgs =
 export type VerificationStrategy = 'none' | 'eager' | 'lazy';
 
 function isRetryableVerificationError(error: unknown): boolean {
+  if (error instanceof VerificationStatusError) return false;
   const message = String(error);
   if (/verification may (?:still succeed|have succeeded)/i.test(message)) return false;
   // hardhat-etherscan exposes failed HTTP statuses in its error message.

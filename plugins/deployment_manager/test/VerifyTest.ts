@@ -114,7 +114,8 @@ describe('Verify', () => {
       };
       await assert.rejects(verifyContract(
         { via: 'artifacts', address, constructorArguments: [] }, verificationHre, true, 3, 100,
-      ), error => error instanceof Error && error.message.includes(address) && error.message.includes(query.guid));
+      ), error => error instanceof Error && error.message ===
+        `The explorer has not confirmed verification for ${address}. Check verification ID ${query.guid} in the explorer.`);
       mock.assertNoPendingInterceptors();
       assert.strictEqual(submissions, 1);
     } finally {

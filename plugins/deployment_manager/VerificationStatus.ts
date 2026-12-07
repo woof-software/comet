@@ -10,6 +10,8 @@ interface VerificationPolling {
   timeoutMs: number;
 }
 
+export class VerificationStatusError extends Error {}
+
 const pollingContext = new AsyncLocalStorage<VerificationPolling>();
 const upstreamPoll = etherscanService.getVerificationStatus;
 
@@ -51,8 +53,8 @@ async function pollVerificationStatus(url: string, query: EtherscanCheckStatusRe
       }
     }, timeoutMs);
   } catch (cause) {
-    throw Object.assign(new Error(
-      `Could not confirm explorer verification for ${address} (ID ${query.guid}). The verification may still succeed.`
+    throw Object.assign(new VerificationStatusError(
+      `The explorer has not confirmed verification for ${address}. Check verification ID ${query.guid} in the explorer.`
     ), { cause });
   } finally {
     await proxy?.destroy();
