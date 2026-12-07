@@ -29,8 +29,6 @@ describe('reserves', function () {
     const protocol = await makeConfigurator(
       {
         base: 'USDC',
-        baseTrackingBorrowSpeed: exp(1 / 86400, 15, 18), // 1 comp per day
-        baseTrackingSupplySpeed: exp(1 / 86400, 15, 18), // 1 comp per day
         assets: defaultAssets({}, {
           WETH: {
             decimals: 18,
@@ -649,9 +647,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
     });
 
     describe('collateral reserves should be 0 initially', function () {
@@ -772,8 +767,6 @@ describe('reserves', function () {
     before(async () => {
       await snapshotAfterSetup.restore();
       await configurator.setSupplyPerYearInterestRateBase(comet.address, exp(0.01, 18)); // 1% base supply rate
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
       await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
     });
 
@@ -929,9 +922,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
 
       // Seed + supply
       await baseToken.connect(alice).allocateTo(alice.address, seedAmount);
@@ -1019,8 +1009,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
       await configurator.setSupplyKink(comet.address, exp(0.8, 18));
       await configurator.setBorrowKink(comet.address, exp(0.8, 18));
       await configurator.setSupplyPerYearInterestRateSlopeLow(comet.address, exp(0.05, 18));
@@ -1106,9 +1094,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
-      await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
 
       // Seed
       await baseToken.connect(alice).allocateTo(alice.address, seedAmount);
@@ -1228,9 +1213,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
-      await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
     });
 
     it('step 1: seed - formula holds', async function () {
@@ -1298,9 +1280,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
-      await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
 
       await baseToken.connect(alice).allocateTo(alice.address, seedAmount);
       await baseToken.connect(alice).transfer(comet.address, seedAmount);
@@ -1356,8 +1335,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
       // One setter per field. Each new factor is checked against the current other two, so raising them goes
       // liquidation, liquidate, borrow. WETH already has the factors it needs from the setup
       await configurator.updateAssetSupplyCap(comet.address, collaterals.WETH.address, exp(100, 18));
@@ -1462,8 +1439,6 @@ describe('reserves', function () {
 
     before(async () => {
       await snapshotAfterSetup.restore();
-      await configurator.setBaseTrackingBorrowSpeed(comet.address, 0);
-      await configurator.setBaseTrackingSupplySpeed(comet.address, 0);
 
       // Collect existing collateral tokens and update their configs
       const existingKeys = Object.keys(collaterals); // COMP, WETH, WBTC

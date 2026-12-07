@@ -7,8 +7,6 @@ import {
   BaseBulker,
   BaseBulker__factory,
   CometHarnessInterfaceExtendedAssetList as Comet,
-  CometRewards,
-  CometRewards__factory,
   EvilToken__factory,
   FaucetToken,
   FaucetToken__factory,
@@ -87,7 +85,6 @@ export type ProtocolOpts = {
   pauseGuardian?: SignerWithAddress;
   extensionDelegateAssetList?: CometExt;
   base?: string;
-  reward?: string;
   supplyKink?: Numeric;
   supplyInterestRateBase?: Numeric;
   supplyInterestRateSlopeLow?: Numeric;
@@ -97,10 +94,6 @@ export type ProtocolOpts = {
   borrowInterestRateSlopeLow?: Numeric;
   borrowInterestRateSlopeHigh?: Numeric;
   storeFrontPriceFactor?: Numeric;
-  trackingIndexScale?: Numeric;
-  baseTrackingSupplySpeed?: Numeric;
-  baseTrackingBorrowSpeed?: Numeric;
-  baseMinForRewards?: Numeric;
   baseBorrowMin?: Numeric;
   targetReserves?: Numeric;
   maxSupportedUtilization?: Numeric;
@@ -117,7 +110,6 @@ export type Protocol = {
   extensionDelegateAssetList: CometExt;
   users: SignerWithAddress[];
   base: string;
-  reward: string;
   cometWithExtendedAssetList: CometWithExtendedAssetList;
   assetList: AssetList;
   assetListFactory: AssetListFactory;
@@ -159,17 +151,6 @@ export type ConfiguratorAndProtocol = {
   cometProxyWithExtendedAssetList: TransparentUpgradeableProxy;
 } & Protocol;
 
-export type RewardsOpts = {
-  governor?: SignerWithAddress;
-  configs?: [Comet, FaucetToken | NonStandardFaucetFeeToken, Numeric?][];
-};
-
-export type Rewards = {
-  opts: RewardsOpts;
-  governor: SignerWithAddress;
-  rewards: CometRewards;
-};
-
 export type BulkerOpts = {
   admin?: SignerWithAddress;
   weth?: string;
@@ -187,8 +168,8 @@ export type UserCollateral = {
 
 export type UserBasic = {
   principal: BigNumber;
-  baseTrackingIndex: BigNumber;
-  baseTrackingAccrued: BigNumber;
+  _deprecatedBaseTrackingIndex: BigNumber;
+  _deprecatedBaseTrackingAccrued: BigNumber;
   assetsIn: number;
   _reserved: number;
 };
@@ -428,7 +409,6 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
   const governor = opts.governor || signers[0];
   const pauseGuardian = opts.pauseGuardian || signers[1];
   const users = signers.slice(2); // guaranteed to not be governor or pause guardian
-  const reward = opts.reward || 'COMP';
   const supplyKink = dfn(opts.supplyKink, exp(0.8, 18));
   const supplyPerYearInterestRateBase = dfn(opts.supplyInterestRateBase, exp(0.0, 18));
   const supplyPerYearInterestRateSlopeLow = dfn(opts.supplyInterestRateSlopeLow, exp(0.05, 18));
@@ -438,10 +418,6 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
   const borrowPerYearInterestRateSlopeLow = dfn(opts.borrowInterestRateSlopeLow, exp(0.1, 18));
   const borrowPerYearInterestRateSlopeHigh = dfn(opts.borrowInterestRateSlopeHigh, exp(3, 18));
   const storeFrontPriceFactor = dfn(opts.storeFrontPriceFactor, ONE);
-  const trackingIndexScale = opts.trackingIndexScale || exp(1, 15);
-  const baseTrackingSupplySpeed = dfn(opts.baseTrackingSupplySpeed, trackingIndexScale);
-  const baseTrackingBorrowSpeed = dfn(opts.baseTrackingBorrowSpeed, trackingIndexScale);
-  const baseMinForRewards = dfn(opts.baseMinForRewards, exp(1, assets[base].decimals));
   const baseBorrowMin = dfn(opts.baseBorrowMin, exp(1, assets[base].decimals));
   const targetReserves = dfn(opts.targetReserves, 0);
   const maxSupportedUtilization = dfn(opts.maxSupportedUtilization, DEFAULT_MAX_SUPPORTED_UTILIZATION);
@@ -472,10 +448,6 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
     borrowPerYearInterestRateSlopeLow,
     borrowPerYearInterestRateSlopeHigh,
     storeFrontPriceFactor,
-    trackingIndexScale,
-    baseTrackingSupplySpeed,
-    baseTrackingBorrowSpeed,
-    baseMinForRewards,
     baseBorrowMin,
     targetReserves,
     maxSupportedUtilization
@@ -519,7 +491,6 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
     extensionDelegateAssetList: extensionDelegateAssetList as CometExt,
     users,
     base,
-    reward,
     cometWithExtendedAssetList: await ethers.getContractAt('CometHarnessInterfaceExtendedAssetList', cometWithExtendedAssetList.address) as CometWithExtendedAssetList,
     assetList,
     assetListFactory: assetListFactory,
@@ -553,10 +524,6 @@ export async function getConfigurationForConfigurator(
   const borrowPerYearInterestRateSlopeLow = dfn(opts.borrowInterestRateSlopeLow, exp(0.1, 18));
   const borrowPerYearInterestRateSlopeHigh = dfn(opts.borrowInterestRateSlopeHigh, exp(3, 18));
   const storeFrontPriceFactor = await cometWithExtendedAssetList.storeFrontPriceFactor();
-  const trackingIndexScale = await cometWithExtendedAssetList.trackingIndexScale();
-  const baseTrackingSupplySpeed = await cometWithExtendedAssetList.baseTrackingSupplySpeed();
-  const baseTrackingBorrowSpeed = await cometWithExtendedAssetList.baseTrackingBorrowSpeed();
-  const baseMinForRewards = await cometWithExtendedAssetList.baseMinForRewards();
   const baseBorrowMin = await cometWithExtendedAssetList.baseBorrowMin();
   const targetReserves = await cometWithExtendedAssetList.targetReserves();
   const maxSupportedUtilization = await cometWithExtendedAssetList.maxSupportedUtilization();
@@ -577,10 +544,6 @@ export async function getConfigurationForConfigurator(
     borrowPerYearInterestRateSlopeLow,
     borrowPerYearInterestRateSlopeHigh,
     storeFrontPriceFactor,
-    trackingIndexScale,
-    baseTrackingSupplySpeed,
-    baseTrackingBorrowSpeed,
-    baseMinForRewards,
     baseBorrowMin,
     targetReserves,
     maxSupportedUtilization,
@@ -616,7 +579,6 @@ export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<Configu
     extensionDelegateAssetList,
     users,
     base,
-    reward,
     cometWithExtendedAssetList,
     assetList,
     assetListFactory,
@@ -700,7 +662,6 @@ export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<Configu
     extensionDelegateAssetList,
     users,
     base,
-    reward,
     proxyAdmin,
     cometWithExtendedAssetList,
     assetList,
@@ -712,28 +673,6 @@ export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<Configu
     tokens,
     unsupportedToken,
     priceFeeds,
-  };
-}
-
-export async function makeRewards(opts: RewardsOpts = {}): Promise<Rewards> {
-  const signers = await ethers.getSigners();
-
-  const governor = opts.governor || signers[0];
-  const configs = opts.configs || [];
-
-  const RewardsFactory = (await ethers.getContractFactory('CometRewards')) as CometRewards__factory;
-  const rewards = await RewardsFactory.deploy(governor.address);
-  await rewards.deployed();
-
-  for (const [comet, token, multiplier] of configs) {
-    if (multiplier === undefined) await wait(rewards.setRewardConfig(comet.address, token.address));
-    else await wait(rewards.setRewardConfigWithMultiplier(comet.address, token.address, multiplier));
-  }
-
-  return {
-    opts,
-    governor,
-    rewards,
   };
 }
 

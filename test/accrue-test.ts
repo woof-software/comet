@@ -9,7 +9,6 @@ describe('accrue', function () {
   const FACTOR_SCALE = exp(1, 18);
   const INDEX_SCALE = exp(1, 15);
   const baseTokenDecimals = 6;
-  const baseTokenScale = exp(1, baseTokenDecimals);
   const seedAmount = exp(10_000, baseTokenDecimals);
 
   const supplyAmount = exp(100, baseTokenDecimals);
@@ -17,8 +16,6 @@ describe('accrue', function () {
   const config = {
     borrowInterestRateBase: exp(0.05, 18),
     supplyInterestRateBase: exp(0.05, 18),
-    baseTrackingBorrowSpeed: exp(1 / 86400, 15, 18), // 1 comp per day
-    baseTrackingSupplySpeed: exp(1 / 86400, 15, 18), // 1 comp per day
   };
 
   // Contracts
@@ -38,8 +35,6 @@ describe('accrue', function () {
         base: 'USDC',
         borrowInterestRateBase: config.borrowInterestRateBase,
         supplyInterestRateBase: config.supplyInterestRateBase,
-        baseTrackingBorrowSpeed: config.baseTrackingBorrowSpeed,
-        baseTrackingSupplySpeed: config.baseTrackingSupplySpeed,
         assets: defaultAssets({}, {
           WETH: {
             decimals: 18,
@@ -85,16 +80,6 @@ describe('accrue', function () {
       const indexScale = await comet.baseIndexScale();
       expect(baseBorrowIndex).to.be.equal(INDEX_SCALE);
       expect(baseBorrowIndex).to.be.equal(indexScale);
-    });
-
-    it('tracking supply index should be 0 in initial state', async function () {
-      const { trackingSupplyIndex } = await comet.totalsBasic();
-      expect(trackingSupplyIndex).to.be.equal(0);
-    });
-
-    it('tracking borrow index should be 0 in initial state', async function () {
-      const { trackingBorrowIndex } = await comet.totalsBasic();
-      expect(trackingBorrowIndex).to.be.equal(0);
     });
 
     it('total supply should be 0 in initial state', async function () {
@@ -172,14 +157,6 @@ describe('accrue', function () {
       });
 
       describe('seeding reserves do not impact on protocol accounting', function () {
-        it('tracking supply index should remain unchanged after seeding', async function () {
-          expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex);
-        });
-
-        it('tracking borrow index should remain unchanged after seeding', async function () {
-          expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex);
-        });
-
         it('total supply base should remain unchanged after seeding', async function () {
           expect(totalsAfter.totalSupplyBase).to.equal(totalsBefore.totalSupplyBase);
         });
@@ -227,11 +204,6 @@ describe('accrue', function () {
       expect(totalsAfter.baseSupplyIndex).to.equal(totalsBefore.baseSupplyIndex);
     });
 
-    it('tracking supply index should not change after supply with utilization = 0', async function () {
-      const totalsAfter = await comet.totalsBasic();
-      expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex);
-    });
-
     it('total supply base should reflect supplied principal', async function () {
       const totalsAfter = await comet.totalsBasic();
       const expectedPrincipal = BigNumber.from(supplyAmount).mul(INDEX_SCALE).div(totalsAfter.baseSupplyIndex);
@@ -242,11 +214,6 @@ describe('accrue', function () {
     it('borrow index should not change after supply while total borrow is 0', async function () {
       const totalsAfter = await comet.totalsBasic();
       expect(totalsAfter.baseBorrowIndex).to.equal(totalsBefore.baseBorrowIndex);
-    });
-
-    it('tracking borrow index should not change after supply with utilization = 0', async function () {
-      const totalsAfter = await comet.totalsBasic();
-      expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex);
     });
 
     it('total borrow base should not change after supply', async function () {
@@ -269,11 +236,6 @@ describe('accrue', function () {
       expect(totalsAfter.baseSupplyIndex).to.be.closeTo(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(supplyRate).mul(oneMonth).div(exp(1, 18))), supplyRate.div(100));
     });
 
-    it('tracking supply index should accrue with utilization = 0', async function () {
-      const totalsAfter = await comet.totalsBasic();
-      expect(totalsAfter.trackingSupplyIndex).to.equal(BigNumber.from(0).add(BigNumber.from(config.baseTrackingSupplySpeed).mul(oneMonth + 1).mul(baseTokenScale).div(totalsAfter.totalSupplyBase)));
-    });
-
     it('total supply base should not change after accrue', async function () {
       const totalsAfter = await comet.totalsBasic();
       expect(totalsAfter.totalSupplyBase).to.equal(totalSupplyBaseAfterSupply);
@@ -293,20 +255,6 @@ describe('accrue', function () {
     it('user principal should not change after accrue', async function () {
       const userBasicAfter = await comet.userBasic(alice.address);
       expect(userBasicAfter.principal).to.be.equal(userBasicBefore.principal);
-    });
-
-    it('user tracking index should accrue after supply interest', async function () {
-      const userBasicAfter = await comet.userBasic(alice.address);
-      const totalsAfter = await comet.totalsBasic();
-      const expectedTrackingIndex = userBasicBefore.baseTrackingIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(oneMonth + 1).mul(baseTokenScale).div(totalsAfter.totalSupplyBase));
-      expect(userBasicAfter.baseTrackingIndex).to.be.closeTo(expectedTrackingIndex, 1);
-    });
-
-    it('user tracking accrued should accrue after supply interest', async function () {
-      const userBasicAfter = await comet.userBasic(alice.address);
-      const totalsAfter = await comet.totalsBasic();
-      const expectedTrackingAccrued = userBasicBefore.principal.mul(totalsAfter.trackingSupplyIndex.sub(userBasicBefore.baseTrackingIndex)).div(INDEX_SCALE);
-      expect(userBasicAfter.baseTrackingAccrued).to.equal(expectedTrackingAccrued);
     });
 
     it('user assetsIn should not change after accrue', async function () {
@@ -359,12 +307,6 @@ describe('accrue', function () {
       expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(supplyRateBefore).mul(timeElapsed).div(exp(1, 18))));
     });
 
-    it('tracking supply index should accrue with utilization > 0', async function () {
-      const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
-    });
-
     it('total supply base should not change after accrue with utilization > 0', async function () {
       const totalsAfter = await comet.totalsBasic();
       expect(totalsAfter.totalSupplyBase).to.equal(totalsBefore.totalSupplyBase);
@@ -376,12 +318,6 @@ describe('accrue', function () {
       expect(totalsAfter.baseBorrowIndex).to.be.equal(totalsBefore.baseBorrowIndex.add(totalsBefore.baseBorrowIndex.mul(borrowRateBefore).mul(timeElapsed).div(exp(1, 18))));
     });
 
-    it('tracking borrow index should accrue with utilization > 0', async function () {
-      const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex.add(BigNumber.from(config.baseTrackingBorrowSpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsBefore.totalBorrowBase)));
-    });
-
     it('total borrow base should not change after accrue with utilization > 0', async function () {
       const totalsAfter = await comet.totalsBasic();
       expect(totalsAfter.totalBorrowBase).to.equal(totalsBefore.totalBorrowBase);
@@ -390,20 +326,6 @@ describe('accrue', function () {
     it('user principal should not change after borrow accrue', async function () {
       const userBasicAfter = await comet.userBasic(bob.address);
       expect(userBasicAfter.principal).to.be.equal(userBasicBefore.principal);
-    });
-
-    it('user tracking index should accrue after borrow interest', async function () {
-      const userBasicAfter = await comet.userBasic(bob.address);
-      const totalsAfter = await comet.totalsBasic();
-      const expectedBorrowTrackingIndex = userBasicBefore.baseTrackingIndex.add(BigNumber.from(config.baseTrackingBorrowSpeed).mul(oneMonth + 1).mul(baseTokenScale).div(totalsAfter.totalBorrowBase));
-      expect(userBasicAfter.baseTrackingIndex).to.be.closeTo(expectedBorrowTrackingIndex, 1);
-    });
-
-    it('user tracking accrued should accrue after borrow interest', async function () {
-      const userBasicAfter = await comet.userBasic(bob.address);
-      const totalsAfter = await comet.totalsBasic();
-      const expectedBorrowTrackingAccrued = userBasicBefore.principal.mul(-1).mul(totalsAfter.trackingBorrowIndex.sub(userBasicBefore.baseTrackingIndex)).div(INDEX_SCALE);
-      expect(userBasicAfter.baseTrackingAccrued).to.equal(expectedBorrowTrackingAccrued);
     });
 
     it('user assetsIn should not change after borrow accrue', async function () {
@@ -456,32 +378,13 @@ describe('accrue', function () {
         expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(await comet.getSupplyRate(0)).mul(1).div(exp(1, 18))));
       });
 
-      it('tracking supply index should update after repay accrue', async function () {
-        expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(1).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
-      });
-
       it('borrow index should not change after repay accrue because total borrow is 0', async function () {
         expect(totalsBefore.totalBorrowBase).to.equal(0);
         expect(totalsAfter.baseBorrowIndex).to.equal(totalsBefore.baseBorrowIndex);
       });
 
-      it('tracking borrow index should not change after repay accrue', async function () {
-        expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex);
-      });
-
       it('user principal should not change after repay accrue', async function () {
         expect(userBasicAfter.principal).to.equal(userBasicBefore.principal);
-      });
-
-      it('user tracking index is synced to the new global supply tracking index after repay accrue', async function () {
-        // bob is a supplier after the repay, so updateBasePrincipal sets his index to trackingSupplyIndex
-        expect(userBasicAfter.principal).to.be.gt(0);
-        expect(userBasicAfter.baseTrackingIndex).to.be.gt(userBasicBefore.baseTrackingIndex);
-        expect(userBasicAfter.baseTrackingIndex).to.equal(totalsAfter.trackingSupplyIndex);
-      });
-
-      it('user tracking accrued should not change after repay accrue', async function () {
-        expect(userBasicAfter.baseTrackingAccrued).to.equal(userBasicBefore.baseTrackingAccrued);
       });
 
       it('user assetsIn should not change after repay accrue', async function () {
@@ -557,29 +460,13 @@ describe('accrue', function () {
         expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(await comet.getSupplyRate(0)).mul(1).div(exp(1, 18))));
       });
 
-      it('tracking supply index should update after liquidation accrue', async function () {
-        expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(1).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
-      });
-
       it('borrow index should not change after liquidation accrue because the absorbed debt left total borrow at 0', async function () {
         expect(totalsBefore.totalBorrowBase).to.equal(0);
         expect(totalsAfter.baseBorrowIndex).to.equal(totalsBefore.baseBorrowIndex);
       });
 
-      it('tracking borrow index should not change after liquidation accrue', async function () {
-        expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex);
-      });
-
       it('user principal should not change after liquidation accrue', async function () {
         expect(userBasicAfter.principal).to.equal(_userBasicBefore.principal);
-      });
-
-      it('user tracking index should update to current supply tracking index after liquidation accrue', async function () {
-        expect(userBasicAfter.baseTrackingIndex).to.equal(totalsAfter.trackingSupplyIndex);
-      });
-
-      it('user tracking accrued should not change after liquidation accrue', async function () {
-        expect(userBasicAfter.baseTrackingAccrued).to.equal(_userBasicBefore.baseTrackingAccrued);
       });
 
       it('user assetsIn should not change after liquidation accrue', async function () {
@@ -657,7 +544,7 @@ describe('accrue', function () {
       await snapshot.restore();
     });
 
-    it('alice tracking should remain stale when only bob triggers global accrue', async function () {
+    it('alice user state should remain unchanged when only bob triggers global accrue', async function () {
       const aliceBasicBefore = await comet.userBasic(alice.address);
 
       // Bob's supply triggers accrueInternal, advancing global state
@@ -670,11 +557,7 @@ describe('accrue', function () {
 
       // Only bob is accrued here, alice's user-level state should not update
       await comet.accrueAccount(bob.address);
-      const totalsAfter = await comet.totalsBasic();
       const aliceBasicAfter = await comet.userBasic(alice.address);
-
-      // Global tracking index advanced
-      expect(totalsAfter.trackingSupplyIndex).to.be.gt(aliceBasicBefore.baseTrackingIndex);
 
       // Alice's user-level state remains unchanged — no accrueAccount was called for her
       expect(aliceBasicAfter).to.deep.equal(aliceBasicBefore);

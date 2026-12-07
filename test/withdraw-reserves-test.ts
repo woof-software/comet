@@ -35,12 +35,7 @@ describe('withdrawReserves', function () {
   let snapshot: SnapshotRestorer;
 
   before(async () => {
-    // Disable tracking rewards to prevent uint64 overflow when accruing over 1 year
-    // at very high utilization rates (100% util pushes tracking index beyond uint64 max)
-    const protocol = await makeProtocol({
-      baseTrackingSupplySpeed: 0,
-      baseTrackingBorrowSpeed: 0,
-    });
+    const protocol = await makeProtocol();
     comet = protocol.cometWithExtendedAssetList;
 
     base = protocol.tokens.USDC as FaucetToken;
@@ -784,8 +779,6 @@ describe('withdrawReserves', function () {
       );
       const protocol = await makeProtocol({
         assets: { USDC: {}, ...collaterals },
-        baseTrackingSupplySpeed: 0,
-        baseTrackingBorrowSpeed: 0,
       });
       comet24 = protocol.cometWithExtendedAssetList;
       governor24 = protocol.governor;

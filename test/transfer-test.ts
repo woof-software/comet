@@ -792,12 +792,6 @@ describe('transfer', function () {
       let aliceCollateralBalanceBefore: BigNumber;
       let transferTimestamp: BigNumber;
       let cometBorrowIndexBefore: BigNumber;
-      let trackingSupplyIndexBefore: BigNumber;
-      let trackingBorrowIndexBefore: BigNumber;
-      let aliceBaseTrackingIndexBefore: BigNumber;
-      let aliceBaseTrackingAccruedBefore: BigNumber;
-      let baseTrackingSupplySpeedVal: BigNumber;
-      let trackingIndexScaleVal: BigNumber;
       let borrowRateBefore: BigNumber;
       let utilizationBefore: BigNumber;
       let totalSupplyBefore: BigNumber;
@@ -807,7 +801,6 @@ describe('transfer', function () {
       let aliceDisplayBalanceBefore: BigNumber;
 
       let cometUpdatedTimeBefore: number;
-      let daveBaseTrackingAccruedBefore: BigNumber;
 
       before(async () => {
         // Accrue state before transfer
@@ -816,24 +809,13 @@ describe('transfer', function () {
         const totals = await comet.totalsBasic();
         totalSupplyBefore = totals.totalSupplyBase;
         cometBorrowIndexBefore = totals.baseBorrowIndex;
-        trackingSupplyIndexBefore = totals.trackingSupplyIndex;
-        trackingBorrowIndexBefore = totals.trackingBorrowIndex;
         cometUpdatedTimeBefore = totals.lastAccrualTime;
         cometSupplyIndexBefore = totals.baseSupplyIndex;
-        aliceBaseTrackingIndexBefore = (await comet.userBasic(alice.address)).baseTrackingIndex;
-        aliceBaseTrackingAccruedBefore = (await comet.userBasic(alice.address)).baseTrackingAccrued;
         alicePrincipalBefore = (await comet.userBasic(alice.address)).principal;
         aliceDisplayBalanceBefore = await comet.balanceOf(alice.address);
-        baseTrackingSupplySpeedVal = await comet.baseTrackingSupplySpeed();
-        trackingIndexScaleVal = await comet.trackingIndexScale();
         utilizationBefore = await comet.getUtilization();
         borrowRateBefore = await comet.getBorrowRate(utilizationBefore);
         cometSupplyRateBefore = await comet.getSupplyRate(utilizationBefore);
-        const aliceBasic = await comet.userBasic(alice.address);
-        aliceBaseTrackingIndexBefore = aliceBasic.baseTrackingIndex;
-        aliceBaseTrackingAccruedBefore = aliceBasic.baseTrackingAccrued;
-        const daveBasic = await comet.userBasic(dave.address);
-        daveBaseTrackingAccruedBefore = daveBasic.baseTrackingAccrued;
 
         // wait for a while to have impact from accrual
         await ethers.provider.send('evm_increaseTime', [SKIP_TIME]); // 1 hr
@@ -949,30 +931,6 @@ describe('transfer', function () {
         expect(newSupply).to.be.equal(totalSupplyBefore);
       });
 
-      it('trackingSupplyIndex grows correctly during collateral transfer accrual', async () => {
-        // accrueInternal() updates trackingSupplyIndex when totalSupplyBase >= baseMinForRewards:
-        //   trackingSupplyIndex += divBaseWei(baseTrackingSupplySpeed * timeElapsed, totalSupplyBase)
-        //                        = baseTrackingSupplySpeed * timeElapsed * baseScale / totalSupplyBase
-        // baseScale = 1e6 for USDC; trackingSupplyIndex is independent of the interest rate
-        // Example: speed=1e15, elapsed~3600, totalSupplyBase=1e8 (100 USDC principal)
-        // → delta = 1e15 * 3600 * 1e6 / 1e8 = 3.6e16
-        const timeElapsed = transferTimestamp.sub(cometUpdatedTimeBefore);
-        const baseScale = exp(1, 6);
-        const expectedTrackingSupplyIndex = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
-        expect((await comet.totalsBasic()).trackingSupplyIndex).to.equal(expectedTrackingSupplyIndex);
-      });
-
-      it('trackingBorrowIndex is unchanged when totalBorrowBase is zero', async () => {
-        // sanity check that totalBorrowBase < baseMinForRewards
-        expect((await comet.totalsBasic()).totalBorrowBase).to.be.lessThan(await comet.baseMinForRewards());
-
-        // accrueInternal() only updates trackingBorrowIndex if totalBorrowBase >= baseMinForRewards
-        // With no active borrows, totalBorrowBase = 0 and the condition is not satisfied
-        expect((await comet.totalsBasic()).trackingBorrowIndex).to.equal(trackingBorrowIndexBefore);
-      });
-
       it('baseSupplyIndex accrues correctly during collateral transfer', async () => {
         // baseSupplyIndex += mulFactor(baseSupplyIndex, supplyRate * timeElapsed)
         //                  = baseSupplyIndex + baseSupplyIndex * supplyRate * timeElapsed / 1e18
@@ -996,51 +954,11 @@ describe('transfer', function () {
         expect((await comet.totalsBasic()).baseBorrowIndex).to.equal(expectedBaseBorrowIndex);
       });
 
-      it('alice baseTrackingAccrued increases via supply tracking during collateral transfer', async () => {
-        // accrueAccountInternal(alice) calls updateBasePrincipal, accumulating rewards since her last sync.
-        // alice.principal >= 0 so supply tracking applies:
-        //   indexDelta = trackingSupplyIndex_new - alice.baseTrackingIndex_before
-        //   baseTrackingAccrued += principal * indexDelta / trackingIndexScale / accrualDescaleFactor
-        // accrualDescaleFactor = baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6 = 1 for USDC
-        // trackingIndexScale = 1e15 (default)
-        const timeElapsed = transferTimestamp.sub(cometUpdatedTimeBefore);
-        const baseScale = exp(1, 6);
-        const trackingSupplyIndexNew = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
-        // indexDelta spans from alice's last synced tracking index to the new global index
-        const indexDelta = trackingSupplyIndexNew.sub(aliceBaseTrackingIndexBefore);
-        // accrualDescaleFactor = 1 for USDC (baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6)
-        const expectedAccrued = aliceBaseTrackingAccruedBefore.add(
-          alicePrincipalBefore.mul(indexDelta).div(trackingIndexScaleVal)
-        );
-        expect((await comet.userBasic(alice.address)).baseTrackingAccrued).to.equal(expectedAccrued);
-      });
-
       it('utilization is zero after collateral transfer when there are no borrows', async () => {
         // Transferring collateral does not change totalSupplyBase or totalBorrowBase (principals unchanged)
         // With totalBorrowBase = 0, getUtilization() returns 0
         expect(await comet.getUtilization()).to.equal(0);
         expect(await comet.getUtilization()).to.equal(utilizationBefore);
-      });
-
-      it('dave baseTrackingAccrued is unchanged when dst principal is zero', async () => {
-        // accrueAccountInternal(dave) [dst] is called during transferCollateral(alice, dave, ...).
-        // dave.principal = 0 → updateBasePrincipal accrues 0 * indexDelta = 0 → no reward for dst
-        const daveBasicAfter = await comet.userBasic(dave.address);
-        expect(daveBasicAfter.baseTrackingAccrued).to.equal(daveBaseTrackingAccruedBefore);
-      });
-
-      it('dave baseTrackingIndex is synced to trackingSupplyIndex after transfer', async () => {
-        // After updateBasePrincipal(dave, ...) with dave.principal = 0 >= 0, the supply path runs:
-        //   dave.baseTrackingIndex = trackingSupplyIndex_new
-        // This confirms that even zero-principal dst accounts have their tracking state synced.
-        const timeElapsed = transferTimestamp.sub(cometUpdatedTimeBefore);
-        const baseScale = exp(1, 6);
-        const trackingSupplyIndexNew = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
-        expect((await comet.userBasic(dave.address)).baseTrackingIndex).to.equal(trackingSupplyIndexNew);
       });
     });
 
@@ -1052,21 +970,10 @@ describe('transfer', function () {
       let daveCollateralBalanceBefore: BigNumber;
       let transferTimestamp: number;
       let cometBorrowIndexBefore: BigNumber;
-      let trackingSupplyIndexBefore: BigNumber;
-      let trackingBorrowIndexBefore: BigNumber;
-      let daveBaseTrackingIndexBefore: BigNumber;
-      let daveBaseTrackingAccruedBefore: BigNumber;
-      let trackingIndexScaleVal: BigNumber;
       let borrowRateBefore: BigNumber;
       let utilizationBefore: BigNumber;
-      let totalSupplyBefore: BigNumber;
-      let totalBorrowBefore: BigNumber;
       let cometSupplyIndexBefore: BigNumber;
       let cometSupplyRateBefore: BigNumber;
-      let davePrincipalBefore: BigNumber;
-      let baseTrackingSupplySpeedVal: BigNumber;
-      let baseTrackingBorrowSpeedVal: BigNumber;
-      let aliceBaseTrackingAccruedBefore: BigNumber;
 
       let cometUpdatedTimeBefore: number;
 
@@ -1078,29 +985,12 @@ describe('transfer', function () {
         await comet.accrueAccount(ethers.constants.AddressZero);
 
         const totals = await comet.totalsBasic();
-        totalSupplyBefore = totals.totalSupplyBase;
-        totalBorrowBefore = totals.totalBorrowBase;
         cometBorrowIndexBefore = totals.baseBorrowIndex;
-        trackingSupplyIndexBefore = totals.trackingSupplyIndex;
-        trackingBorrowIndexBefore = totals.trackingBorrowIndex;
         cometUpdatedTimeBefore = totals.lastAccrualTime;
         cometSupplyIndexBefore = totals.baseSupplyIndex;
-        daveBaseTrackingIndexBefore = (await comet.userBasic(dave.address)).baseTrackingIndex;
-        daveBaseTrackingAccruedBefore = (await comet.userBasic(dave.address)).baseTrackingAccrued;
-        davePrincipalBefore = (await comet.userBasic(dave.address)).principal;
-        baseTrackingSupplySpeedVal = await comet.baseTrackingSupplySpeed();
-        trackingIndexScaleVal = await comet.trackingIndexScale();
         utilizationBefore = await comet.getUtilization();
         borrowRateBefore = await comet.getBorrowRate(utilizationBefore);
         cometSupplyRateBefore = await comet.getSupplyRate(utilizationBefore);
-        const daveBasic = await comet.userBasic(dave.address);
-        daveBaseTrackingIndexBefore = daveBasic.baseTrackingIndex;
-        daveBaseTrackingAccruedBefore = daveBasic.baseTrackingAccrued;
-        const aliceBasic = await comet.userBasic(alice.address);
-        aliceBaseTrackingAccruedBefore = aliceBasic.baseTrackingAccrued;
-
-        baseTrackingSupplySpeedVal = await comet.baseTrackingSupplySpeed();
-        baseTrackingBorrowSpeedVal = await comet.baseTrackingBorrowSpeed();
 
         // wait for a while to have impact from accrual
         await ethers.provider.send('evm_increaseTime', [SKIP_TIME]); // 1 hr
@@ -1209,49 +1099,6 @@ describe('transfer', function () {
         expect((await comet.totalsBasic()).baseBorrowIndex).to.equal(expectedIndex);
       });
 
-      it('trackingBorrowIndex grows when totalBorrowBase exceeds baseMinForRewards', async () => {
-        // trackingBorrowIndex += divBaseWei(baseTrackingBorrowSpeed * timeElapsed, totalBorrowBase)
-        //                      = baseTrackingBorrowSpeed * timeElapsed * baseScale / totalBorrowBase
-        const timeElapsed = transferTimestamp - cometUpdatedTimeBefore;
-        const baseScale = exp(1, 6);
-        const expectedIndex = trackingBorrowIndexBefore.add(
-          baseTrackingBorrowSpeedVal.mul(timeElapsed).mul(baseScale).div(totalBorrowBefore)
-        );
-        expect((await comet.totalsBasic()).trackingBorrowIndex).to.equal(expectedIndex);
-      });
-
-      it('trackingSupplyIndex also grows when totalSupplyBase exceeds baseMinForRewards', async () => {
-        // trackingSupplyIndex += divBaseWei(baseTrackingSupplySpeed * timeElapsed, totalSupplyBase)
-        //                      = baseTrackingSupplySpeed * timeElapsed * baseScale / totalSupplyBase
-        const timeElapsed = transferTimestamp - cometUpdatedTimeBefore;
-        const baseScale = exp(1, 6);
-        const expectedIndex = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
-        expect((await comet.totalsBasic()).trackingSupplyIndex).to.equal(expectedIndex);
-      });
-
-      it('dave baseTrackingAccrued accumulates borrow rewards via trackingBorrowIndex', async () => {
-        // dave.principal < 0 (net borrower), so updateBasePrincipal uses borrow tracking:
-        //   indexDelta = trackingBorrowIndex_new - dave.baseTrackingIndex_before
-        //   baseTrackingAccrued += |principal| * indexDelta / trackingIndexScale / accrualDescaleFactor
-        // dave.baseTrackingIndex was set to trackingBorrowIndex at withdrawal time (same block as capture),
-        // so indexDelta = trackingBorrowIndex_new - trackingBorrowIndexBefore
-        // accrualDescaleFactor = baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6 = 1 for USDC
-        const timeElapsed = transferTimestamp - cometUpdatedTimeBefore;
-        const baseScale = exp(1, 6);
-        const trackingBorrowIndexNew = trackingBorrowIndexBefore.add(
-          baseTrackingBorrowSpeedVal.mul(timeElapsed).mul(baseScale).div(totalBorrowBefore)
-        );
-        // indexDelta spans from dave's last synced borrow tracking index to the new global value
-        const indexDelta = trackingBorrowIndexNew.sub(daveBaseTrackingIndexBefore);
-        // accrualDescaleFactor = 1 for USDC (baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6)
-        const expectedAccrued = daveBaseTrackingAccruedBefore.add(
-          davePrincipalBefore.abs().mul(indexDelta).div(trackingIndexScaleVal)
-        );
-        expect((await comet.userBasic(dave.address)).baseTrackingAccrued).to.equal(expectedAccrued);
-      });
-
       it('utilization is greater than zero after collateral transfer accrual', async () => {
         // Active borrow (dave's 20 USDC net position) keeps utilization above zero.
         // Transferring collateral does not change totalSupplyBase or totalBorrowBase principals.
@@ -1266,26 +1113,6 @@ describe('transfer', function () {
         const totalSupplyPresent = totals.totalSupplyBase.mul(totals.baseSupplyIndex).div(exp(1, 15));
         const expectedUtilization = totalBorrowPresent.mul(exp(1, 18)).div(totalSupplyPresent);
         expect(await comet.getUtilization()).to.equal(expectedUtilization);
-      });
-
-      it('alice baseTrackingAccrued is unchanged when dst principal is zero', async () => {
-        // accrueAccountInternal(alice) [dst] is called during transferCollateral(dave, alice, ...).
-        // alice.principal = 0 → updateBasePrincipal accrues 0 * indexDelta = 0 → no reward for dst
-        const aliceBasicAfter = await comet.userBasic(alice.address);
-        expect(aliceBasicAfter.baseTrackingAccrued).to.equal(aliceBaseTrackingAccruedBefore);
-      });
-
-      it('alice baseTrackingIndex is synced to trackingSupplyIndex after transfer', async () => {
-        // After updateBasePrincipal(alice, ...) with alice.principal = 0 >= 0, the supply path runs:
-        //   alice.baseTrackingIndex = trackingSupplyIndex_new
-        // This confirms dst account tracking state is updated even when no rewards accrue.
-        // trackingSupplyIndex += baseTrackingSupplySpeed * timeElapsed * baseScale / totalSupplyBase
-        const timeElapsed = BigNumber.from(transferTimestamp - cometUpdatedTimeBefore);
-        const baseScale = exp(1, 6);
-        const trackingSupplyIndexNew = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
-        expect((await comet.userBasic(alice.address)).baseTrackingIndex).to.equal(trackingSupplyIndexNew);
       });
     });
   });

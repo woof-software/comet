@@ -15,8 +15,6 @@ describe('balance tests', function () {
   const config = {
     borrowInterestRateBase: exp(0.05, 18),
     supplyInterestRateBase: exp(0.05, 18),
-    baseTrackingBorrowSpeed: exp(1 / 86400, 15, 18),
-    baseTrackingSupplySpeed: exp(1 / 86400, 15, 18),
   };
 
   let comet: CometHarnessInterfaceExtendedAssetList;
@@ -35,8 +33,6 @@ describe('balance tests', function () {
       base: 'USDC',
       borrowInterestRateBase: config.borrowInterestRateBase,
       supplyInterestRateBase: config.supplyInterestRateBase,
-      baseTrackingBorrowSpeed: config.baseTrackingBorrowSpeed,
-      baseTrackingSupplySpeed: config.baseTrackingSupplySpeed,
       assets: defaultAssets({}, {
         WETH: {
           decimals: 18,
