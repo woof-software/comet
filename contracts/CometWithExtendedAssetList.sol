@@ -69,23 +69,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
     /// @dev uint64
     uint public override immutable baseScale;
 
-    /// @notice The scale for reward tracking
-    /// @dev uint64
-    uint public override immutable trackingIndexScale;
-
-    /// @notice The speed at which supply rewards are tracked (in trackingIndexScale)
-    /// @dev uint64
-    uint public override immutable baseTrackingSupplySpeed;
-
-    /// @notice The speed at which borrow rewards are tracked (in trackingIndexScale)
-    /// @dev uint64
-    uint public override immutable baseTrackingBorrowSpeed;
-
-    /// @notice The minimum amount of base principal wei for rewards to accrue
-    /// @dev This must be large enough so as to prevent division by base wei from overflowing the 64 bit indices
-    /// @dev uint104
-    uint public override immutable baseMinForRewards;
-
     /// @notice The minimum base amount required to initiate a borrow
     uint public override immutable baseBorrowMin;
 
@@ -102,9 +85,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
     /// Scaled by FACTOR_SCALE
     uint64 public override immutable maxSupportedUtilization;
 
-    /// @notice Factor to divide by when accruing rewards in order to preserve 6 decimals (i.e. baseScale / 1e6)
-    uint internal immutable accrualDescaleFactor;
-    
     /// @notice The address of the asset list (an upgradeable proxy, so it stays the same across Comet upgrades)
     IAssetList immutable public assetList;
 
@@ -118,7 +98,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
         if (decimals_ > MAX_BASE_DECIMALS) revert BadDecimals();
         if (config.storeFrontPriceFactor > FACTOR_SCALE) revert BadDiscount();
         if (config.assetList == address(0)) revert ZeroAssetList();
-        if (config.baseMinForRewards == 0) revert BadMinimum();
         if (IPriceFeed(config.baseTokenPriceFeed).decimals() != PRICE_FEED_DECIMALS) revert BadDecimals();
 
         // Copy configuration
@@ -132,13 +111,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
 
             decimals = decimals_;
             baseScale = uint64(10 ** decimals_);
-            trackingIndexScale = config.trackingIndexScale;
             if (baseScale < BASE_ACCRUAL_SCALE) revert BadDecimals();
-            accrualDescaleFactor = baseScale / BASE_ACCRUAL_SCALE;
-
-            baseMinForRewards = config.baseMinForRewards;
-            baseTrackingSupplySpeed = config.baseTrackingSupplySpeed;
-            baseTrackingBorrowSpeed = config.baseTrackingBorrowSpeed;
 
             baseBorrowMin = config.baseBorrowMin;
             targetReserves = config.targetReserves;
@@ -210,10 +183,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
         lastAccrualTime = getNowInternal();
         baseSupplyIndex = BASE_INDEX_SCALE;
         baseBorrowIndex = BASE_INDEX_SCALE;
-
-        // Implicit initialization (not worth increasing contract size)
-        // trackingSupplyIndex = 0;
-        // trackingBorrowIndex = 0;
     }
 
     /**
@@ -276,42 +245,23 @@ contract CometWithExtendedAssetList is CometMainInterface {
     }
 
     /**
-     * @dev Accrue interest (and rewards) in base token supply and borrows
+     * @dev Accrue interest in base token supply and borrows
      **/
     function accrueInternal() internal {
         uint40 now_ = getNowInternal();
         uint timeElapsed = uint256(now_ - lastAccrualTime);
         if (timeElapsed > 0) {
             (baseSupplyIndex, baseBorrowIndex) = accruedInterestIndices(timeElapsed);
-            if (totalSupplyBase >= baseMinForRewards) {
-                trackingSupplyIndex += safe64(divBaseWei(baseTrackingSupplySpeed * timeElapsed, totalSupplyBase));
-            }
-            if (totalBorrowBase >= baseMinForRewards) {
-                trackingBorrowIndex += safe64(divBaseWei(baseTrackingBorrowSpeed * timeElapsed, totalBorrowBase));
-            }
             lastAccrualTime = now_;
         }
     }
 
     /**
-     * @dev Accrue interest and rewards for an account
-     * @param account The account to accrue interest and rewards for
-     * @dev Function is internal to allow accrual for account inside supplying, transferring and borrowing collateral functions
-     */
-    function accrueAccountInternal(address account) internal {
-        accrueInternal();
-
-        UserBasic memory basic = userBasic[account];
-        updateBasePrincipal(account, basic, basic.principal);
-    }
-
-    /**
-     * @notice Accrue interest and rewards for an account
-     * @param account The account to accrue interest and rewards for
-     * @dev This function is splitted to allow accrueAccountInternal to be called from other functions
+     * @notice Accrue interest for the market
+     * @dev The account is unused and kept for integrations
      **/
-    function accrueAccount(address account) override external {
-        accrueAccountInternal(account);
+    function accrueAccount(address /* account */) override external {
+        accrueInternal();
     }
 
     /**
@@ -757,13 +707,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
     }
 
     /**
-     * @dev Divide a number by an amount of base
-     */
-    function divBaseWei(uint n, uint baseWei) internal view returns (uint) {
-        return n * baseScale / baseWei;
-    }
-
-    /**
      * @dev Multiply a `fromScale` quantity by a price, returning a common price quantity
      */
     function mulPrice(uint n, uint price, uint64 fromScale) internal pure returns (uint) {
@@ -827,30 +770,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
                 userBasic[account]._reserved &= ~(uint8(1) << (assetInfo.offset - 16));
             }
         }
-    }
-
-    /**
-     * @dev Write updated principal to store and tracking participation
-     */
-    function updateBasePrincipal(address account, UserBasic memory basic, int104 principalNew) internal {
-        int104 principal = basic.principal;
-        basic.principal = principalNew;
-
-        if (principal >= 0) {
-            uint indexDelta = uint256(trackingSupplyIndex - basic.baseTrackingIndex);
-            basic.baseTrackingAccrued += safe64(uint104(principal) * indexDelta / trackingIndexScale / accrualDescaleFactor);
-        } else {
-            uint indexDelta = uint256(trackingBorrowIndex - basic.baseTrackingIndex);
-            basic.baseTrackingAccrued += safe64(uint104(-principal) * indexDelta / trackingIndexScale / accrualDescaleFactor);
-        }
-
-        if (principalNew >= 0) {
-            basic.baseTrackingIndex = trackingSupplyIndex;
-        } else {
-            basic.baseTrackingIndex = trackingBorrowIndex;
-        }
-
-        userBasic[account] = basic;
     }
 
     /**
@@ -963,8 +882,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         accrueInternal();
         amount = doTransferIn(baseToken, from, amount);
 
-        UserBasic memory dstUser = userBasic[dst];
-        int104 dstPrincipal = dstUser.principal;
+        int104 dstPrincipal = userBasic[dst].principal;
         int256 dstBalance = presentValue(dstPrincipal) + signed256(amount);
         int104 dstPrincipalNew = principalValue(dstBalance);
 
@@ -973,7 +891,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         totalSupplyBase += supplyAmount;
         totalBorrowBase -= repayAmount;
 
-        updateBasePrincipal(dst, dstUser, dstPrincipalNew);
+        userBasic[dst].principal = dstPrincipalNew;
 
         emit Supply(from, dst, amount);
 
@@ -990,7 +908,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         uint8 offset = assetInfo.offset;
 
         if (isCollateralAssetSupplyPaused(offset)) revert CollateralAssetSupplyPaused(offset);
-        accrueAccountInternal(dst);
+        accrueInternal();
 
         amount = safe128(doTransferIn(asset, from, amount));
 
@@ -1081,11 +999,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
     function transferBase(address src, address dst, uint256 amount) internal {
         accrueInternal();
 
-        UserBasic memory srcUser = userBasic[src];
-        UserBasic memory dstUser = userBasic[dst];
-
-        int104 srcPrincipal = srcUser.principal;
-        int104 dstPrincipal = dstUser.principal;
+        int104 srcPrincipal = userBasic[src].principal;
+        int104 dstPrincipal = userBasic[dst].principal;
         int256 srcBalance = presentValue(srcPrincipal) - signed256(amount);
         int256 dstBalance = presentValue(dstPrincipal) + signed256(amount);
         int104 srcPrincipalNew = principalValue(srcBalance);
@@ -1098,8 +1013,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
         totalSupplyBase = totalSupplyBase + supplyAmount - withdrawAmount;
         totalBorrowBase = totalBorrowBase + borrowAmount - repayAmount;
 
-        updateBasePrincipal(src, srcUser, srcPrincipalNew);
-        updateBasePrincipal(dst, dstUser, dstPrincipalNew);
+        userBasic[src].principal = srcPrincipalNew;
+        userBasic[dst].principal = dstPrincipalNew;
 
         if (withdrawAmount > 0 && isLendersTransferPaused()) revert LendersTransferPaused();
 
@@ -1146,8 +1061,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         uint8 offset = assetInfo.offset;
 
         if (isCollateralAssetTransferPaused(offset)) revert CollateralAssetTransferPaused(offset);
-        accrueAccountInternal(src);
-        accrueAccountInternal(dst);
+        accrueInternal();
         updateAssetsIn(src, assetInfo, srcCollateral, srcCollateralNew);
         updateAssetsIn(dst, assetInfo, dstCollateral, dstCollateralNew);
 
@@ -1213,8 +1127,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
     function withdrawBase(address src, address to, uint256 amount) internal {
         accrueInternal();
 
-        UserBasic memory srcUser = userBasic[src];
-        int104 srcPrincipal = srcUser.principal;
+        int104 srcPrincipal = userBasic[src].principal;
         int256 srcBalance = presentValue(srcPrincipal) - signed256(amount);
         int104 srcPrincipalNew = principalValue(srcBalance);
 
@@ -1223,7 +1136,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         totalSupplyBase -= withdrawAmount;
         totalBorrowBase += borrowAmount;
 
-        updateBasePrincipal(src, srcUser, srcPrincipalNew);
+        userBasic[src].principal = srcPrincipalNew;
 
         if (withdrawAmount > 0 && isLendersWithdrawPaused()) revert LendersWithdrawPaused();
 
@@ -1271,7 +1184,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
      *   seize all collateral (including deactivated) and absorb the debt.
      */
     function withdrawCollateral(address src, address to, address asset, uint128 amount) internal {
-        accrueAccountInternal(src);
+        accrueInternal();
         
         uint128 srcCollateral = userCollateral[src][asset].balance;
         uint128 srcCollateralNew = srcCollateral - amount;
@@ -1391,7 +1304,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         }
 
         int104 newPrincipal = principalValue(newBalance);
-        updateBasePrincipal(account, accountUser, newPrincipal);
+        userBasic[account].principal = newPrincipal;
 
         // reset assetsIn
         userBasic[account].assetsIn = 0;
@@ -1569,13 +1482,14 @@ contract CometWithExtendedAssetList is CometMainInterface {
      */
     fallback() external payable {
         address delegate = extensionDelegate;
-        assembly {
-            calldatacopy(0, 0, calldatasize())
-            let result := delegatecall(gas(), delegate, 0, calldatasize(), 0, 0)
-            returndatacopy(0, 0, returndatasize())
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            calldatacopy(ptr, 0, calldatasize())
+            let result := delegatecall(gas(), delegate, ptr, calldatasize(), 0, 0)
+            returndatacopy(ptr, 0, returndatasize())
             switch result
-            case 0 { revert(0, returndatasize()) }
-            default { return(0, returndatasize()) }
+            case 0 { revert(ptr, returndatasize()) }
+            default { return(ptr, returndatasize()) }
         }
     }
 }

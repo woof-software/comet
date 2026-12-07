@@ -6,15 +6,6 @@ import "../interfaces/IERC20NonStandard.sol";
 import "../interfaces/IWETH9.sol";
 
 /**
- * @dev Interface for claiming rewards from the CometRewards contract
- */
-interface IClaimable {
-    function claim(address comet, address src, bool shouldAccrue) external;
-
-    function claimTo(address comet, address src, address to, bool shouldAccrue) external;
-}
-
-/**
  * @title Compound's Bulker contract
  * @notice Executes multiple Comet-related actions in a single transaction
  * @author Compound
@@ -49,9 +40,6 @@ contract BaseBulker {
 
     /// @notice The action for withdrawing a native asset from Comet
     bytes32 public constant ACTION_WITHDRAW_NATIVE_TOKEN = "ACTION_WITHDRAW_NATIVE_TOKEN";
-
-    /// @notice The action for claiming rewards from the Comet rewards contract
-    bytes32 public constant ACTION_CLAIM_REWARD = "ACTION_CLAIM_REWARD";
 
     /** Custom errors **/
 
@@ -143,9 +131,6 @@ contract BaseBulker {
             } else if (action == ACTION_WITHDRAW_NATIVE_TOKEN) {
                 (address comet, address to, uint amount) = abi.decode(data[i], (address, address, uint));
                 withdrawNativeTokenTo(comet, to, amount);
-            } else if (action == ACTION_CLAIM_REWARD) {
-                (address comet, address rewards, address src, bool shouldAccrue) = abi.decode(data[i], (address, address, address, bool));
-                claimReward(comet, rewards, src, shouldAccrue);
             } else {
                 handleAction(action, data[i]);
             }
@@ -223,13 +208,6 @@ contract BaseBulker {
         IWETH9(wrappedNativeToken).withdraw(withdrawAmount);
         (bool success, ) = to.call{ value: withdrawAmount }("");
         if (!success) revert FailedToSendNativeToken();
-    }
-
-    /**
-     * @notice Claims rewards for a user
-     */
-    function claimReward(address comet, address rewards, address src, bool shouldAccrue) internal {
-        IClaimable(rewards).claim(comet, src, shouldAccrue);
     }
 
     /**

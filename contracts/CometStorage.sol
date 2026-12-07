@@ -13,8 +13,10 @@ contract CometStorage is ICometData {
     /// @dev Aggregate variables tracked for the entire market
     uint64 internal baseSupplyIndex;
     uint64 internal baseBorrowIndex;
-    uint64 internal trackingSupplyIndex;
-    uint64 internal trackingBorrowIndex;
+    /// @dev Deprecated: the reward tracking indexes, removed with reward tracking. They keep their place,
+    ///      as removing them would shift every variable after them; nothing reads or writes them anymore
+    uint64 internal _deprecatedTrackingSupplyIndex;
+    uint64 internal _deprecatedTrackingBorrowIndex;
     uint104 internal totalSupplyBase;
     uint104 internal totalBorrowBase;
     uint40 internal lastAccrualTime;

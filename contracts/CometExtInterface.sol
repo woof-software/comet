@@ -132,9 +132,7 @@ abstract contract CometExtInterface is CometCore {
     function activateCollateral(uint24 assetIndex) virtual external;
 
     function collateralBalanceOf(address account, address asset) virtual external view returns (uint128);
-    function baseTrackingAccrued(address account) virtual external view returns (uint64);
 
-    function baseAccrualScale() virtual external view returns (uint64);
     function baseIndexScale() virtual external view returns (uint64);
     function factorScale() virtual external view returns (uint64);
     function priceScale() virtual external view returns (uint64);

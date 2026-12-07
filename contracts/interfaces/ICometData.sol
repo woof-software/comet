@@ -8,14 +8,11 @@ pragma solidity 0.8.15;
  * @custom:security-contact dmitriy@woof.software
  */
 interface ICometData {
-    // 512 bits total = 2 slots
+    /// @dev The market totals as totalsBasic() returns them. Storage keeps two deprecated reward
+    ///      indexes after baseBorrowIndex (see CometStorage), which are not returned
     struct TotalsBasic {
-        // 1st slot
         uint64 baseSupplyIndex;
         uint64 baseBorrowIndex;
-        uint64 trackingSupplyIndex;
-        uint64 trackingBorrowIndex;
-        // 2nd slot
         uint104 totalSupplyBase;
         uint104 totalBorrowBase;
         uint40 lastAccrualTime;
@@ -27,10 +24,12 @@ interface ICometData {
         uint128 _reserved;
     }
 
+    /// @dev The two deprecated fields held reward tracking, which was removed. They keep their place,
+    ///      as removing them would shift assetsIn and _reserved; nothing reads or writes them anymore
     struct UserBasic {
         int104 principal;
-        uint64 baseTrackingIndex;
-        uint64 baseTrackingAccrued;
+        uint64 _deprecatedBaseTrackingIndex;
+        uint64 _deprecatedBaseTrackingAccrued;
         uint16 assetsIn;
         uint8 _reserved;
     }

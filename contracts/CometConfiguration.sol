@@ -27,10 +27,6 @@ contract CometConfiguration {
         uint64 borrowPerYearInterestRateSlopeHigh;
         uint64 borrowPerYearInterestRateBase;
         uint64 storeFrontPriceFactor;
-        uint64 trackingIndexScale;
-        uint64 baseTrackingSupplySpeed;
-        uint64 baseTrackingBorrowSpeed;
-        uint104 baseMinForRewards;
         uint104 baseBorrowMin;
         uint104 targetReserves;
         uint64 maxSupportedUtilization;

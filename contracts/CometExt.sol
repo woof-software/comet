@@ -62,7 +62,6 @@ contract CometExt is CometExtInterface {
 
     /** External getters for internal constants **/
 
-    function baseAccrualScale() override external pure returns (uint64) { return BASE_ACCRUAL_SCALE; }
     function baseIndexScale() override external pure returns (uint64) { return BASE_INDEX_SCALE; }
     function factorScale() override external pure returns (uint64) { return FACTOR_SCALE; }
     function priceScale() override external pure returns (uint64) { return PRICE_SCALE; }
@@ -74,8 +73,6 @@ contract CometExt is CometExtInterface {
         return TotalsBasic({
             baseSupplyIndex: baseSupplyIndex,
             baseBorrowIndex: baseBorrowIndex,
-            trackingSupplyIndex: trackingSupplyIndex,
-            trackingBorrowIndex: trackingBorrowIndex,
             totalSupplyBase: totalSupplyBase,
             totalBorrowBase: totalBorrowBase,
             lastAccrualTime: lastAccrualTime,
@@ -133,15 +130,6 @@ contract CometExt is CometExtInterface {
      */
     function collateralBalanceOf(address account, address asset) override external view returns (uint128) {
         return userCollateral[account][asset].balance;
-    }
-
-    /**
-     * @notice Query the total accrued base rewards for an account
-     * @param account The account to query
-     * @return The accrued rewards, scaled by `BASE_ACCRUAL_SCALE`
-     */
-    function baseTrackingAccrued(address account) override external view returns (uint64) {
-        return userBasic[account].baseTrackingAccrued;
     }
 
     /**

@@ -16,7 +16,6 @@ abstract contract CometMainInterface is CometCore, IAssetListStructs {
     error BadAsset();
     error BadDecimals();
     error BadDiscount();
-    error BadMinimum();
     error BadPrice();
     error BorrowTooSmall();
     error BorrowCFTooLarge();
@@ -174,15 +173,6 @@ abstract contract CometMainInterface is CometCore, IAssetListStructs {
 
     /// @dev uint64
     function baseScale() virtual external view returns (uint);
-    /// @dev uint64
-    function trackingIndexScale() virtual external view returns (uint);
-
-    /// @dev uint64
-    function baseTrackingSupplySpeed() virtual external view returns (uint);
-    /// @dev uint64
-    function baseTrackingBorrowSpeed() virtual external view returns (uint);
-    /// @dev uint104
-    function baseMinForRewards() virtual external view returns (uint);
     /// @dev uint104
     function baseBorrowMin() virtual external view returns (uint);
     /// @dev uint104

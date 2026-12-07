@@ -23,8 +23,6 @@ contract CometHarnessExtendedAssetList is CometWithExtendedAssetList {
     function setTotalsBasic(TotalsBasic memory totals) external {
         baseSupplyIndex = totals.baseSupplyIndex;
         baseBorrowIndex = totals.baseBorrowIndex;
-        trackingSupplyIndex = totals.trackingSupplyIndex;
-        trackingBorrowIndex = totals.trackingBorrowIndex;
         totalSupplyBase = totals.totalSupplyBase;
         totalBorrowBase = totals.totalBorrowBase;
         lastAccrualTime = totals.lastAccrualTime;

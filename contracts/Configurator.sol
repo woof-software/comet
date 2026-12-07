@@ -53,8 +53,8 @@ contract Configurator is ConfiguratorStorage, IConfiguratorEvents, IConfigurator
     /**
      * @notice Sets the entire Configuration for a Comet proxy
      * @dev Note: Called once per market, and the market must be given its asset list proxy (not the zero address).
-     *      After that every param is updated through its own setter, except `baseToken`, `trackingIndexScale`
-     *      and `assetList`, which never change; the list itself is changed through the asset config setters and the next deploy
+     *      After that every param is updated through its own setter, except `baseToken` and `assetList`,
+     *      which never change; the list itself is changed through the asset config setters and the next deploy
      **/
     function setConfiguration(address cometProxy, Configuration calldata newConfiguration) external onlyGovernor nonZeroCometProxy(cometProxy) {
         Configuration memory oldConfiguration = configuratorParams[cometProxy];
@@ -144,24 +144,6 @@ contract Configurator is ConfiguratorStorage, IConfiguratorEvents, IConfigurator
         uint64 oldStoreFrontPriceFactor = configuratorParams[cometProxy].storeFrontPriceFactor;
         configuratorParams[cometProxy].storeFrontPriceFactor = newStoreFrontPriceFactor;
         emit SetStoreFrontPriceFactor(cometProxy, oldStoreFrontPriceFactor, newStoreFrontPriceFactor);
-    }
-
-    function setBaseTrackingSupplySpeed(address cometProxy, uint64 newBaseTrackingSupplySpeed) external onlyGovernor nonZeroCometProxy(cometProxy) {
-        uint64 oldBaseTrackingSupplySpeed = configuratorParams[cometProxy].baseTrackingSupplySpeed;
-        configuratorParams[cometProxy].baseTrackingSupplySpeed = newBaseTrackingSupplySpeed;
-        emit SetBaseTrackingSupplySpeed(cometProxy, oldBaseTrackingSupplySpeed, newBaseTrackingSupplySpeed);
-    }
-
-    function setBaseTrackingBorrowSpeed(address cometProxy, uint64 newBaseTrackingBorrowSpeed) external onlyGovernor nonZeroCometProxy(cometProxy) {
-        uint64 oldBaseTrackingBorrowSpeed = configuratorParams[cometProxy].baseTrackingBorrowSpeed;
-        configuratorParams[cometProxy].baseTrackingBorrowSpeed = newBaseTrackingBorrowSpeed;
-        emit SetBaseTrackingBorrowSpeed(cometProxy, oldBaseTrackingBorrowSpeed, newBaseTrackingBorrowSpeed);
-    }
-
-    function setBaseMinForRewards(address cometProxy, uint104 newBaseMinForRewards) external onlyGovernor nonZeroCometProxy(cometProxy) {
-        uint104 oldBaseMinForRewards = configuratorParams[cometProxy].baseMinForRewards;
-        configuratorParams[cometProxy].baseMinForRewards = newBaseMinForRewards;
-        emit SetBaseMinForRewards(cometProxy, oldBaseMinForRewards, newBaseMinForRewards);
     }
 
     function setBaseBorrowMin(address cometProxy, uint104 newBaseBorrowMin) external onlyGovernor nonZeroCometProxy(cometProxy) {

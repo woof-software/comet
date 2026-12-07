@@ -46,7 +46,8 @@ abstract contract CometCore is CometConfiguration, CometStorage, CometMath {
     /// @dev 365 days * 24 hours * 60 minutes * 60 seconds
     uint64 internal constant SECONDS_PER_YEAR = 31_536_000;
 
-    /// @dev The scale for base tracking accrual
+    /// @dev The smallest base scale (6 decimals). It was the scale of reward accrual, which was removed;
+    ///      the Comet constructor still requires a base token with at least these decimals
     uint64 internal constant BASE_ACCRUAL_SCALE = 1e6;
 
     /// @dev The scale for base index (depends on time/rate scales, not base token)
