@@ -23,6 +23,12 @@ function getDefaultDeployment(config: HardhatConfig, network: string): string {
   return base.deployment;
 }
 
+function requireSimulation(simulate: boolean, tenderly: boolean, tenderlyVnet: boolean) {
+  if (!simulate && (tenderly || tenderlyVnet)) {
+    throw new Error('Tenderly requires --simulate. No transactions were sent.');
+  }
+}
+
 async function runMigration(
   deploymentManager: DeploymentManager,
   govDeploymentManager: DeploymentManager,
@@ -216,6 +222,7 @@ task('migrate', 'Runs migration')
       },
       env
     ) => {
+      requireSimulation(simulate, tenderly, tenderlyVnet);
       const origNetwork = env.network.name;
 
       const maybeForkEnv = simulate ? await getForkEnv(env, deployment) : env;
@@ -285,7 +292,7 @@ task('migrate', 'Runs migration')
 
       await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
 
-      if (enact && !noEnacted) {
+      if (enact && !simulate && !noEnacted) {
         await writeEnacted(migration, dm, true);
       }
     }
@@ -307,6 +314,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
   .addParam('deployment', 'The deployment to deploy')
   .setAction(
     async ({ migration: migrationName, prepare, enact, noEnacted, simulate, overwrite, deployment, impersonate, noDeploy, noVerify, noVerifyImpl, tenderly, tenderlyVnet }, env) => {
+      requireSimulation(simulate, tenderly, tenderlyVnet);
       const maybeForkEnv = simulate ? await getForkEnv(env, deployment) : env;
       const network = env.network.name;
       const tag = `${network}/${deployment}`;
@@ -414,7 +422,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
 
       await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
 
-      if (enact && !noEnacted) {
+      if (enact && !simulate && !noEnacted) {
         await writeEnacted(migration, dm, true);
       }
 

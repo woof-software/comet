@@ -427,7 +427,7 @@ npx hardhat migrate --network base --deployment usdc 1778758319_my_change --simu
 npx hardhat migrate --network base --deployment usdc 1778758319_my_change --enact              # real
 ```
 
-Flags: `--prepare` (default when `--enact` is absent), `--enact`, `--overwrite` (replace an existing artifact), `--impersonate <addr>` (simulate only: proposer), `--no-enacted` (don't rewrite the file), `--tenderly` / `--tenderly-vnet` (execute the proposal on Tenderly). `deploy_and_migrate` chains the deploy task and a migration in one run.
+Flags: `--prepare` (default when `--enact` is absent), `--enact`, `--overwrite` (replace an existing artifact), `--impersonate <addr>` (simulate only: proposer), `--no-enacted` (don't rewrite the file), `--tenderly` / `--tenderly-vnet` (execute the proposal on Tenderly, requires `--simulate`). `deploy_and_migrate` chains the deploy task and a migration in one run.
 
 What the task does:
 
