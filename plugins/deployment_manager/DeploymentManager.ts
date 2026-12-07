@@ -1,6 +1,6 @@
 import { diff } from 'jest-diff';
 import { HardhatRuntimeEnvironment } from 'hardhat/types';
-import { Contract, ContractTransaction, Event, Signer, providers, Wallet, constants, utils } from 'ethers';
+import { Contract, ContractTransaction, Event, Wallet, constants, utils } from 'ethers';
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 import { Alias, Address, BuildFile, TraceFn } from './Types';
 import { getAliases, storeAliases, putAlias } from './Aliases';
@@ -13,8 +13,8 @@ import { getRoots, putRoots } from './Roots';
 import { Spider, spider } from './Spider';
 import { Migration, getArtifactSpec } from './Migration';
 import { generateMigration } from './MigrationTemplate';
-import { ExtendedNonceManager } from './NonceManager';
-import { asyncCallWithTimeout, debug, getEthersContract, mergeIntoProxyContract, txCost } from './Utils';
+import { serializeSignerSends } from './Signer';
+import { debug, getEthersContract, mergeIntoProxyContract, txCost } from './Utils';
 import { deleteVerifyArgs, getVerifyArgs } from './VerifyArgs';
 import { verifyContract, VerifyArgs, VerificationStrategy } from './Verify';
 import { journaledSigner } from './SendTransaction';
@@ -40,11 +40,6 @@ interface DeploymentManagerConfig {
 }
 
 export type Deployed = { [alias: Alias]: Contract };
-
-async function getManagedSigner(signer: Signer): Promise<SignerWithAddress> {
-  const managedSigner = new ExtendedNonceManager(signer) as unknown as providers.JsonRpcSigner;
-  return SignerWithAddress.create(managedSigner);
-}
 
 export class DeploymentManager {
   network: string;
@@ -101,7 +96,7 @@ export class DeploymentManager {
       return this._signers;
     }
     const signers = await this.hre.ethers.getSigners();
-    this._signers = await Promise.all(signers.map(getManagedSigner));
+    this._signers = signers.map(serializeSignerSends);
     return this._signers;
   }
 
@@ -111,22 +106,17 @@ export class DeploymentManager {
       return (await this.getSigners())[0];
     }
 
-    // address given, first try to find the managed signer for it
+    // address given, first try to find the signer for it
     const signers = await this.getSigners(); // ensure loaded
     const signer = signers.find(s => s.address.toLowerCase() === address.toLowerCase());
     if (signer) {
       return signer;
     }
 
-    // otherwise create a new managed signer for the given address
-    const newSigner = await getManagedSigner(await this.hre.ethers.getSigner(address));
+    // otherwise create a new signer for the given address
+    const newSigner = serializeSignerSends(await this.hre.ethers.getSigner(address));
     signers.push(newSigner);
     return newSigner;
-  }
-
-  async resetSignersPendingCounts() {
-    // nonce manager never clears the _deltaCount, so we add a helper to force it
-    await Promise.all(this._signers.map(s => s['_signer']._reset()));
   }
 
   private getTransactionJournal(): TransactionJournal {
@@ -633,26 +623,9 @@ export class DeploymentManager {
     return config;
   }
 
-  /**
-   * Call an async function with a given amount of retries
-   * @param fn an async function that takes a signer as an argument. The function takes a signer
-   * because a new instance of a signer needs to be used on each retry
-   * @param retries the number of times to retry the function. Default is 7 retries
-   * @param timeLimit time limit before timeout in milliseconds
-   * @param wait time to wait between tries in milliseconds
-   */
-  async retry<T>(fn: () => Promise<T>, retries: number = 7, timeLimit?: number, wait: number = 500): Promise<T> {
-    try {
-      return await asyncCallWithTimeout(fn(), timeLimit);
-    } catch (e) {
-      if (retries === 0) throw e;
-
-      console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-      await this.resetSignersPendingCounts();
-
-      await new Promise(ok => setTimeout(ok, wait));
-      return this.retry(fn, retries - 1, timeLimit, wait * 2);
-    }
+  /** @deprecated Compatibility for historical migrations. Runs the callback once. */
+  async retry<T>(fn: () => Promise<T>, _retries?: number, _timeLimit?: number, _wait?: number): Promise<T> {
+    return fn();
   }
 
   tracer(): TraceFn {

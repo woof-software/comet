@@ -10,6 +10,7 @@ import { githubTransactionJournal, localTransactionJournal, memoryTransactionJou
 import { sendTx } from '../SendTransaction';
 import { storeBuildFile } from '../ContractMap';
 import { faucetTokenBuildFile, tokenArgs } from './DeployHelpers';
+import { World } from '../../scenario/World';
 
 describe('Transaction recovery', () => {
   let directory: string;
@@ -31,6 +32,63 @@ describe('Transaction recovery', () => {
     dm.contractsCache = new Map();
     return dm;
   }
+
+  it('keeps EIP-712 signing and reuses the on-chain nonce after a scenario revert', async () => {
+    const world = new World({ name: 'recovery-test', network: 'hardhat', deployment: 'recovery-test' });
+    const dm = new DeploymentManager('hardhat', 'recovery-test', hre);
+    dm.contractsCache = new Map();
+    world.deploymentManager = dm;
+    const [signer, recipient] = await dm.getSigners();
+    const provider = hre.ethers.provider;
+    const domain = { name: 'Comet test', version: '1', chainId: (await provider.getNetwork()).chainId };
+    const types = { Note: [{ name: 'account', type: 'address' }] };
+    const message = { account: signer.address };
+    const signature = await signer._signTypedData(domain, types, message);
+    assert.strictEqual(utils.verifyTypedData(domain, types, message, signature), signer.address);
+
+    const originalNonce = await signer.getTransactionCount('pending');
+    const cleanupSnapshot = await provider.send('evm_snapshot', []);
+    try {
+      const snapshot = await world._snapshot();
+      const contract = await world.deploymentManager.deploy('testToken', 'test/FaucetToken.sol', tokenArgs);
+      assert.strictEqual(contract.deployTransaction.nonce, originalNonce);
+      assert.strictEqual((await signer.sendTransaction({ to: recipient.address, value: 1 })).nonce, originalNonce + 1);
+      await world._revert(snapshot);
+
+      const rerun = await world.deploymentManager.deploy('testToken', 'test/FaucetToken.sol', tokenArgs);
+      assert.strictEqual(rerun.address, contract.address);
+      assert.strictEqual(rerun.deployTransaction.nonce, originalNonce);
+      assert.strictEqual((await signer.sendTransaction({ to: recipient.address, value: 2 })).nonce, originalNonce + 1);
+    } finally {
+      await provider.send('evm_revert', [cleanupSnapshot]);
+    }
+  });
+
+  it('serializes sends across managers and continues after a failed send', async () => {
+    const first = await manager().getSigner();
+    const second = await manager().getSigner();
+    const nonce = await first.getTransactionCount('pending');
+    const [, recipient] = await hre.ethers.getSigners();
+    const [failed, sentFirst, sentSecond] = await Promise.allSettled([
+      first.sendTransaction({ to: recipient.address, gasLimit: 1 }),
+      first.sendTransaction({ to: recipient.address, value: 1 }),
+      second.sendTransaction({ to: recipient.address, value: 2 }),
+    ]);
+
+    assert.strictEqual(failed.status, 'rejected');
+    assert(sentFirst.status === 'fulfilled' && sentSecond.status === 'fulfilled');
+    assert.deepStrictEqual([sentFirst.value.nonce, sentSecond.value.nonce], [nonce, nonce + 1]);
+  });
+
+  it('runs a historical migration callback once and surfaces its original error', async () => {
+    const failure = new Error('RPC response was lost');
+    let attempts = 0;
+    await assert.rejects(manager().retry(async () => {
+      attempts++;
+      throw failure;
+    }, 7, 1, 1), error => error === failure);
+    assert.strictEqual(attempts, 1);
+  });
 
   for (const kind of ['artifact', 'clone'] as const) {
     it(`recovers the ${kind} deployment after alias recording fails`, async () => {
