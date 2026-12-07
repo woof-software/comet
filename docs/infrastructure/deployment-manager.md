@@ -115,7 +115,7 @@ Ordered by how central each file is, not alphabetically.
 | `MigrationTemplate.ts`                         | Template used by `gen:migration`.                                                                                       |
 | **Infrastructure**                             |                                                                                                                         |
 | `Cache.ts`                                     | Two-level (memory + disk) key/value store rooted at `deployments/`. Handles every file path the plugin touches.         |
-| `NonceManager.ts`                              | ethers `NonceManager` subclass: adds EIP-712 signing and resets the nonce on a failed send.                             |
+| `Signer.ts` | Queues sends per signer and reads the pending nonce from the provider. |
 | `Utils.ts`                                     | ABI merging, build-file helpers, timeouts, `debug` logging, tx cost.                                                    |
 | `DiffState.ts`                                 | Snapshot and diff a Comet's configuration between two blocks.                                                           |
 | **Types, exports, tests**                      |                                                                                                                         |
@@ -143,7 +143,7 @@ Ordered by how central each file is, not alphabetically.
 | `Migration.ts`         | `Migration` class, `migration()` constructor, loading migration files.                                                  |
 | `MigrationTemplate.ts` | Template used by `gen:migration`.                                                                                       |
 | `Enacted.ts`           | Rewrites a migration file to add `enacted() { return true }` after it has been executed.                                |
-| `NonceManager.ts`      | ethers `NonceManager` subclass: adds EIP-712 signing and resets the nonce on a failed send.                             |
+| `Signer.ts` | Queues sends per signer and reads the pending nonce from the provider. |
 | `DiffState.ts`         | Snapshot and diff a Comet's configuration between two blocks.                                                           |
 | `Utils.ts`             | ABI merging, build-file helpers, timeouts, `debug` logging, tx cost.                                                    |
 | `Types.ts`             | Shared types (`BuildFile`, `Alias`, `Address`, `TraceFn`, …).                                                           |
@@ -448,8 +448,8 @@ What the task does:
 
 ## 11. Step 9 - Signers, nonces, retries and logging
 
-- **Signers**: `dm.getSigner(address?)` / `dm.getSigners()` return signers wrapped in `ExtendedNonceManager`, so parallel txs get correct nonces and EIP-712 signing works. Asking for an unknown address creates a new managed signer (works for impersonated accounts on forks). Tasks and scenarios `unshift` an impersonated proposer into `dm._signers` to make it the default.
-- **Retries**: `dm.retry(fn, retries = 7, timeLimit = 2 min, wait = 500ms)` - each attempt is time-boxed, waits double, and nonce managers are reset between attempts (`resetSignersPendingCounts`).
+- **Signers**: Hardhat signers keep their EIP-712 signing support. Sends from the same address on a provider run in order, and each send without an explicit nonce reads the current pending nonce. After a fork snapshot is reverted, the next send uses the restored chain state.
+- **Existing migrations**: `dm.retry(fn)` runs the callback once and returns its original error. Use `govDm.propose` for new proposals that need transaction recovery.
 - **Read retries**: `Retry.ts` provides bounded backoff for explorer and RPC reads. Each contract import shares one retry budget across its source and creation-code requests.
 - **Transaction recovery**: artifact deploys, clones and `govDm.propose` record the send attempt before broadcasting. Rerun with the same signer and inputs to recover an interrupted operation. For deploys, keep the same deployment and alias. A forced redeploy is keyed by the previous alias address. If an attempt is unresolved, check the sender, nonce and transaction history before retrying.
 - **Transaction journal**: local live runs use `cache/transaction-attempts`. GitHub Actions uses `transaction-attempts/` on the branch configured by `MIGRATION_JOURNAL_REF`. Use the same repository and journal branch for runs that share a signer. Hardhat forks keep their transaction journal in memory. The migration registry and enact recovery runbook describe the migration-level journal and shared branch setup.
@@ -560,12 +560,6 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 
 ### `DeploymentManager.ts`
 
-**Module level**
-
-| Function | What it does |
-| --- | --- |
-| `getManagedSigner(signer)` *(internal)* | Wraps a raw ethers signer in `ExtendedNonceManager` and turns it into a `SignerWithAddress`, so every DM signer tracks its own nonces. |
-
 **Setup and signers**
 
 | Method | What it does |
@@ -574,7 +568,6 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `addBridgedDeploymentManager(network, deployment, hre?)` | Returns a DM for another market, created once and cached under `network:deployment`. The new DM loads its existing cache and then spiders. Throws if the market is on another network and no `hre` is given. |
 | `getSigners()` | Returns all Hardhat signers wrapped as managed signers. Built once and reused. |
 | `getSigner(address?)` | No address: the first managed signer. With an address: the matching managed signer, or a new one created through `hre.ethers.getSigner(address)` and added to the list (works for impersonated accounts on forks). |
-| `resetSignersPendingCounts()` | Resyncs every signer's nonce from the chain. Called between retries. |
 | `deployOpts()` *(private)* | Builds the `DeployOpts` passed to `Deploy.ts`: network, verification strategy, cache, default signer, tracer. |
 | `importRetries()` / `importRetryDelay()` *(private)* | Explorer import retry count (default 4) and first delay (default 5s), taken from config. |
 
@@ -638,7 +631,7 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | Method | What it does |
 | --- | --- |
 | `shouldWriteCacheToDisk(flag)` | Turns disk writes on or off for both the DM config and its cache. |
-| `retry(fn, retries = 7, timeLimit?, wait = 500)` | Runs `fn` with a time limit (2 min by default). On failure it logs, resets nonces, waits, doubles the wait and tries again until retries run out. |
+| `retry(fn, retries?, timeLimit?, wait?)` | Runs the historical migration callback once. The additional arguments are accepted for compatibility. |
 | `tracer()` | Returns a trace function. A string is logged (only with `DEBUG` set) with the network prefix. A tx response is awaited, its cost and events are logged, and the cost is added to `spent`. |
 | `fork()` | Returns a copy of this DM with a copy of its in-memory cache and contract map. |
 
@@ -741,13 +734,11 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `getDisk` / `putDisk` *(private)* | Read / write a file. Writes go to a temp file that is then renamed, so parallel processes never read a half-written file. |
 | `compose`, `deepClone`, `parseJson` *(internal)* | Chain two functions; deep-copy nested maps; parse JSON, returning `undefined` with a warning if it's invalid. |
 
-### `NonceManager.ts`
+### `Signer.ts`
 
-| Method | What it does |
+| Function | What it does |
 | --- | --- |
-| `ExtendedNonceManager._reset()` | Sets the local nonce back to the chain's transaction count. |
-| `ExtendedNonceManager._signTypedData(domain, types, value)` | EIP-712 signing through `eth_signTypedData_v4`, which ethers' `NonceManager` doesn't provide. |
-| `ExtendedNonceManager.sendTransaction(tx)` | Sends as usual; on failure resets the nonce before re-throwing. |
+| `serializeSignerSends(signer)` | Queues sends by provider and address while preserving the original Hardhat signer. |
 
 ### `DiffState.ts`
 
@@ -773,7 +764,6 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `mapValues(obj, fn)` | Applies `fn` to every value of an object. |
 | `asArray(v)` | Wraps a single value in an array; `undefined` becomes `[]`. |
 | `txCost(receipt)` | Gas used × effective gas price, in wei. |
-| `asyncCallWithTimeout(promise, timeLimit = 2 min)` | Rejects with "Async call timeout limit reached" if the promise takes too long. |
 
 ### Types-only files
 
