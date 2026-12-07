@@ -12,6 +12,9 @@ const ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b
 // 200% keeps the limit the service patch Comets have as a constant
 const MAX_SUPPORTED_UTILIZATION = utils.parseUnits('2', 18);
 
+const ASSET_LIST_FACTORY = '0x854155AdF086D49Bc3ED5cdd3845E08BC48d3ebd';
+const COMET_FACTORY = '0x89CA6de57bAE2abB9c07e1Fa85779958fC6dB205';
+
 // The USDC market lives in this deployment, so it keeps the default aliases
 const MARKETS = [
   {
@@ -81,18 +84,18 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       true
     );
 
-    // Factories
-    const assetListFactory = await deploymentManager.deploy(
+    // Factories, already deployed
+    const assetListFactory = await deploymentManager.existing(
       'assetListFactory',
-      'test/assetList/AssetListFactory.sol',
-      [configurator.address],
-      true
+      ASSET_LIST_FACTORY,
+      'mainnet',
+      'contracts/test/assetList/AssetListFactory.sol:AssetListFactory'
     );
-    const cometFactory = await deploymentManager.deploy(
+    const cometFactory = await deploymentManager.existing(
       'cometFactory',
-      'test/CometFactoryWithExtendedAssetList.sol',
-      [],
-      true
+      COMET_FACTORY,
+      'mainnet',
+      'contracts/test/CometFactoryWithExtendedAssetList.sol:CometFactoryWithExtendedAssetList'
     );
 
     // New CometProxyAdmin, owned by the Timelock
@@ -266,7 +269,7 @@ The asset configs of every market are copied as they are. This proposal upgrades
 
 This proposal takes the governance steps recommended and necessary to update Compound III markets. Simulations have confirmed the market's readiness, as much as possible, using the [Comet scenario suite](https://github.com/compound-finance/comet/tree/main/scenario).
 
-Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/37) and [forum discussion](<>).
+Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/37) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
 
 ### Audit
 
@@ -323,6 +326,10 @@ The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, 
     } = contracts;
     const signer = await deploymentManager.getSigner();
     const preMigrationBlockTag = { blockTag: preMigrationBlockNumber };
+
+    // Sanity check
+    expect(assetListFactory.address).to.equal(ASSET_LIST_FACTORY);
+    expect(cometFactory.address).to.equal(COMET_FACTORY);
 
     const cometExtAbi = [
       'function name() external view returns (string)',
