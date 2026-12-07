@@ -773,8 +773,6 @@ describe('supply', function () {
         });
       });
 
-      // Edge case: when supplying 0, dstPrincipalNew can be less than dstPrincipal due to rounding
-
       describe('MaxUint for a collateral asset', function () {
         before(async function () {
           await maxFixture.restore();
