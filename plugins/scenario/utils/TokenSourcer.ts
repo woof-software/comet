@@ -1,4 +1,4 @@
-import { BigNumber, Contract, Event } from 'ethers';
+import { BigNumber, Contract, Event, constants, utils } from 'ethers';
 import { erc20 } from './ERC20';
 import { ForkSource, fetchLogs, getForkSource } from './fetchLogs';
 import { DeploymentManager } from '../../deployment_manager/DeploymentManager';
@@ -14,6 +14,13 @@ interface SourceTokenParameters {
   blacklist: string[];
   blockNumber?: number;
 }
+
+interface CallTrace {
+  structLogs: { op: string, stack: string[] }[];
+}
+
+// Holders found so far, by network and token. The search isn't cached by the fork, and scenarios repeat it a lot.
+const knownHolders = new Map<string, Set<string>>();
 
 /// ETH balance is used for transfer out when amount is negative
 export async function sourceTokens({
@@ -99,6 +106,8 @@ async function addTokens(
     await tokenContract.connect(signer).mint(address, amount);
     return;
   }
+  if (await setBalance(dm, tokenContract, amount, address)) return;
+
   const holder = await findHolder(dm, tokenContract, amount, blacklist, block, MAX_SEARCH_BLOCKS, BLOCK_SPAN);
   await dm.hre.network.provider.request({
     method: 'hardhat_impersonateAccount',
@@ -114,6 +123,53 @@ async function addTokens(
   });
 }
 
+// Storage slots of the token that are read to get the balance of an account
+async function getBalanceSlots(dm: DeploymentManager, tokenContract: Contract, account: string): Promise<Set<string>> {
+  const data = tokenContract.interface.encodeFunctionData('balanceOf', [account]);
+  const { structLogs }: CallTrace = await dm.hre.network.provider.send('debug_traceCall', [
+    { to: tokenContract.address, data },
+    'latest',
+    { disableMemory: true, disableStorage: true },
+  ]);
+  const slots = structLogs
+    .filter(({ op }) => op === 'SLOAD')
+    .map(({ stack }) => utils.hexValue('0x' + stack[stack.length - 1].replace('0x', '')));
+  return new Set(slots);
+}
+
+// Adds to an account's balance by writing to the token's storage, like Foundry's `deal`. The total supply stays as is.
+// Returns false, with nothing changed, if the token doesn't simply store balances (e.g. because it rebases).
+async function setBalance(
+  dm: DeploymentManager,
+  tokenContract: Contract,
+  amount: BigNumber,
+  address: string
+): Promise<boolean> {
+  const { provider } = dm.hre.network;
+  const token = tokenContract.address;
+
+  // Slots that are read for any account hold something else, e.g. the implementation of a proxy
+  const slots = await getBalanceSlots(dm, tokenContract, address);
+  const sharedSlots = await getBalanceSlots(dm, tokenContract, utils.hexlify(utils.randomBytes(20)));
+
+  const balance: BigNumber = await tokenContract.balanceOf(address);
+  for (const slot of slots) {
+    if (sharedSlots.has(slot)) continue;
+
+    // Added to the whole slot, as it may hold more than the balance (e.g. USDC's blacklist flag, in the highest bit)
+    const oldValue = await tokenContract.provider.getStorageAt(token, slot);
+    const newValue = BigNumber.from(oldValue).add(amount);
+    if (newValue.gt(constants.MaxUint256)) continue;
+
+    await provider.send('hardhat_setStorageAt', [token, slot, utils.hexZeroPad(newValue.toHexString(), 32)]);
+    const newBalance: BigNumber = await tokenContract.balanceOf(address);
+    if (newBalance.eq(balance.add(amount))) return true;
+
+    await provider.send('hardhat_setStorageAt', [token, slot, utils.hexZeroPad(oldValue, 32)]);
+  }
+  return false;
+}
+
 // Finds an account that holds enough of the token, among those that transferred it most recently
 async function findHolder(
   dm: DeploymentManager,
@@ -127,6 +183,15 @@ async function findHolder(
   const source = getForkSource(dm.hre);
   const filter = tokenContract.filters.Transfer();
   const checked = new Set(blacklist.map((address) => address.toLowerCase()));
+
+  const key = `${dm.network}:${tokenContract.address}`;
+  const known = knownHolders.get(key) ?? new Set<string>();
+  knownHolders.set(key, known);
+  for (const holder of known) {
+    if (checked.has(holder.toLowerCase())) continue;
+    const balance: BigNumber = await tokenContract.balanceOf(holder);
+    if (balance.gte(amount)) return holder;
+  }
 
   // Newest first, so that the search can stop early
   const windows: [number, number][] = [];
@@ -146,7 +211,10 @@ async function findHolder(
       const remoteLogs = logs.filter(({ blockNumber }) => source && blockNumber <= source.blockNumber);
       const holder = await searchLogs(localLogs, amount, tokenContract, checked)
         ?? await searchLogs(remoteLogs, amount, tokenContract, checked, source);
-      if (holder) return holder;
+      if (holder) {
+        known.add(holder);
+        return holder;
+      }
     }
   }
   throw new Error(`No holder of ${amount} found within ${maxSearchBlocks} blocks for ${tokenContract.address}`);
