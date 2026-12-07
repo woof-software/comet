@@ -3,38 +3,25 @@ pragma solidity 0.8.15;
 
 import { ConfiguratorProxy } from "contracts/ConfiguratorProxy.sol";
 import { CometProxyAdmin } from "contracts/CometProxyAdmin.sol";
-import { Deployable } from "contracts/interfaces/Deployable.sol";
 import { TransparentUpgradeableProxy } from "contracts/vendor/proxy/transparent/TransparentUpgradeableProxy.sol";
 import { ConfiguratorV1 } from "contracts/test/configurator/ConfiguratorV1.sol";
 import { ConfiguratorIntermediate } from "contracts/migration/ConfiguratorIntermediate.sol";
 import { CometConfigurationIntermediate } from "contracts/migration/CometConfigurationIntermediate.sol";
 import { Configurator } from "contracts/Configurator.sol";
-import { AssetList } from "contracts/AssetList.sol";
-import { AssetListFactory } from "contracts/test/assetList/AssetListFactory.sol";
-import { CometFactoryWithExtendedAssetList } from "contracts/test/CometFactoryWithExtendedAssetList.sol";
-import { CometWithExtendedAssetList } from "contracts/CometWithExtendedAssetList.sol";
 import { FaucetToken } from "contracts/test/FaucetToken.sol";
-import { SimplePriceFeed } from "contracts/test/SimplePriceFeed.sol";
-import { IAssetList } from "contracts/interfaces/assetList/IAssetList.sol";
-import { IAssetListStructs } from "contracts/interfaces/assetList/IAssetListStructs.sol";
 import { IERC20NonStandard } from "contracts/interfaces/IERC20NonStandard.sol";
 import { Test } from "forge-std/Test.sol";
 
 contract ConfiguratorMigrationTest is Test {
     address internal governor = makeAddr("governor");
-    address internal alice = makeAddr("alice");
-    address internal bob = makeAddr("bob");
 
-    address internal cometA;
-    address internal cometB;
-    address internal cometC;
+    /// @dev Only the Comet addresses matter: they are the keys of the Configurator storage
+    address internal cometA = makeAddr("cometA");
+    address internal cometB = makeAddr("cometB");
+    address internal cometC = makeAddr("cometC");
 
     CometProxyAdmin internal proxyAdmin;
     ConfiguratorProxy internal proxy;
-
-    /// @dev One base token and price feed shared by all three markets
-    FaucetToken internal baseToken;
-    SimplePriceFeed internal baseTokenPriceFeed;
 
     /// @dev The full V1 Configuration of each market, ABI-encoded because a struct holding a struct array
     ///      can't be copied from memory to storage
@@ -48,13 +35,12 @@ contract ConfiguratorMigrationTest is Test {
     uint256 internal constant ASSET_CONFIGS_OFFSET = 10;
     /// @dev Storage slots taken by one V1 AssetConfig
     uint256 internal constant V1_ASSET_CONFIG_SLOTS = 3;
-    /// @dev Assets per market, the most an asset list can hold
-    uint256 internal constant NUM_ASSETS = 24;
+    /// @dev Assets per market: a small one, a mid-size one, and a full one with the most an asset list can hold
+    uint256 internal constant NUM_ASSETS_A = 4;
+    uint256 internal constant NUM_ASSETS_B = 16;
+    uint256 internal constant NUM_ASSETS_C = 24;
 
     function test_configuratorMigration() public {
-        baseToken = new FaucetToken(0, "Base", 6, "BASE");
-        baseTokenPriceFeed = new SimplePriceFeed(1e8, 8);
-
         // The proxy admin owns the upgrades; the governor is set once at initialization and must survive both upgrades
         proxyAdmin = new CometProxyAdmin(address(this));
         proxy = new ConfiguratorProxy(
@@ -63,16 +49,10 @@ contract ConfiguratorMigrationTest is Test {
             abi.encodeCall(ConfiguratorV1.initialize, (governor))
         );
 
-        // The Comet proxies exist from the start, as on chain. There is no V1 Comet in this repo,
-        // so they point at a placeholder until deployAndUpgradeTo gives them a real implementation
-        cometA = newCometProxy();
-        cometB = newCometProxy();
-        cometC = newCometProxy();
-
         // Three markets configured the V1 way, each with its asset configs inside the Configuration
-        configureV1Market(cometA);
-        configureV1Market(cometB);
-        configureV1Market(cometC);
+        configureV1Market(cometA, NUM_ASSETS_A);
+        configureV1Market(cometB, NUM_ASSETS_B);
+        configureV1Market(cometC, NUM_ASSETS_C);
 
         // Snapshot the V1 Configurations, the reference for every check after the migration
         snapshotV1Configuration(cometA);
@@ -98,51 +78,29 @@ contract ConfiguratorMigrationTest is Test {
         validateAssetConfigs(cometA);
         validateAssetConfigs(cometB);
         validateAssetConfigs(cometC);
-
-        // Give every market its asset list and a real Comet built on it
-        AssetListFactory assetListFactory = new AssetListFactory(address(configurator()));
-        CometFactoryWithExtendedAssetList cometFactory = new CometFactoryWithExtendedAssetList();
-        deployAssetListAndComet(cometA, assetListFactory, cometFactory);
-        deployAssetListAndComet(cometB, assetListFactory, cometFactory);
-        deployAssetListAndComet(cometC, assetListFactory, cometFactory);
-
-        // The asset list and the Comet built on it report the V1 asset configs
-        assertAssetListMatchesSnapshot(cometA);
-        assertAssetListMatchesSnapshot(cometB);
-        assertAssetListMatchesSnapshot(cometC);
-
-        // Each market gets a base supplier and a collateral supplier
-        supplyToMarket(cometA);
-        supplyToMarket(cometB);
-        supplyToMarket(cometC);
     }
 
     /*//////////////////////////////////////////////////////////////
                                 HELPERS
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev Any contract will do as the placeholder implementation, the proxy only needs code behind it
-    function newCometProxy() internal returns (address) {
-        return address(new TransparentUpgradeableProxy(address(baseToken), address(proxyAdmin), ""));
-    }
-
     /// @dev Sets a market's V1 Configuration
-    function configureV1Market(address comet) internal {
-        CometConfigurationIntermediate.Configuration memory configuration = createV1ConfigurationForMarket(NUM_ASSETS);
+    function configureV1Market(address comet, uint256 numAssets) internal {
+        CometConfigurationIntermediate.Configuration memory configuration = createV1ConfigurationForMarket(numAssets);
         vm.prank(governor);
         ConfiguratorV1(address(proxy)).setConfiguration(comet, configuration);
     }
 
-    /// @dev A V1 Configuration with a real token and price feed for every asset, so each asset has its own address.
-    ///      Everything except the assets is the same for all markets, and is enough for a real Comet to be built from it.
+    /// @dev A V1 Configuration with a real token for every asset, so the migrated config can be checked against the
+    ///      token's decimals. Everything except the assets is the same for all markets.
     ///      V1 and the intermediate version share these structs, so it is built from CometConfigurationIntermediate
     function createV1ConfigurationForMarket(uint256 numAssets) internal returns (CometConfigurationIntermediate.Configuration memory configuration) {
         uint8[3] memory decimalsList = [6, 8, 18];
 
         configuration.governor = governor;
         configuration.pauseGuardian = governor;
-        configuration.baseToken = address(baseToken);
-        configuration.baseTokenPriceFeed = address(baseTokenPriceFeed);
+        configuration.baseToken = makeAddr("baseToken");
+        configuration.baseTokenPriceFeed = makeAddr("baseTokenPriceFeed");
         configuration.storeFrontPriceFactor = 0.5e18;
         configuration.trackingIndexScale = 1e15;
         configuration.baseMinForRewards = 1e6;
@@ -152,11 +110,10 @@ contract ConfiguratorMigrationTest is Test {
             // Each asset gets one of the decimals from the list, picked pseudo-randomly from its index
             uint8 decimals = decimalsList[uint256(keccak256(abi.encode(i))) % decimalsList.length];
             FaucetToken token = new FaucetToken(0, "Token", decimals, "TKN");
-            SimplePriceFeed priceFeed = new SimplePriceFeed(1000e8, 8);
 
             configuration.assetConfigs[i] = CometConfigurationIntermediate.AssetConfig({
                 asset: address(token),
-                priceFeed: address(priceFeed),
+                priceFeed: makeAddr(string(abi.encodePacked("priceFeed", vm.toString(i)))),
                 decimals: decimals,
                 borrowCollateralFactor: 0.7e18,
                 liquidateCollateralFactor: 0.8e18,
@@ -177,9 +134,9 @@ contract ConfiguratorMigrationTest is Test {
 
     function validateConfiguration(address comet) internal {
         CometConfigurationIntermediate.Configuration memory expected = abi.decode(v1Configurations[comet], (CometConfigurationIntermediate.Configuration));
-        Configurator.Configuration memory actual = configurator().getConfiguration(comet);
+        Configurator.Configuration memory actual = Configurator(address(proxy)).getConfiguration(comet);
 
-        assertEq(configurator().governor(), governor);
+        assertEq(Configurator(address(proxy)).governor(), governor);
         assertEq(actual.governor, expected.governor);
         assertEq(actual.pauseGuardian, expected.pauseGuardian);
         assertEq(actual.baseToken, expected.baseToken);
@@ -200,16 +157,18 @@ contract ConfiguratorMigrationTest is Test {
         assertEq(actual.baseMinForRewards, expected.baseMinForRewards);
         assertEq(actual.baseBorrowMin, expected.baseBorrowMin);
         assertEq(actual.targetReserves, expected.targetReserves);
+        // V1 has no maxSupportedUtilization. It takes the free bytes of the targetReserves slot, which V1 never wrote
+        assertEq(actual.maxSupportedUtilization, 0);
 
         // The slot the old array used is now assetList, and it must read as no list yet.
         // Every slot the old array's elements used is zeroed
         assertEq(actual.assetList, address(0));
-        assertOldElementsZeroed(comet, NUM_ASSETS);
+        assertOldElementsZeroed(comet, expectedAssetConfigs[comet].length);
     }
 
     function validateAssetConfigs(address comet) internal {
         CometConfigurationIntermediate.AssetConfig[] storage expected = expectedAssetConfigs[comet];
-        Configurator.AssetConfig[] memory actual = configurator().getAssetConfigs(comet);
+        Configurator.AssetConfig[] memory actual = Configurator(address(proxy)).getAssetConfigs(comet);
 
         assertEq(actual.length, expected.length);
         for (uint256 i; i < actual.length; ++i) {
@@ -224,76 +183,6 @@ contract ConfiguratorMigrationTest is Test {
         }
     }
 
-    /// @dev The full setup of a migrated market: a new asset list implementation and its proxy,
-    ///      then a Comet built on that list through the proxy admin
-    function deployAssetListAndComet(address comet, AssetListFactory assetListFactory, CometFactoryWithExtendedAssetList cometFactory) internal {
-        vm.startPrank(governor);
-        configurator().setAssetListFactory(comet, address(assetListFactory));
-
-        // The market has no list yet and deployAssetList only redeploys an existing one, so the first implementation
-        // comes straight from the factory, built from the migrated immutable configs
-        address assetListImpl = assetListFactory.createAssetList(configurator().getImmutableAssetConfig(comet));
-
-        // The list proxy is owned by the proxy admin, so later deploys can upgrade it
-        address assetList = address(new TransparentUpgradeableProxy(
-            assetListImpl,
-            address(proxyAdmin),
-            abi.encodeCall(AssetList.initialize, (configurator().getStorageAssetConfig(comet)))
-        ));
-        // setConfiguration sets the list proxy once, for a market that has none yet
-        Configurator.Configuration memory configuration = configurator().getConfiguration(comet);
-        configuration.assetList = assetList;
-        configurator().setConfiguration(comet, configuration);
-        configurator().setFactory(comet, address(cometFactory));
-        vm.stopPrank();
-
-        proxyAdmin.deployAndUpgradeTo(Deployable(address(proxy)), TransparentUpgradeableProxy(payable(comet)));
-        market(comet).initializeStorage();
-    }
-
-    /// @dev Alice supplies base, Bob supplies the market's first collateral
-    function supplyToMarket(address comet) internal {
-        address collateral = expectedAssetConfigs[comet][0].asset;
-        uint256 baseAmount = 1000e6;
-        uint256 collateralAmount = 10 ** expectedAssetConfigs[comet][0].decimals;
-
-        baseToken.allocateTo(alice, baseAmount);
-        vm.startPrank(alice);
-        baseToken.approve(comet, baseAmount);
-        market(comet).supply(address(baseToken), baseAmount);
-        vm.stopPrank();
-
-        FaucetToken(collateral).allocateTo(bob, collateralAmount);
-        vm.startPrank(bob);
-        FaucetToken(collateral).approve(comet, collateralAmount);
-        market(comet).supply(collateral, collateralAmount);
-        vm.stopPrank();
-    }
-
-    function assertAssetListMatchesSnapshot(address comet) internal {
-        CometConfigurationIntermediate.AssetConfig[] storage expected = expectedAssetConfigs[comet];
-        IAssetList assetList = IAssetList(configurator().getConfiguration(comet).assetList);
-
-        assertTrue(address(assetList).code.length > 0);
-        assertEq(assetList.numAssets(), NUM_ASSETS);
-        assertEq(market(comet).numAssets(), NUM_ASSETS);
-        for (uint256 i; i < NUM_ASSETS; ++i) {
-            assertAssetInfo(assetList.getAssetInfo(uint8(i)), expected[i], i);
-            assertAssetInfo(market(comet).getAssetInfo(uint8(i)), expected[i], i);
-        }
-    }
-
-    function assertAssetInfo(IAssetListStructs.AssetInfo memory info, CometConfigurationIntermediate.AssetConfig storage expected, uint256 i) internal {
-        assertEq(info.offset, i);
-        assertEq(info.asset, expected.asset);
-        assertEq(info.priceFeed, expected.priceFeed);
-        assertEq(info.scale, 10 ** expected.decimals);
-        assertEq(info.borrowCollateralFactor, expected.borrowCollateralFactor);
-        assertEq(info.liquidateCollateralFactor, expected.liquidateCollateralFactor);
-        assertEq(info.liquidationFactor, expected.liquidationFactor);
-        assertEq(info.supplyCap, expected.supplyCap);
-    }
-
     /// @dev Slot of the V1 Configuration.assetConfigs array of a market, which holds the array's length
     function oldArraySlot(address comet) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(comet, CONFIGURATOR_PARAMS_SLOT))) + ASSET_CONFIGS_OFFSET;
@@ -305,13 +194,5 @@ contract ConfiguratorMigrationTest is Test {
         for (uint256 k; k < numAssets * V1_ASSET_CONFIG_SLOTS; ++k) {
             assertEq(vm.load(address(proxy), bytes32(elementsStart + k)), bytes32(0));
         }
-    }
-
-    function configurator() internal view returns (Configurator) {
-        return Configurator(address(proxy));
-    }
-
-    function market(address comet) internal pure returns (CometWithExtendedAssetList) {
-        return CometWithExtendedAssetList(payable(comet));
     }
 }

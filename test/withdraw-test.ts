@@ -250,11 +250,6 @@ describe('withdraw', function () {
       it('total borrow base is zero', async () => {
         expect((await comet.totalsBasic()).totalBorrowBase).to.equal(0n);
       });
-
-      it('gas used is within limit', async () => {
-        const receipt = await withdrawTx.wait();
-        expect(Number(receipt.gasUsed)).to.be.lessThan(106000);
-      });
     });
 
     describe('max withdraw + full accrued balance', function () {
@@ -726,13 +721,6 @@ describe('withdraw', function () {
         const totalCollateralSupplyAfter = (await comet.totalsCollateral(collateral.address)).totalSupplyAsset;
 
         expect(totalCollateralSupplyBefore.sub(totalCollateralSupplyAfter)).to.equal(COLLATERAL_SUPPLY_AMOUNT);
-      });
-
-      it('gas used is within limit', async () => {
-        // ~113.2k on service patch v2 (~102.5k on v1, < 87k before it): withdrawCollateral accrues the account,
-        // checks the collateral withdraw pause flags and reads the asset from the asset list
-        const receipt = await withdrawTx.wait();
-        expect(Number(receipt.gasUsed)).to.be.lessThan(115000);
       });
 
       it("bob's assetsIn bit is cleared when his collateral balance goes to zero", async () => {

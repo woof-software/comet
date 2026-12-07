@@ -111,8 +111,6 @@ scenario(
 
       expect((await assetList.getAssetInfo(assetIndex)).liquidationFactor).to.equal(NEW_LIQUIDATION_FACTOR);
     }
-
-    console.log('AAAAAAA');
   }
 );
 

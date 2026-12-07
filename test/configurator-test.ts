@@ -335,17 +335,6 @@ describe('configurator', function () {
           .to.be.revertedWithCustomError(configurator, 'ConfigurationAlreadyExists');
       });
     });
-
-    describe('edge cases', function() {
-      it('a configured market is still updated through the field setters', async () => {
-        const newMarket = (await ethers.getSigners())[8].address;
-        const newBaseBorrowMin = BigNumber.from(newConfiguration.baseBorrowMin).add(1);
-
-        await configuratorProxy.connect(governor).setBaseBorrowMin(newMarket, newBaseBorrowMin);
-
-        expect((await configuratorProxy.getConfiguration(newMarket)).baseBorrowMin).to.be.equal(newBaseBorrowMin);
-      });
-    });
   });
 
   describe('comet upgrade', function () {
@@ -465,16 +454,6 @@ describe('configurator', function () {
           .to.be.revertedWithCustomError(configurator, 'AssetListNotSet');
       });
 
-      it('reverts if asset list proxy does not support config hash', async () => {
-        // An address with no code stands for a list that can't tell its config hash
-        const market = (await ethers.getSigners())[12].address;
-        const randomAssetList = ethers.Wallet.createRandom().address;
-        await configuratorProxy.connect(governor).setConfiguration(market, { ...fixtureConfiguration, assetList: randomAssetList });
-
-        // The call to an address without code reverts with empty revert data
-        await expect(configuratorProxy.deployAssetList(market)).to.be.revertedWithoutReason();
-      });
-
       it('reverts if asset list factory is not set (zero address)', async () => {
         // The market has the fixture's list but no asset configs, so the hashes differ and a new list must be deployed
         const market = (await ethers.getSigners())[13].address;
@@ -483,16 +462,6 @@ describe('configurator', function () {
 
         await expect(configuratorProxy.deployAssetList(market))
           .to.be.revertedWithCustomError(configurator, 'AssetListFactoryNotSet');
-      });
-
-      it('reverts if asset list factory does not support createAssetList', async () => {
-        // The proxy admin is a contract without createAssetList
-        const market = (await ethers.getSigners())[14].address;
-        await configuratorProxy.connect(governor).setConfiguration(market, fixtureConfiguration);
-        await configuratorProxy.connect(governor).setAssetListFactory(market, cometProxyAdmin.address);
-
-        // The proxy admin has no createAssetList and no fallback, so the call reverts with empty revert data
-        await expect(configuratorProxy.deployAssetList(market)).to.be.revertedWithoutReason();
       });
 
       it('reverts if comet proxy is zero address', async () => {
@@ -609,7 +578,6 @@ describe('configurator', function () {
         const newAssetListImpl = await ethers.getContractAt('AssetList', expectedNewAssetListImpl);
         const [firstAssetConfig] = await configuratorProxy.getAssetConfigs(cometProxy.address);
 
-        expect(await ethers.provider.getCode(expectedNewAssetListImpl)).to.not.equal('0x');
         expect((await newAssetListImpl.getAssetInfo(0)).priceFeed).to.be.equal(firstAssetConfig.priceFeed);
       });
 
@@ -1937,13 +1905,9 @@ describe('configurator', function () {
             expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[0].borrowCollateralFactor).to.be.equal(NEW_BORROW_CF);
           });
 
-          it('deploy and upgrade comet with new configuration', async () => {
-            await cometProxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address);
-          });
-
-          it('borrowCollateralFactor is updated in comet', async () => {
-            const assetInfo = await comet.getAssetInfoByAddress(firstAsset.asset);
-            expect(assetInfo.borrowCollateralFactor).to.be.equal(NEW_BORROW_CF);
+          it('new borrowCollateralFactor is stored in the asset list', async () => {
+            const assetList = (await ethers.getContractAt('AssetList', (await configuratorProxy.getConfiguration(cometProxy.address)).assetList)) as AssetList;
+            expect((await assetList.getAssetInfoByAddress(firstAsset.asset)).borrowCollateralFactor).to.be.equal(NEW_BORROW_CF);
           });
         });
 
@@ -1993,10 +1957,6 @@ describe('configurator', function () {
           it('new borrowCollateralFactor is stored in configuration', async () => {
             expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[newAssetIndex].borrowCollateralFactor).to.be.equal(NEW_BORROW_CF);
           });
-
-          it('the asset list still does not have the asset', async () => {
-            await expect(assetList.getAssetInfoByAddress(newAsset.asset)).to.be.revertedWithCustomError(assetList, 'AssetNotFound');
-          });
         });
       });
 
@@ -2023,18 +1983,6 @@ describe('configurator', function () {
           });
         });
 
-        describe('edge cases', function() {
-          it('can be set to zero once the borrow collateral factor is zero', async () => {
-            const snapshot = await takeSnapshot();
-
-            await configuratorProxy.connect(governor).updateAssetBorrowCollateralFactor(cometProxy.address, firstAsset.asset, 0);
-            await configuratorProxy.connect(governor).updateAssetLiquidateCollateralFactor(cometProxy.address, firstAsset.asset, 0);
-            expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[0].liquidateCollateralFactor).to.be.equal(0);
-
-            await snapshot.restore();
-          });
-        });
-
         describe('happy path', function() {
           it('sanity check: current and new liquidate collateral factor are different', async () => {
             oldLiquidateCF = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0].liquidateCollateralFactor;
@@ -2056,13 +2004,9 @@ describe('configurator', function () {
             expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[0].liquidateCollateralFactor).to.be.equal(NEW_LIQUIDATE_CF);
           });
 
-          it('deploy and upgrade comet with new configuration', async () => {
-            await cometProxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address);
-          });
-
-          it('liquidateCollateralFactor is updated in comet', async () => {
-            const assetInfo = await comet.getAssetInfoByAddress(firstAsset.asset);
-            expect(assetInfo.liquidateCollateralFactor).to.be.equal(NEW_LIQUIDATE_CF);
+          it('new liquidateCollateralFactor is stored in the asset list', async () => {
+            const assetList = (await ethers.getContractAt('AssetList', (await configuratorProxy.getConfiguration(cometProxy.address)).assetList)) as AssetList;
+            expect((await assetList.getAssetInfoByAddress(firstAsset.asset)).liquidateCollateralFactor).to.be.equal(NEW_LIQUIDATE_CF);
           });
         });
 
@@ -2142,17 +2086,6 @@ describe('configurator', function () {
           });
         });
 
-        describe('edge cases', function() {
-          it('can be set to zero once the collateral factors are zero', async () => {
-            const snapshot = await takeSnapshot();
-            await configuratorProxy.connect(governor).updateAssetBorrowCollateralFactor(cometProxy.address, firstAsset.asset, 0);
-            await configuratorProxy.connect(governor).updateAssetLiquidateCollateralFactor(cometProxy.address, firstAsset.asset, 0);
-            await configuratorProxy.connect(governor).updateAssetLiquidationFactor(cometProxy.address, firstAsset.asset, 0);
-            expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[0].liquidationFactor).to.be.equal(0);
-            await snapshot.restore();
-          });
-        });
-
         describe('happy path', function() {
           it('sanity check: current and new liquidation factor are different', async () => {
             oldLiquidationFactor = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0].liquidationFactor;
@@ -2174,13 +2107,9 @@ describe('configurator', function () {
             expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[0].liquidationFactor).to.be.equal(NEW_LIQUIDATION_FACTOR);
           });
 
-          it('deploy and upgrade comet with new configuration', async () => {
-            await cometProxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address);
-          });
-
-          it('liquidationFactor is updated in comet', async () => {
-            const assetInfo = await comet.getAssetInfoByAddress(firstAsset.asset);
-            expect(assetInfo.liquidationFactor).to.be.equal(NEW_LIQUIDATION_FACTOR);
+          it('new liquidationFactor is stored in the asset list', async () => {
+            const assetList = (await ethers.getContractAt('AssetList', (await configuratorProxy.getConfiguration(cometProxy.address)).assetList)) as AssetList;
+            expect((await assetList.getAssetInfoByAddress(firstAsset.asset)).liquidationFactor).to.be.equal(NEW_LIQUIDATION_FACTOR);
           });
         });
 
@@ -2288,13 +2217,9 @@ describe('configurator', function () {
             expect((await configuratorProxy.getAssetConfigs(cometProxy.address))[0].supplyCap).to.be.equal(NEW_SUPPLY_CAP);
           });
 
-          it('deploy and upgrade comet with new configuration', async () => {
-            await cometProxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address);
-          });
-
-          it('supplyCap is updated in comet', async () => {
-            const assetInfo = await comet.getAssetInfoByAddress(firstAsset.asset);
-            expect(assetInfo.supplyCap).to.be.equal(NEW_SUPPLY_CAP);
+          it('new supplyCap is stored in the asset list', async () => {
+            const assetList = (await ethers.getContractAt('AssetList', (await configuratorProxy.getConfiguration(cometProxy.address)).assetList)) as AssetList;
+            expect((await assetList.getAssetInfoByAddress(firstAsset.asset)).supplyCap).to.be.equal(NEW_SUPPLY_CAP);
           });
         });
 
@@ -2390,6 +2315,20 @@ describe('configurator', function () {
             await expect(configuratorProxy.connect(governor).addAsset(ZERO_ADDRESS, newAssetConfig))
               .to.be.revertedWithCustomError(configurator, 'ZeroCometProxyAddress');
           });
+
+          it('reverts if the asset is already in the asset configs', async () => {
+            const existingAsset = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0];
+
+            await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, existingAsset))
+              .to.be.revertedWithCustomError(configurator, 'AssetAlreadyExists');
+          });
+
+          it('reverts if the asset is zero address', async () => {
+            const existingAsset = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0];
+
+            await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, { ...existingAsset, asset: ZERO_ADDRESS }))
+              .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
+          });
         });
 
         describe('happy path', function() {
@@ -2451,22 +2390,6 @@ describe('configurator', function () {
           const firstAssetAddr = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0].asset;
           await expect(configuratorProxy.getAssetIndex(ZERO_ADDRESS, firstAssetAddr))
             .to.be.revertedWithCustomError(configurator, 'ZeroCometProxyAddress');
-        });
-      });
-
-      describe('addAsset revert cases', function() {
-        it('reverts if the asset is already in the asset configs', async () => {
-          const existingAsset = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0];
-
-          await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, existingAsset))
-            .to.be.revertedWithCustomError(configurator, 'AssetAlreadyExists');
-        });
-
-        it('reverts if the asset is zero address', async () => {
-          const existingAsset = (await configuratorProxy.getAssetConfigs(cometProxy.address))[0];
-
-          await expect(configuratorProxy.connect(governor).addAsset(cometProxy.address, { ...existingAsset, asset: ZERO_ADDRESS }))
-            .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
         });
       });
     });

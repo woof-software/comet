@@ -33,7 +33,7 @@ describe('transfer', function () {
   const collateralTokenSupplyAmount = exp(1, 18);
   // Dave keeps 0.9 COMP (~$157, ~$118 at the default 0.75 borrow collateral factor), enough to back
   // the 1 USDC he borrows plus the 100 USDC base transfer in the deactivated collateral flows
-  const collateralTokenTransferAmount = collateralTokenSupplyAmount / 10n;
+  const collateralTokenTransferAmount = exp(0.1, 18);
   // Storage
   let deactivatedCollateralIndex: number;
   let aliceCollateralBefore: UserCollateral;

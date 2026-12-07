@@ -1467,7 +1467,7 @@ describe('absorb', function () {
        *    - Collateral is seized: Alice's COMP stays in Comet and becomes collateral reserves
        *    - AbsorbCollateral event is emitted with the seized amount and its full USD value (before LF)
        *    - User collateral balance is set to 0
-       *    - totalsCollateral.totalSupplyAsset is reduced to 0
+       *    - totalsCollateral.totalSupplyAsset is reduced by the seized amount
        *    - User's assetsIn is reset to 0
        *    - User principal becomes 0: old balance + value × LF is still negative and is clamped
        *    - Total supply base is unchanged; total borrow base is reduced by the whole borrow principal
@@ -1521,8 +1521,8 @@ describe('absorb', function () {
         expect((await comet.userCollateral(alice.address, compToken.address)).balance).to.equal(0);
       });
 
-      it('reduces totals supply of the asset to 0', async () => {
-        expect((await comet.totalsCollateral(compToken.address)).totalSupplyAsset).to.equal(0);
+      it('reduces totals supply of the asset by the seized collateral', async () => {
+        expect((await comet.totalsCollateral(compToken.address)).totalSupplyAsset).to.equal(totalsSupplyAssetBeforeAbsorption.sub(aliceCompSupply));
       });
 
       it('resets user assetsIn to 0', async () => {
@@ -1599,7 +1599,7 @@ describe('absorb', function () {
        *    - AbsorbCollateral event IS emitted but with usdValue = 0 (assetPrices[i] = 0 since
        *      isLiquidatableInternal skipped price fetching for this LCF = 0 asset)
        *    - User collateral balance is set to 0
-       *    - totalsCollateral.totalSupplyAsset is reduced to 0
+       *    - totalsCollateral.totalSupplyAsset is reduced by the seized amount
        *    - User's assetsIn is reset to 0
        *    - User principal is not offset by collateral value — deltaBalance = 0, full debt remains;
        *      the new balance is clamped to 0 and the debt is fully absorbed by reserves
@@ -1649,9 +1649,8 @@ describe('absorb', function () {
         await expect(liquidationTx).to.emit(comet, 'AbsorbCollateral').withArgs(bob.address, alice.address, compToken.address, aliceCompSupply, 0n);
       });
 
-      it('reduces totals supply of the asset for seized asset', async () => {
-        const totals = await comet.totalsCollateral(compToken.address);
-        expect(totals.totalSupplyAsset).to.equal(0);
+      it('reduces totals supply of the asset by the seized collateral', async () => {
+        expect((await comet.totalsCollateral(compToken.address)).totalSupplyAsset).to.equal(totalsSupplyAssetBeforeAbsorption.sub(aliceCompSupply));
       });
 
       it('sets user collateral balance to 0', async () => {
