@@ -16,10 +16,11 @@ Prepare-only commands still work for migrations without a registry entry.
 ## Shared submission journal
 
 Before enabling tracked migrations, provision a dedicated GitHub branch for
-the journal. Set the repository variable `MIGRATION_JOURNAL_REF` to that
-branch. Enact Migration uses the workflow token with Contents write access.
-For local runs, set `MIGRATION_JOURNAL_REPOSITORY` to the same owner/repository,
-`MIGRATION_JOURNAL_REF` to the same branch, and `MIGRATION_JOURNAL_TOKEN` to a
+the journal (for example, `deployment-journals`). Set the repository variable
+`DEPLOYMENT_JOURNAL_REF` to that branch. Enact Migration uses the workflow token
+with Contents write access.
+For local runs, set `DEPLOYMENT_JOURNAL_REPOSITORY` to the same owner/repository,
+`DEPLOYMENT_JOURNAL_REF` to the same branch, and `DEPLOYMENT_JOURNAL_TOKEN` to a
 token with Contents write access. Keep its value out of Git.
 
 The CLI creates a journal entry before preparing or deploying for a tracked
@@ -38,7 +39,7 @@ the command stops for review.
 
 Wait for the original run to finish and coordinate with anyone else running
 the migration. Open `migration-attempts/<network>/<deployment>/<migration>.json`
-on the branch configured by `MIGRATION_JOURNAL_REF`. Use the governance chain
+on the branch configured by `DEPLOYMENT_JOURNAL_REF`. Use the governance chain
 and governor in that record when looking up a transaction. These can differ
 from the migration's deployment network.
 

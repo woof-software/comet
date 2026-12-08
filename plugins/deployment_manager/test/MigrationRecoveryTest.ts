@@ -41,9 +41,9 @@ describe('Migration journal recovery', () => {
     const github = mock.get('https://api.github.com');
     const journalFile = `/repos/fixture/comet/contents/migration-attempts/${network}/${deployment}/${name}.json`;
     const config = {
-      MIGRATION_JOURNAL_REPOSITORY: 'fixture/comet',
-      MIGRATION_JOURNAL_REF: 'test-journal',
-      MIGRATION_JOURNAL_TOKEN: 'test-token',
+      DEPLOYMENT_JOURNAL_REPOSITORY: 'fixture/comet',
+      DEPLOYMENT_JOURNAL_REF: 'test-journal',
+      DEPLOYMENT_JOURNAL_TOKEN: 'test-token',
     };
     const previousEnv = Object.entries(config).map(([key]) => [key, process.env[key]] as const);
     const recovery = DeploymentManager.prototype as DeploymentManager & {

@@ -17,11 +17,11 @@ export interface MigrationJournal {
 }
 
 export function migrationJournal(network: string, deployment: string, name: string): MigrationJournal {
-  const repository = process.env.MIGRATION_JOURNAL_REPOSITORY || process.env.GITHUB_REPOSITORY;
-  const ref = process.env.MIGRATION_JOURNAL_REF;
-  const token = process.env.MIGRATION_JOURNAL_TOKEN;
+  const repository = process.env.DEPLOYMENT_JOURNAL_REPOSITORY || process.env.GITHUB_REPOSITORY;
+  const ref = process.env.DEPLOYMENT_JOURNAL_REF;
+  const token = process.env.DEPLOYMENT_JOURNAL_TOKEN;
   if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository) || !ref || !token) {
-    throw new Error('A shared migration journal requires MIGRATION_JOURNAL_REPOSITORY, MIGRATION_JOURNAL_REF and MIGRATION_JOURNAL_TOKEN');
+    throw new Error('A shared migration journal requires DEPLOYMENT_JOURNAL_REPOSITORY, DEPLOYMENT_JOURNAL_REF and DEPLOYMENT_JOURNAL_TOKEN');
   }
   if (![network, deployment, name].every(part => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..')) {
     throw new Error('Invalid migration journal path');
