@@ -40,7 +40,7 @@ import {
 } from '../build/types';
 import { BigNumber, ContractReceipt, ContractTransaction } from 'ethers';
 import { Result } from 'ethers/lib/utils';
-import { AssetConfigStruct, TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
+import { AssetConfigStruct, ConfigurationStruct, TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
 
 // Snapshot
 import { takeSnapshot, SnapshotRestorer } from './helpers/snapshot';
@@ -106,6 +106,7 @@ export type ProtocolOpts = {
 
 export type Protocol = {
   opts: ProtocolOpts;
+  config: ConfigurationStruct; // what Comet was deployed with
   governor: SignerWithAddress;
   pauseGuardian: SignerWithAddress;
   extensionDelegateAssetList: CometExtAssetList;
@@ -414,7 +415,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
     await extensionDelegateAssetList.deployed();
   }
 
-  const config = {
+  const config: ConfigurationStruct = {
     governor: governor.address,
     pauseGuardian: pauseGuardian.address,
     extensionDelegate: extensionDelegateAssetList.address,
@@ -435,8 +436,8 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
     baseMinForRewards,
     baseBorrowMin,
     targetReserves,
-    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
-      if (symbol != base && _i <= 12) {
+    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config]) => {
+      if (symbol != base) {
         acc.push({
           asset: tokens[symbol].address,
           priceFeed: priceFeeds[symbol].address,
@@ -450,20 +451,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
       return acc;
     }, []),
   };
-  config.assetConfigs = Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
-    if (symbol != base) {
-      acc.push({
-        asset: tokens[symbol].address,
-        priceFeed: priceFeeds[symbol].address,
-        decimals: dfn(assets[symbol].decimals, 18),
-        borrowCollateralFactor: dfn(config.borrowCF, ONE - 1n),
-        liquidateCollateralFactor: dfn(config.liquidateCF, ONE),
-        liquidationFactor: dfn(config.liquidationFactor, ONE),
-        supplyCap: dfn(config.supplyCap, exp(150000, dfn(config.decimals, 18))),
-      });
-    }
-    return acc;
-  }, []);
+
   const CometFactoryWithExtendedAssetList = (await ethers.getContractFactory('CometHarnessExtendedAssetList')) as CometHarnessExtendedAssetList__factory;
 
   const cometWithExtendedAssetList = await CometFactoryWithExtendedAssetList.deploy(config);
@@ -480,6 +468,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
 
   return {
     opts,
+    config,
     governor,
     pauseGuardian,
     extensionDelegateAssetList: extensionDelegateAssetList as CometExtAssetList,
@@ -494,88 +483,10 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
   };
 }
 
-export async function getConfigurationForConfigurator(
-  opts: ProtocolOpts,
-  cometWithExtendedAssetList: CometHarnessInterfaceExtendedAssetList,
-  governor: SignerWithAddress,
-  pauseGuardian: SignerWithAddress,
-  extensionDelegateAssetList: CometExtAssetList,
-  tokens: {
-    [p: string]: FaucetToken | NonStandardFaucetFeeToken;
-  },
-  base: string,
-  priceFeeds: { [p: string]: SimplePriceFeed }) {
-
-  const assets = opts.assets || defaultAssets();
-
-  // Derive the rest of the Configurator configuration values
-  const supplyKink = dfn(opts.supplyKink, exp(0.8, 18));
-  const supplyPerYearInterestRateBase = dfn(opts.supplyInterestRateBase, exp(0.0, 18));
-  const supplyPerYearInterestRateSlopeLow = dfn(opts.supplyInterestRateSlopeLow, exp(0.05, 18));
-  const supplyPerYearInterestRateSlopeHigh = dfn(opts.supplyInterestRateSlopeHigh, exp(2, 18));
-  const borrowKink = dfn(opts.borrowKink, exp(0.8, 18));
-  const borrowPerYearInterestRateBase = dfn(opts.borrowInterestRateBase, exp(0.005, 18));
-  const borrowPerYearInterestRateSlopeLow = dfn(opts.borrowInterestRateSlopeLow, exp(0.1, 18));
-  const borrowPerYearInterestRateSlopeHigh = dfn(opts.borrowInterestRateSlopeHigh, exp(3, 18));
-  const storeFrontPriceFactor = await cometWithExtendedAssetList.storeFrontPriceFactor();
-  const trackingIndexScale = await cometWithExtendedAssetList.trackingIndexScale();
-  const baseTrackingSupplySpeed = await cometWithExtendedAssetList.baseTrackingSupplySpeed();
-  const baseTrackingBorrowSpeed = await cometWithExtendedAssetList.baseTrackingBorrowSpeed();
-  const baseMinForRewards = await cometWithExtendedAssetList.baseMinForRewards();
-  const baseBorrowMin = await cometWithExtendedAssetList.baseBorrowMin();
-  const targetReserves = await cometWithExtendedAssetList.targetReserves();
-
-  // Deploy CometFactory
-  const CometFactoryWithExtendedAssetListFactory = (await ethers.getContractFactory('CometFactoryWithExtendedAssetList')) as CometFactoryWithExtendedAssetList__factory;
-  const cometFactoryWithExtendedAssetList = await CometFactoryWithExtendedAssetListFactory.deploy();
-  await cometFactoryWithExtendedAssetList.deployed();
-
-  // Deploy Configurator
-  const ConfiguratorFactory = (await ethers.getContractFactory('Configurator')) as Configurator__factory;
-  const configurator = await ConfiguratorFactory.deploy();
-  await configurator.deployed();
-  const configuration = {
-    governor: governor.address,
-    pauseGuardian: pauseGuardian.address,
-    extensionDelegate: extensionDelegateAssetList.address,
-    baseToken: tokens[base].address,
-    baseTokenPriceFeed: priceFeeds[base].address,
-    supplyKink,
-    supplyPerYearInterestRateBase,
-    supplyPerYearInterestRateSlopeLow,
-    supplyPerYearInterestRateSlopeHigh,
-    borrowKink,
-    borrowPerYearInterestRateBase,
-    borrowPerYearInterestRateSlopeLow,
-    borrowPerYearInterestRateSlopeHigh,
-    storeFrontPriceFactor,
-    trackingIndexScale,
-    baseTrackingSupplySpeed,
-    baseTrackingBorrowSpeed,
-    baseMinForRewards,
-    baseBorrowMin,
-    targetReserves,
-    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
-      if (symbol != base) {
-        acc.push({
-          asset: tokens[symbol].address,
-          priceFeed: priceFeeds[symbol].address,
-          decimals: dfn(assets[symbol].decimals, 18),
-          borrowCollateralFactor: dfn(config.borrowCF, ONE - 1n),
-          liquidateCollateralFactor: dfn(config.liquidateCF, ONE),
-          liquidationFactor: dfn(config.liquidationFactor, ONE),
-          supplyCap: dfn(config.supplyCap, exp(150000, dfn(config.decimals, 18))),
-        });
-      }
-      return acc;
-    }, []),
-  };
-  return configuration;
-}
-
 // Only for testing configurator. Non-configurator tests need to deploy the CometHarness instead.
 export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<ConfiguratorAndProtocol> {
   const {
+    config,
     governor,
     pauseGuardian,
     extensionDelegateAssetList,
@@ -596,23 +507,6 @@ export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<Configu
 
   // Deploy Comet proxy
   const CometProxy = (await ethers.getContractFactory('TransparentUpgradeableProxy')) as TransparentUpgradeableProxy__factory;
-  const cometProxy = await CometProxy.deploy(
-    cometWithExtendedAssetList.address,
-    proxyAdmin.address,
-    (await cometWithExtendedAssetList.populateTransaction.initializeStorage()).data,
-  );
-  await cometProxy.deployed();
-  const configuration = await getConfigurationForConfigurator(
-    opts,
-    cometWithExtendedAssetList,
-    governor,
-    pauseGuardian,
-    extensionDelegateAssetList,
-    tokens,
-    base,
-    priceFeeds,
-  );
-
   const cometProxyWithExtendedAssetList = await CometProxy.deploy(
     cometWithExtendedAssetList.address,
     proxyAdmin.address,
@@ -638,8 +532,7 @@ export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<Configu
 
   // Set the initial factory and configuration for Comet in Configurator
   const configuratorAsProxy = configurator.attach(configuratorProxy.address);
-  configuration.extensionDelegate = extensionDelegateAssetList.address;
-  await configuratorAsProxy.connect(governor).setConfiguration(cometProxyWithExtendedAssetList.address, configuration);
+  await configuratorAsProxy.connect(governor).setConfiguration(cometProxyWithExtendedAssetList.address, config);
   await configuratorAsProxy.connect(governor).setFactory(cometProxyWithExtendedAssetList.address, cometFactoryWithExtendedAssetList.address);
 
   if(opts.marketAdminPermissionCheckerContract) {
@@ -662,6 +555,7 @@ export async function makeConfigurator(opts: ProtocolOpts = {}): Promise<Configu
 
   return {
     opts,
+    config,
     governor,
     pauseGuardian,
     extensionDelegateAssetList,
