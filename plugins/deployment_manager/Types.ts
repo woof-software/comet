@@ -34,3 +34,12 @@ export interface TraceFn extends LogFn {
   (tx: ContractTransaction, ...rest: unknown[]): Promise<ContractReceipt>;
   (tx: TransactionResponse, ...rest: unknown[]): Promise<TransactionReceipt>;
 }
+
+export interface RetryOpts {
+  retries?: number; // how many times to retry after the first failure. Default is 7
+  timeLimit?: number; // time limit for each try in milliseconds (see asyncCallWithTimeout)
+  wait?: number; // time to wait before the first retry in milliseconds, doubled on each retry. Default is 500
+  maxWait?: number; // upper bound for the wait between retries in milliseconds. Default is no bound
+  shouldRetry?: (error: any) => boolean; // errors it returns false for are thrown without retrying
+  beforeRetry?: () => Promise<void>; // runs after a failure, before waiting for the next try
+}
