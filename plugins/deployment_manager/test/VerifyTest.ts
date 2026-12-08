@@ -5,7 +5,10 @@ import * as path from 'path';
 import { verifyContract } from '../Verify';
 import { deployBuild } from '../Deploy';
 import { buildToken, faucetTokenBuildFile, tokenArgs } from './DeployHelpers';
-import { MockAgent, setGlobalDispatcher } from 'undici';
+import assert from 'assert';
+import { getGlobalDispatcher, MockAgent, setGlobalDispatcher } from 'undici';
+import { getVerificationStatus } from '@nomiclabs/hardhat-etherscan/dist/src/etherscan/EtherscanService';
+import { toCheckStatusRequest } from '@nomiclabs/hardhat-etherscan/dist/src/etherscan/EtherscanVerifyContractRequest';
 
 export function mockVerifySuccess(hre: HardhatRuntimeEnvironment) {
   // We use undici's intercepter to mock the HTTP requests because the Hardhat Etherscan plugin now uses
@@ -88,6 +91,39 @@ export function mockVerifySuccess(hre: HardhatRuntimeEnvironment) {
 }
 
 describe('Verify', () => {
+  it('limits pending status polling without resubmitting verification', async () => {
+    const originalDispatcher = getGlobalDispatcher();
+    const mock = new MockAgent();
+    mock.disableNetConnect();
+    setGlobalDispatcher(mock);
+    const explorer = 'https://verification.test';
+    const address = '0x0000000000000000000000000000000000000001';
+    const query = toCheckStatusRequest({ apiKey: 'test-key', guid: 'pending-id' });
+    let submissions = 0;
+    mock.get(explorer).intercept({
+      path: '/api', method: 'GET', query,
+    }).reply(200, { status: 0, message: 'NOTOK', result: 'Pending in queue' });
+
+    try {
+      const verificationHre: HardhatRuntimeEnvironment = {
+        ...hre,
+        run: async () => {
+          submissions++;
+          return getVerificationStatus(`${explorer}/api`, query);
+        },
+      };
+      await assert.rejects(verifyContract(
+        { via: 'artifacts', address, constructorArguments: [] }, verificationHre, true, 3, 100,
+      ), error => error instanceof Error && error.message ===
+        `The explorer has not confirmed verification for ${address}. Check verification ID ${query.guid} in the explorer.`);
+      mock.assertNoPendingInterceptors();
+      assert.strictEqual(submissions, 1);
+    } finally {
+      setGlobalDispatcher(originalDispatcher);
+      await mock.close();
+    }
+  });
+
   describe('via artifacts', () => {
     it('verify from artifacts [success]', async () => {
       mockVerifySuccess(hre);

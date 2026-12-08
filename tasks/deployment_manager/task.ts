@@ -23,19 +23,25 @@ function getDefaultDeployment(config: HardhatConfig, network: string): string {
   return base.deployment;
 }
 
-async function runMigration<T>(
+function requireSimulation(simulate: boolean, tenderly: boolean, tenderlyVnet: boolean) {
+  if (!simulate && (tenderly || tenderlyVnet)) {
+    throw new Error('Tenderly requires --simulate. No transactions were sent.');
+  }
+}
+
+async function runMigration(
   deploymentManager: DeploymentManager,
   govDeploymentManager: DeploymentManager,
   prepare: boolean,
   enact: boolean,
-  migration: Migration<T>,
+  migration: Migration<unknown>,
   overwrite: boolean,
   tenderly: boolean = false,
   tenderlyVnet: boolean = false
 ) {
   await deploymentManager.cleanCache();
   console.log(`Reading artifact for migration: ${migration.name}`);
-  let artifact: T = await deploymentManager.readArtifact(migration);
+  let artifact = await deploymentManager.readArtifact(migration);
   if (prepare) {
     if (artifact && !overwrite) {
       throw new Error(
@@ -62,11 +68,12 @@ async function runMigration<T>(
     } = await govDeploymentManager.getContracts();
 
     console.log('Running enact...');
-    await migration.actions.enact(
+    const tx = await migration.actions.enact(
       deploymentManager,
       govDeploymentManager,
       artifact
     );
+    if (tx) await tx.wait();
     console.log('Enactment complete');
 
     if (tenderly) {
@@ -112,6 +119,7 @@ task('deploy', 'Deploys market')
         console.log(`[${tag}]\n${dm.diffDelta(delta)}`);
       } catch (e) {
         console.log(`[${tag}] Failed to deploy with error: ${e}`);
+        throw e;
       }
     }
 
@@ -134,9 +142,9 @@ task('deploy', 'Deploys market')
         // Don't even try if --no-verify-impl
       } else {
         // Maybe verify the comet impl too
-        const comet = await dm.contract('comet');
-        const cometImpl = await dm.contract('comet:implementation');
-        const configurator = await dm.contract('configurator');
+        const comet = await dm.getContractOrThrow('comet');
+        const cometImpl = await dm.getContractOrThrow('comet:implementation');
+        const configurator = await dm.getContractOrThrow('configurator');
         const config = await configurator.getConfiguration(comet.address);
         const args: VerifyArgs = {
           via: 'artifacts',
@@ -214,6 +222,7 @@ task('migrate', 'Runs migration')
       },
       env
     ) => {
+      requireSimulation(simulate, tenderly, tenderlyVnet);
       const origNetwork = env.network.name;
 
       const maybeForkEnv = simulate ? await getForkEnv(env, deployment) : env;
@@ -235,8 +244,10 @@ task('migrate', 'Runs migration')
 
       let governanceDm: DeploymentManager;
       const base = env.config.scenario.bases.find(b => b.network === network && b.deployment === deployment);
-      const isBridgedDeployment = base.auxiliaryBase !== undefined;
-      const governanceBase = isBridgedDeployment ? env.config.scenario.bases.find(b => b.name === base.auxiliaryBase) : undefined;
+      if (!base) throw new Error(`No scenario configuration for ${network}/${deployment}`);
+      const governanceBase = base.auxiliaryBase
+        ? env.config.scenario.bases.find(b => b.name === base.auxiliaryBase)
+        : undefined;
 
       if (governanceBase) {
         const governanceEnv = await hreForBase(governanceBase, simulate);
@@ -271,7 +282,7 @@ task('migrate', 'Runs migration')
 
       const migrationPath = `${__dirname}/../../deployments/${network}/${deployment}/migrations/${migrationName}.ts`;
       console.log(`Loading migration from ${migrationPath}`);
-      const [migration] = await loadMigrations([migrationPath]);
+      const [migration] = await loadMigrations([migrationPath], [dm, governanceDm]);
       if (!migration) {
         throw new Error(`Unknown migration for network ${network}/${deployment}: \`${migrationName}\`.`);
       }
@@ -281,7 +292,7 @@ task('migrate', 'Runs migration')
 
       await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
 
-      if (enact && !noEnacted) {
+      if (enact && !simulate && !noEnacted) {
         await writeEnacted(migration, dm, true);
       }
     }
@@ -296,11 +307,14 @@ task('deploy_and_migrate', 'Runs deploy and migration')
   .addFlag('noVerifyImpl', 'do not verify the impl contract')
   .addFlag('overwrite', 'overwrites cache')
   .addFlag('prepare', 'runs preparation [defaults to true if enact not specified]')
+  .addFlag('tenderly', 'use tenderly to simulate the migration')
+  .addFlag('tenderlyVnet', 'use a Tenderly Virtual TestNet to execute the migration')
   .addFlag('enact', 'enacts migration [implies prepare]')
   .addFlag('noEnacted', 'do not write enacted to the migration script')
   .addParam('deployment', 'The deployment to deploy')
   .setAction(
-    async ({ migration: migrationName, prepare, enact, noEnacted, simulate, overwrite, deployment, impersonate, noDeploy, noVerify, noVerifyImpl }, env) => {
+    async ({ migration: migrationName, prepare, enact, noEnacted, simulate, overwrite, deployment, impersonate, noDeploy, noVerify, noVerifyImpl, tenderly, tenderlyVnet }, env) => {
+      requireSimulation(simulate, tenderly, tenderlyVnet);
       const maybeForkEnv = simulate ? await getForkEnv(env, deployment) : env;
       const network = env.network.name;
       const tag = `${network}/${deployment}`;
@@ -311,6 +325,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
         {
           writeCacheToDisk: !simulate || overwrite, // Don't write to disk when simulating, unless overwrite is set
           verificationStrategy: simulate? 'lazy' : 'eager',
+          saveBytecode: tenderly || tenderlyVnet,
         }
       );
 
@@ -324,6 +339,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
           console.log(`[${tag}]\n${dm.diffDelta(delta)}`);
         } catch (e) {
           console.log(`[${tag}] Failed to deploy with error: ${e}`);
+          throw e;
         }
       }
 
@@ -346,9 +362,9 @@ task('deploy_and_migrate', 'Runs deploy and migration')
           // Don't even try if --no-verify-impl
         } else {
           // Maybe verify the comet impl too
-          const comet = await dm.contract('comet');
-          const cometImpl = await dm.contract('comet:implementation');
-          const configurator = await dm.contract('configurator');
+          const comet = await dm.getContractOrThrow('comet');
+          const cometImpl = await dm.getContractOrThrow('comet:implementation');
+          const configurator = await dm.getContractOrThrow('configurator');
           const config = await configurator.getConfiguration(comet.address);
           const args: VerifyArgs = {
             via: 'artifacts',
@@ -365,8 +381,10 @@ task('deploy_and_migrate', 'Runs deploy and migration')
 
       let governanceDm: DeploymentManager;
       const base = env.config.scenario.bases.find(b => b.network === network && b.deployment === deployment);
-      const isBridgedDeployment = base.auxiliaryBase !== undefined;
-      const governanceBase = isBridgedDeployment ? env.config.scenario.bases.find(b => b.name === base.auxiliaryBase) : undefined;
+      if (!base) throw new Error(`No scenario configuration for ${network}/${deployment}`);
+      const governanceBase = base.auxiliaryBase
+        ? env.config.scenario.bases.find(b => b.name === base.auxiliaryBase)
+        : undefined;
 
       if (governanceBase) {
         const governanceEnv = await hreForBase(governanceBase, simulate);
@@ -377,6 +395,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
           {
             writeCacheToDisk: !simulate || overwrite, // Don't write to disk when simulating, unless overwrite is set
             verificationStrategy: 'eager', // We use eager here to verify contracts right after they are deployed
+            saveBytecode: tenderly || tenderlyVnet,
           }
         );
         await governanceDm.spider();
@@ -393,7 +412,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
       }
 
       const migrationPath = `${__dirname}/../../deployments/${network}/${deployment}/migrations/${migrationName}.ts`;
-      const [migration] = await loadMigrations([migrationPath]);
+      const [migration] = await loadMigrations([migrationPath], [dm, governanceDm]);
       if (!migration) {
         throw new Error(`Unknown migration for network ${network}/${deployment}: \`${migrationName}\`.`);
       }
@@ -401,9 +420,9 @@ task('deploy_and_migrate', 'Runs deploy and migration')
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite);
+      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
 
-      if (enact && !noEnacted) {
+      if (enact && !simulate && !noEnacted) {
         await writeEnacted(migration, dm, true);
       }
 

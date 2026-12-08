@@ -31,6 +31,8 @@ jobs:
   prepare-migration:
     name: Prepare Migration
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
       ETHERSCAN_KEY_FOR_OPTIMISM: ${{ secrets.ETHERSCAN_KEY_FOR_OPTIMISM }}
@@ -50,8 +52,10 @@ jobs:
       GOV_NETWORK: ${{ vars.GOV_NETWORK }}
     steps:
       - name: Get governance network
+        env:
+          NETWORK: ${{ inputs.network }}
         run: |
-          case ${{ github.event.inputs.network }} in
+          case "$NETWORK" in
             polygon | arbitrum | base | optimism | mantle | scroll | linea | ronin | unichain)
                 echo "GOV_NETWORK=mainnet" >> $GITHUB_ENV ;;
             *)
@@ -70,10 +74,10 @@ jobs:
         uses: hayesgm/seacrest@1578d5b4cf165e97e11d3debf039db09a497211f
         with:
           wallet_connect_project_id: ${{ secrets.WALLET_CONNECT_PROJECT_ID }}
-          requested_network: "${{ vars.GOV_NETWORK }}"
-          ethereum_url: "${{ fromJSON('{\"mainnet\":\"${MAINNET_QUICKNODE_LINK}\"}')[vars.GOV_NETWORK] }}"
+          requested_network: "${{ env.GOV_NETWORK }}"
+          ethereum_url: "${{ fromJSON('{\"mainnet\":\"${MAINNET_QUICKNODE_LINK}\"}')[env.GOV_NETWORK] }}"
           port: 8685
-        if: github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && github.event.inputs.network != vars.GOV_NETWORK
+        if: github.event.inputs.eth_pk == '' && env.GOV_NETWORK != '' && github.event.inputs.network != env.GOV_NETWORK
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -94,15 +98,25 @@ jobs:
         run: yarn tsc
 
       - name: Run Prepare Migration
+        shell: bash
         run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --prepare --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ github.event.inputs.migration }}
+          args=(--network "$DEPLOY_NETWORK" --deployment "$DEPLOYMENT" --prepare --overwrite)
+          if [[ "$SIMULATE" == true ]]; then
+            args+=(--simulate)
+          fi
+          yarn hardhat migrate "${args[@]}" "$MIGRATION_NAME"
         env:
+          DEPLOY_NETWORK: ${{ inputs.network }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          SIMULATE: ${{ inputs.simulate }}
+          MIGRATION_NAME: ${{ inputs.migration }}
+          DEPLOYMENT_JOURNAL_REF: ${{ vars.DEPLOYMENT_JOURNAL_REF }}
+          DEPLOYMENT_JOURNAL_TOKEN: ${{ github.token }}
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
-          NETWORK_PROVIDER: ${{ fromJSON('["", "http://localhost:8585"]')[github.event.inputs.eth_pk == ''] }}
-          REMOTE_ACCOUNTS: ${{ fromJSON('["", "true"]')[github.event.inputs.eth_pk == ''] }}
-          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != vars.GOV_NETWORK && github.event.inputs.eth_pk == '' && vars.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
-          GOV_NETWORK: ${{ github.event.inputs.network != vars.GOV_NETWORK && vars.GOV_NETWORK || '' }}
+          NETWORK_PROVIDER: ${{ inputs.eth_pk == '' && 'http://localhost:8585' || '' }}
+          REMOTE_ACCOUNTS: ${{ inputs.eth_pk == '' && 'true' || '' }}
+          GOV_NETWORK_PROVIDER: ${{ github.event.inputs.network != env.GOV_NETWORK && github.event.inputs.eth_pk == '' && env.GOV_NETWORK != '' && 'http://localhost:8685' || '' }}
 
       - uses: actions/upload-artifact@v4 # upload test results
         if: success() || failure() # run this step even if previous step failed

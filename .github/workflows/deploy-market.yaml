@@ -28,6 +28,8 @@ jobs:
   deploy-market:
     name: Deploy Market
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       ETHERSCAN_KEY: ${{ secrets.ETHERSCAN_KEY }}
       ETHERSCAN_KEY_FOR_OPTIMISM: ${{ secrets.ETHERSCAN_KEY_FOR_OPTIMISM }}
@@ -80,13 +82,23 @@ jobs:
         run: yarn tsc
 
       - name: Run Deploy
+        shell: bash
         run: |
-          yarn hardhat deploy --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }}
-        env: 
+          args=(--network "$DEPLOY_NETWORK" --deployment "$DEPLOYMENT")
+          if [[ "$SIMULATE" == true ]]; then
+            args+=(--simulate)
+          fi
+          yarn hardhat deploy "${args[@]}"
+        env:
+          DEPLOY_NETWORK: ${{ inputs.network }}
+          DEPLOYMENT: ${{ inputs.deployment }}
+          SIMULATE: ${{ inputs.simulate }}
+          DEPLOYMENT_JOURNAL_REF: ${{ vars.DEPLOYMENT_JOURNAL_REF }}
+          DEPLOYMENT_JOURNAL_TOKEN: ${{ github.token }}
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
-          NETWORK_PROVIDER: ${{ fromJSON('["", "http://localhost:8585"]')[github.event.inputs.eth_pk == ''] }}
-          REMOTE_ACCOUNTS: ${{ fromJSON('["", "true"]')[github.event.inputs.eth_pk == ''] }}
+          NETWORK_PROVIDER: ${{ inputs.eth_pk == '' && 'http://localhost:8585' || '' }}
+          REMOTE_ACCOUNTS: ${{ inputs.eth_pk == '' && 'true' || '' }}
 
       - uses: actions/upload-artifact@v4 # upload test results
         if: success() || failure() # run this step even if previous step failed

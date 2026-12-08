@@ -1,6 +1,6 @@
 import { diff } from 'jest-diff';
 import { HardhatRuntimeEnvironment } from 'hardhat/types';
-import { Contract, providers, Wallet, constants } from 'ethers';
+import { Contract, ContractTransaction, Event, Wallet, constants, utils } from 'ethers';
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 import { Alias, Address, BuildFile, TraceFn } from './Types';
 import { getAliases, storeAliases, putAlias } from './Aliases';
@@ -9,14 +9,18 @@ import { ContractMap, getBuildFile, seedArchiveCache } from './ContractMap';
 import { DeployOpts, deploy, deployBuild } from './Deploy';
 import { fetchAndCacheContract, readContract } from './Import';
 import { getRelationConfig } from './RelationConfig';
-import { getRoots, putRoots } from './Roots';
+import { getRoots, mergeRoots } from './Roots';
 import { Spider, spider } from './Spider';
 import { Migration, getArtifactSpec } from './Migration';
 import { generateMigration } from './MigrationTemplate';
-import { ExtendedNonceManager } from './NonceManager';
-import { asyncCallWithTimeout, debug, getEthersContract, mergeIntoProxyContract, txCost } from './Utils';
+import { serializeSignerSends } from './Signer';
+import { debug, getEthersContract, mergeIntoProxyContract, txCost } from './Utils';
 import { deleteVerifyArgs, getVerifyArgs } from './VerifyArgs';
 import { verifyContract, VerifyArgs, VerificationStrategy } from './Verify';
+import { journaledSigner } from './SendTransaction';
+import { deploymentTransactionJournal, memoryTransactionJournal, TransactionJournal } from './TransactionJournal';
+import { withRetry } from './Retry';
+import type { ProposalAction } from '../../src/deploy';
 import path from 'path';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 
@@ -32,14 +36,10 @@ interface DeploymentManagerConfig {
   writeCacheToDisk?: boolean;
   verificationStrategy?: VerificationStrategy;
   saveBytecode?: boolean;
+  transactionJournal?: TransactionJournal;
 }
 
 export type Deployed = { [alias: Alias]: Contract };
-
-async function getManagedSigner(signer): Promise<SignerWithAddress> {
-  const managedSigner = new ExtendedNonceManager(signer) as unknown as providers.JsonRpcSigner;
-  return SignerWithAddress.create(managedSigner);
-}
 
 export class DeploymentManager {
   network: string;
@@ -52,6 +52,7 @@ export class DeploymentManager {
   contractsCache: ContractMap | null;
   _signers: SignerWithAddress[];
   bridgedDeploymentManagers: Map<string, DeploymentManager> = new Map();
+  private transactionJournal?: TransactionJournal;
 
   constructor(
     network: string,
@@ -95,7 +96,7 @@ export class DeploymentManager {
       return this._signers;
     }
     const signers = await this.hre.ethers.getSigners();
-    this._signers = await Promise.all(signers.map(getManagedSigner));
+    this._signers = signers.map(serializeSignerSends);
     return this._signers;
   }
 
@@ -105,31 +106,38 @@ export class DeploymentManager {
       return (await this.getSigners())[0];
     }
 
-    // address given, first try to find the managed signer for it
+    // address given, first try to find the signer for it
     const signers = await this.getSigners(); // ensure loaded
     const signer = signers.find(s => s.address.toLowerCase() === address.toLowerCase());
     if (signer) {
       return signer;
     }
 
-    // otherwise create a new managed signer for the given address
-    const newSigner = await getManagedSigner(await this.hre.ethers.getSigner(address));
+    // otherwise create a new signer for the given address
+    const newSigner = serializeSignerSends(await this.hre.ethers.getSigner(address));
     signers.push(newSigner);
     return newSigner;
   }
 
-  async resetSignersPendingCounts() {
-    // nonce manager never clears the _deltaCount, so we add a helper to force it
-    await Promise.all(this._signers.map(s => s['_signer']._reset()));
+  private getTransactionJournal(): TransactionJournal {
+    this.transactionJournal ??= this.config.transactionJournal ?? (
+      this.cache.writeCacheToDisk && 'url' in this.hre.network.config
+        ? deploymentTransactionJournal(path.resolve(this.cache.deploymentDir, '..', 'cache', 'transaction-attempts'))
+        : memoryTransactionJournal()
+    );
+    return this.transactionJournal;
   }
 
-  private async deployOpts(): Promise<DeployOpts> {
+  private async deployOpts(operation?: string): Promise<DeployOpts> {
     return {
       network: this.network,
       verificationStrategy: this.config.verificationStrategy,
       cache: this.cache,
       connect: await this.getSigner(),
-      trace: this.tracer()
+      trace: this.tracer(),
+      ...(operation ? {
+        transaction: { journal: this.getTransactionJournal(), label: JSON.stringify([this.network, this.deployment, operation]) },
+      } : {}),
     };
   }
 
@@ -147,9 +155,9 @@ export class DeploymentManager {
   async idempotent<T>(
     condition: () => Promise<any>,
     action: () => Promise<T>,
-    retries?: number): Promise<T> {
+    _retries?: number): Promise<T | undefined> {
     if (await condition()) {
-      return this.retry(action, retries);
+      return action();
     }
   }
 
@@ -179,10 +187,11 @@ export class DeploymentManager {
     force?: boolean,
     retries?: number
   ): Promise<C> {
-    const maybeExisting: C = await this.contract(alias);
+    const maybeExisting = await this.contract<C>(alias);
     if (!maybeExisting || maybeExisting.address == constants.AddressZero || force) {
       const buildFile = await this.import(address, fromNetwork);
-      const contract: C = await this._deployBuild(buildFile, deployArgs, retries);
+      const operation = JSON.stringify(['alias', alias, maybeExisting?.address ?? constants.AddressZero]);
+      const contract: C = await this._deployBuild(buildFile, deployArgs, retries, operation);
       await this.putAlias(alias, contract);
       return contract;
     }
@@ -197,9 +206,10 @@ export class DeploymentManager {
     force?: boolean,
     retries?: number,
   ): Promise<C> {
-    const maybeExisting: C = await this.contract(alias);
+    const maybeExisting = await this.contract<C>(alias);
     if (!maybeExisting || force) {
-      const contract: C = await this._deploy(contractFile, deployArgs, retries);
+      const operation = JSON.stringify(['alias', alias, maybeExisting?.address ?? constants.AddressZero]);
+      const contract: C = await this._deploy(contractFile, deployArgs, retries, operation);
       await this.putAlias(alias, contract);
       return contract;
     }
@@ -216,7 +226,7 @@ export class DeploymentManager {
     if (!maybeExisting || artifact) {
       const trace = this.tracer();
       const contracts = await Promise.all(
-        [].concat(addresses).map(async (address) => {
+        (Array.isArray(addresses) ? addresses : [addresses]).map(async (address) => {
           let buildFile;
           if (artifact !== undefined) {
             buildFile = await readContract(this.cache, this.hre, artifact, network, address, !this.cache || (artifact.length > 0));
@@ -253,7 +263,9 @@ export class DeploymentManager {
   }
 
   /* Deploys a contract from Hardhat artifacts */
-  async _deploy<C extends Contract>(contractFile: string, deployArgs: any[], retries?: number): Promise<C> {
+  async _deploy<C extends Contract>(
+    contractFile: string, deployArgs: any[], _retries?: number, operation = JSON.stringify(['artifact', contractFile])
+  ): Promise<C> {
     if(this.config.saveBytecode) {
       const contractFileName = contractFile.split('/').reverse()[0].split('.')[0];
       const artifact = this.hre.artifacts.readArtifactSync(contractFileName);
@@ -267,18 +279,7 @@ export class DeploymentManager {
 
       this.stashBytecode(bytecodeWithArgs);
     }
-    const contract = await this.retry(
-      async () => {
-        const signer = await this.getSigner();
-
-        // check tx in pending state
-        const pendingTx = await signer.provider.getTransactionCount(signer.address, 'pending');
-        console.log(`Pending transactions for ${contractFile} deployment: ${pendingTx}`);
-
-        return deploy(contractFile, deployArgs, this.hre, await this.deployOpts());
-      },
-      retries
-    );
+    const contract = await deploy<C>(contractFile, deployArgs, this.hre, await this.deployOpts(operation));
     this.counter++;
     return contract;
   }
@@ -357,13 +358,53 @@ export class DeploymentManager {
   }
 
   /* Deploys a contract from a build file, e.g. an one imported contract */
-  async _deployBuild<C extends Contract>(buildFile: BuildFile, deployArgs: any[], retries?: number): Promise<C> {
-    const contract = await this.retry(
-      async () => deployBuild(buildFile, deployArgs, this.hre, await this.deployOpts()),
-      retries
-    );
+  async _deployBuild<C extends Contract>(
+    buildFile: BuildFile, deployArgs: any[], _retries?: number, operation = JSON.stringify(['build', buildFile.contract])
+  ): Promise<C> {
+    const contract = await deployBuild<C>(buildFile, deployArgs, this.hre, await this.deployOpts(operation));
     this.counter++;
     return contract;
+  }
+
+  async propose(actions: ProposalAction[], description: string, fromBlock?: number): Promise<ContractTransaction> {
+    const { proposal } = await import('../../src/deploy');
+    const governor = await this.getContractOrThrow('governor');
+    const signer = await this.getSigner();
+    const descriptionHash = utils.id(description);
+    const label = JSON.stringify(['proposal', governor.address.toLowerCase(), descriptionHash]);
+    const submitter = await journaledSigner(signer, this.getTransactionJournal(), label, {
+      async findExisting(provider, sender) {
+        const head = await withRetry(() => provider.getBlockNumber());
+        const start = fromBlock ?? Math.max(0, head - 9999);
+        if (!Number.isSafeInteger(start) || start < 0 || start > head) throw new Error('Invalid proposal search start block');
+
+        let hash: string | undefined;
+        const topics = [governor.interface.getEventTopic('ProposalCreated')];
+        for (let from = start; from <= head; from += 2000) {
+          const logs = await withRetry(() => provider.getLogs({
+            address: governor.address, topics, fromBlock: from, toBlock: Math.min(from + 1999, head),
+          }));
+          for (const log of logs) {
+            const event = governor.interface.parseLog(log).args;
+            if (event.proposer.toLowerCase() !== sender || utils.id(event.description) !== descriptionHash) continue;
+            if (hash) throw new Error('Multiple proposals match the proposer and description. Review before retrying.');
+            hash = log.transactionHash;
+          }
+        }
+        if (!hash) return undefined;
+        const transactionHash = hash;
+        const tx = await withRetry(() => provider.getTransaction(transactionHash));
+        if (!tx) throw new Error(`Matching proposal transaction ${hash} is unavailable. Review before retrying.`);
+        return tx;
+      },
+    });
+    const [targets, values, calldatas] = await proposal(actions, description, this.config.saveBytecode ?? false);
+    const connected = governor.connect(submitter);
+    const propose = 'propose(address[],uint256[],bytes[],string)';
+    if (connected.interface.functions[propose]) return connected[propose](targets, values, calldatas, description);
+
+    const legacyPropose = 'propose(address[],uint256[],string[],bytes[],string)';
+    return connected[legacyPropose](targets, values, targets.map(() => ''), calldatas, description);
   }
 
   /* Deploys missing contracts from the deployment, using the user-space deploy.ts script */
@@ -439,7 +480,7 @@ export class DeploymentManager {
           trace(`Loaded ${alias} @ ${address} from cache`);
         }
       } catch (e) {
-        console.warn(`Failed to load contract ${alias} @ ${address} from cache:`, e.message);
+        console.warn(`Failed to load contract ${alias} @ ${address} from cache:`, e instanceof Error ? e.message : e);
       }
     }
     
@@ -458,10 +499,9 @@ export class DeploymentManager {
       this.network,
       this.deployment
     );
-    const roots = new Map([
-      ...await getRoots(this.cache),
-      ...Object.entries(deployed).map(([a, c]): [Alias, Address] => [a, c.address])
-    ]);
+    const deployedRoots = new Map(Object.entries(deployed).map(([alias, contract]) => [alias, contract.address]));
+    const roots = new Map([...await getRoots(this.cache, true), ...deployedRoots]);
+    const beforeCrawl = await getAliases(this.cache, true);
     const crawl = await spider(
       this.cache,
       this.network,
@@ -470,8 +510,8 @@ export class DeploymentManager {
       roots,
       this.tracer()
     );
-    await putRoots(this.cache, roots);
-    await storeAliases(this.cache, crawl.aliases);
+    await mergeRoots(this.cache, deployedRoots);
+    await storeAliases(this.cache, crawl.aliases, beforeCrawl);
     this.contractsCache = crawl.contracts;
     return crawl;
   }
@@ -486,11 +526,11 @@ export class DeploymentManager {
   /* Stores a new alias, which can then be referenced via `deploymentManager.contract()` */
   async putAlias(alias: Alias, contract: Contract) {
     await putAlias(this.cache, alias, contract.address);
-    this.contractsCache.set(alias, contract);
+    this.contractsCache?.set(alias, contract);
   }
 
   /* Read an alias from another deployment */
-  async readAlias(network: string, deployment: string, alias: Alias): Promise<Address> {
+  async readAlias(network: string, deployment: string, alias: Alias): Promise<Address | undefined> {
     const aliases = await getAliases(this.cache.asDeployment(network, deployment));
     return aliases.get(alias);
   }
@@ -510,7 +550,7 @@ export class DeploymentManager {
   async contracts(): Promise<ContractMap> {
     if (this.contractsCache === null) {
       // TODO: do we need to clear the contracts cache anywhere?
-      await this.spider();
+      return (await this.spider()).contracts;
     }
     return this.contractsCache;
   }
@@ -571,35 +611,20 @@ export class DeploymentManager {
   }
 
   /* Reads artifact from a migration, e.g. `deployments/<network>/<deployment>/artifacts/1644385406_my_new_migration.json` */
-  async readArtifact<A>(migration: Migration<A>): Promise<A> {
+  async readArtifact<A>(migration: Migration<A>): Promise<A | undefined> {
     return this.cache.readCache(getArtifactSpec(migration));
   }
 
   /* Reads the deployment configuration */
   async readConfig<Config>(): Promise<Config> {
-    return this.cache.readCache({ rel: 'configuration.json' });
+    const config = await this.cache.readCache<Config>({ rel: 'configuration.json' });
+    if (config === undefined) throw new Error(`Missing configuration.json for ${this.network}/${this.deployment}`);
+    return config;
   }
 
-  /**
-   * Call an async function with a given amount of retries
-   * @param fn an async function that takes a signer as an argument. The function takes a signer
-   * because a new instance of a signer needs to be used on each retry
-   * @param retries the number of times to retry the function. Default is 7 retries
-   * @param timeLimit time limit before timeout in milliseconds
-   * @param wait time to wait between tries in milliseconds
-   */
-  async retry(fn: () => Promise<any>, retries: number = 7, timeLimit?: number, wait: number = 500) {
-    try {
-      return await asyncCallWithTimeout(fn(), timeLimit);
-    } catch (e) {
-      if (retries === 0) throw e;
-
-      console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-      await this.resetSignersPendingCounts();
-
-      await new Promise(ok => setTimeout(ok, wait));
-      return this.retry(fn, retries - 1, timeLimit, wait * 2);
-    }
+  /** @deprecated Compatibility for historical migrations. Runs the callback once. */
+  async retry<T>(fn: () => Promise<T>, _retries?: number, _timeLimit?: number, _wait?: number): Promise<T> {
+    return fn();
   }
 
   tracer(): TraceFn {
@@ -609,7 +634,8 @@ export class DeploymentManager {
       } else {
         return first.wait().then(async (tx) => {
           const cost = Number(txCost(tx) / (10n ** 12n)) / 1e6;
-          const logs = tx.events.map(e => `${e.event ?? 'unknown'}(${e.args ?? '?'})`).join(' ');
+          const events: Event[] = 'events' in tx && Array.isArray(tx.events) ? tx.events : [];
+          const logs = events.map(e => `${e.event ?? 'unknown'}(${e.args ?? '?'})`).join(' ');
           const info = `@ ${tx.transactionHash}[${tx.transactionIndex}]`;
           const desc = `${info} in blockNumber: ${tx.blockNumber} emits: ${logs}`;
           debug(`[${this.network}] {${cost} Ξ}`, ...rest, desc);
@@ -621,7 +647,7 @@ export class DeploymentManager {
   }
 
   diffDelta(delta: DeploymentDelta): string {
-    const withoutContracts = ({ contracts: _, ...rest }) => rest;
+    const withoutContracts = ({ contracts: _, ...rest }: Spider) => rest;
     const new_ = { ...delta.new, spider: withoutContracts(delta.new.spider) };
     const old_ = { ...delta.old, spider: withoutContracts(delta.old.spider) };
     return diff(new_, old_, {
@@ -629,13 +655,14 @@ export class DeploymentManager {
       aIndicator: '+',
       bAnnotation: 'Old addresses',
       bIndicator: '-',
-    });
+    }) ?? '';
   }
 
   fork(): DeploymentManager {
     const copy = new DeploymentManager(this.network, this.deployment, this.hre, this.config);
     copy.cache.loadMemory(this.cache.cache);
     copy.contractsCache = new Map(this.contractsCache);
+    copy.transactionJournal = (this.transactionJournal ?? this.config.transactionJournal)?.fork();
     return copy;
   }
 }

@@ -19,6 +19,7 @@ import { ContractMap } from './ContractMap';
 import { Roots } from './Roots';
 import { asArray, debug, getEthersContract, mergeContracts } from './Utils';
 import { fetchAndCacheContract, readContract } from './Import';
+import { withRetry } from './Retry';
 
 export interface Spider {
   roots: Roots;
@@ -71,7 +72,7 @@ async function discoverNodes(
 }
 
 async function isContract(hre: HRE, address: string) {
-  return await hre.ethers.provider.getCode(address) !== '0x';
+  return await withRetry(() => hre.ethers.provider.getCode(address)) !== '0x';
 }
 
 async function localBuild(cache: Cache, hre: HRE, artifact: string, network: string, address: Address): Promise<Build> {

@@ -115,7 +115,7 @@ Ordered by how central each file is, not alphabetically.
 | `MigrationTemplate.ts`                         | Template used by `gen:migration`.                                                                                       |
 | **Infrastructure**                             |                                                                                                                         |
 | `Cache.ts`                                     | Two-level (memory + disk) key/value store rooted at `deployments/`. Handles every file path the plugin touches.         |
-| `NonceManager.ts`                              | ethers `NonceManager` subclass: adds EIP-712 signing and resets the nonce on a failed send.                             |
+| `Signer.ts` | Queues sends per signer and reads the pending nonce from the provider. |
 | `Utils.ts`                                     | ABI merging, build-file helpers, timeouts, `debug` logging, tx cost.                                                    |
 | `DiffState.ts`                                 | Snapshot and diff a Comet's configuration between two blocks.                                                           |
 | **Types, exports, tests**                      |                                                                                                                         |
@@ -143,7 +143,7 @@ Ordered by how central each file is, not alphabetically.
 | `Migration.ts`         | `Migration` class, `migration()` constructor, loading migration files.                                                  |
 | `MigrationTemplate.ts` | Template used by `gen:migration`.                                                                                       |
 | `Enacted.ts`           | Rewrites a migration file to add `enacted() { return true }` after it has been executed.                                |
-| `NonceManager.ts`      | ethers `NonceManager` subclass: adds EIP-712 signing and resets the nonce on a failed send.                             |
+| `Signer.ts` | Queues sends per signer and reads the pending nonce from the provider. |
 | `DiffState.ts`         | Snapshot and diff a Comet's configuration between two blocks.                                                           |
 | `Utils.ts`             | ABI merging, build-file helpers, timeouts, `debug` logging, tx cost.                                                    |
 | `Types.ts`             | Shared types (`BuildFile`, `Alias`, `Address`, `TraceFn`, …).                                                           |
@@ -364,7 +364,7 @@ Two verification paths (`Verify.ts`):
 - `via: 'artifacts'` → Hardhat's `verify:verify` task.
 - `via: 'buildfile'` → `ManualVerify.ts`, which submits the stored compiler metadata directly to the explorer API.
 
-"Already verified" counts as success; "does not have bytecode" waits 5s and retries (up to 10 times). Other failures are logged and swallowed unless `raise` is set.
+"Already verified" counts as success. Transient explorer errors and delayed bytecode propagation use bounded retries with backoff. Status polling is limited to two minutes per explorer submission. If the result is still unknown, the error includes the contract address and verification ID. Final failures are logged and return `false` unless `raise` is set.
 
 The `deploy` task always tries to verify `comet:implementation` too (it is deployed by a factory, so the DM never saw its deploy), unless `--no-verify-impl`.
 
@@ -427,7 +427,7 @@ npx hardhat migrate --network base --deployment usdc 1778758319_my_change --simu
 npx hardhat migrate --network base --deployment usdc 1778758319_my_change --enact              # real
 ```
 
-Flags: `--prepare` (default when `--enact` is absent), `--enact`, `--overwrite` (replace an existing artifact), `--impersonate <addr>` (simulate only: proposer), `--no-enacted` (don't rewrite the file), `--tenderly` / `--tenderly-vnet` (execute the proposal on Tenderly). `deploy_and_migrate` chains the deploy task and a migration in one run.
+Flags: `--prepare` (default when `--enact` is absent), `--enact`, `--overwrite` (replace an existing artifact), `--impersonate <addr>` (simulate only: proposer), `--no-enacted` (don't rewrite the file), `--tenderly` / `--tenderly-vnet` (execute the proposal on Tenderly, requires `--simulate`). `deploy_and_migrate` chains the deploy task and a migration in one run.
 
 What the task does:
 
@@ -448,8 +448,12 @@ What the task does:
 
 ## 11. Step 9 - Signers, nonces, retries and logging
 
-- **Signers**: `dm.getSigner(address?)` / `dm.getSigners()` return signers wrapped in `ExtendedNonceManager`, so parallel txs get correct nonces and EIP-712 signing works. Asking for an unknown address creates a new managed signer (works for impersonated accounts on forks). Tasks and scenarios `unshift` an impersonated proposer into `dm._signers` to make it the default.
-- **Retries**: `dm.retry(fn, retries = 7, timeLimit = 2 min, wait = 500ms)` - each attempt is time-boxed, waits double, and nonce managers are reset between attempts (`resetSignersPendingCounts`).
+- **Signers**: Hardhat signers keep their EIP-712 signing support. Sends from the same address on a provider run in order, and each send without an explicit nonce reads the current pending nonce. After a fork snapshot is reverted, the next send uses the restored chain state.
+- **Existing migrations**: `dm.retry(fn)` runs the callback once and returns its original error. Use `govDm.propose` for new proposals that need transaction recovery.
+- **Read retries**: `Retry.ts` provides bounded backoff for explorer and RPC reads. Each contract import shares one retry budget across its source and creation-code requests.
+- **Transaction recovery**: artifact deploys, clones and `govDm.propose` record the send attempt before broadcasting. Rerun with the same signer and inputs to recover an interrupted operation. For deploys, keep the same deployment and alias. A forced redeploy is keyed by the previous alias address. If an attempt is unresolved, check the sender, nonce and transaction history before retrying.
+- **Transaction journal**: GitHub Actions writes `transaction-attempts/` to the branch set by the repository variable `DEPLOYMENT_JOURNAL_REF` (for example, `deployment-journals`). To share that journal with CI, configure `DEPLOYMENT_JOURNAL_REPOSITORY`, `DEPLOYMENT_JOURNAL_REF`, and `DEPLOYMENT_JOURNAL_TOKEN` locally. Local live runs without those settings write to `cache/transaction-attempts`. Hardhat forks use an in-memory journal.
+- **Proposal lookup**: when there is no saved attempt, `govDm.propose` checks the latest 10,000 blocks for the same governor, proposer and description, then checks the transaction payload. Pass a known lower block as the optional third argument when checking older history. Conflicting payloads or multiple matches stop for review.
 - **Logging**: `dm.tracer()` returns a trace function. Strings are printed only with `DEBUG=1`, prefixed with the network. Passing a tx response waits for it, logs cost and emitted events, and adds to `dm.spent`.
 - **Tenderly helpers**: `stashRelayMessage` (used by `scenario/utils/relay*Message.ts`) and `stashBytecode` (when `saveBytecode` is on) write to the repo-level `cache/` folder for Tenderly simulations. `cleanCache()` deletes them.
 
@@ -539,11 +543,8 @@ const comet = await dm.getContractOrThrow('comet');
 ## 15. Known quirks
 
 - `contracts()` **spiders implicitly** on first use; unexpected explorer/RPC traffic usually comes from here.
-- **Spider rewrites** `roots.json` on every run. With `deployed` contracts passed in, they are added permanently (that is how deploys record new roots). Don't commit an accidental change.
+- **Spider merges** deployed roots and discovered aliases into the deployment cache. Disk-backed updates coordinate processes that share the same checkout.
 - **Aliases are unique, addresses are not** - the same contract under two aliases is crawled twice.
-- `loadMigrations` **calls** `enacted(undefined, undefined)` and drops enacted migrations. An `enacted` that uses its DM arguments will crash there, and `migrate` on an enacted migration reports "Unknown migration".
-- `deploy` **task swallows deploy-script errors** (logs `Failed to deploy with error`) and continues to verification; the process still exits successfully.
-- `Deploy.ts` **module-level** `retry` **uses** `this.resetSignersPendingCounts()`, but `this` is undefined there, so the retry path throws a `TypeError` instead of retrying. It only wraps verification bookkeeping, which rarely throws, so it is latent.
 - `raiseOnVerificationFailure` **is never set** by the DM, so verification failures are always logged and ignored.
 - **Retry defaults differ**: DM imports use 4 retries / 5s; direct `Import.ts` calls default to 7 / 10s.
 - `spider --clean` runs `rm deployments/*/*/aliases.json`, which errors if no file matches, and wipes the build-file cache.
@@ -559,12 +560,6 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 
 ### `DeploymentManager.ts`
 
-**Module level**
-
-| Function | What it does |
-| --- | --- |
-| `getManagedSigner(signer)` *(internal)* | Wraps a raw ethers signer in `ExtendedNonceManager` and turns it into a `SignerWithAddress`, so every DM signer tracks its own nonces. |
-
 **Setup and signers**
 
 | Method | What it does |
@@ -573,7 +568,6 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `addBridgedDeploymentManager(network, deployment, hre?)` | Returns a DM for another market, created once and cached under `network:deployment`. The new DM loads its existing cache and then spiders. Throws if the market is on another network and no `hre` is given. |
 | `getSigners()` | Returns all Hardhat signers wrapped as managed signers. Built once and reused. |
 | `getSigner(address?)` | No address: the first managed signer. With an address: the matching managed signer, or a new one created through `hre.ethers.getSigner(address)` and added to the list (works for impersonated accounts on forks). |
-| `resetSignersPendingCounts()` | Resyncs every signer's nonce from the chain. Called between retries. |
 | `deployOpts()` *(private)* | Builds the `DeployOpts` passed to `Deploy.ts`: network, verification strategy, cache, default signer, tracer. |
 | `importRetries()` / `importRetryDelay()` *(private)* | Explorer import retry count (default 4) and first delay (default 5s), taken from config. |
 
@@ -637,7 +631,7 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | Method | What it does |
 | --- | --- |
 | `shouldWriteCacheToDisk(flag)` | Turns disk writes on or off for both the DM config and its cache. |
-| `retry(fn, retries = 7, timeLimit?, wait = 500)` | Runs `fn` with a time limit (2 min by default). On failure it logs, resets nonces, waits, doubles the wait and tries again until retries run out. |
+| `retry(fn, retries?, timeLimit?, wait?)` | Runs the historical migration callback once. The additional arguments are accepted for compatibility. |
 | `tracer()` | Returns a trace function. A string is logged (only with `DEBUG` set) with the network prefix. A tx response is awaited, its cost and events are logged, and the cost is added to `spent`. |
 | `fork()` | Returns a copy of this DM with a copy of its in-memory cache and contract map. |
 
@@ -685,13 +679,12 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `deployFromBuildFile(buildFile, args, hre, opts)` *(internal)* | Creates a contract factory from a build file's ABI and bytecode, then calls `doDeploy`. |
 | `maybeStoreCache(opts, contract, buildFile)` *(internal)* | Stores the build file if a cache was given. |
 | `getBuildFileFromArtifacts(contractFile, contractFileName)` *(internal)* | Finds the compiler output for a contract through its `.dbg.json` file in `artifacts/contracts/`. |
-| `retry(fn, retries?, timeLimit?, wait?)` *(internal)* | Retries the verification step. Its failure path calls `this.resetSignersPendingCounts()`, which fails because `this` is undefined here (see Known quirks). |
 
 ### `Verify.ts`, `ManualVerify.ts`, `VerifyArgs.ts`
 
 | Function | What it does |
 | --- | --- |
-| `verifyContract(args, hre, raise = false, retries = 10)` | Verifies a contract through Hardhat's `verify:verify` (`via: 'artifacts'`) or `manualVerifyContract` (`via: 'buildfile'`). "Already verified" counts as success; "does not have bytecode" waits 5s and retries. Other errors are thrown only if `raise`. Returns whether it succeeded. |
+| `verifyContract(args, hre, raise = false, retries = 10)` | Verifies a contract through Hardhat's `verify:verify` (`via: 'artifacts'`) or `manualVerifyContract` (`via: 'buildfile'`). Retries transient explorer errors and delayed bytecode propagation. "Already verified" counts as success. Final errors are thrown only if `raise`. |
 | `manualVerifyContract(contract, buildFile, args, hre)` | Submits the stored compiler metadata and encoded constructor args straight to the explorer API, then checks the result. Removes `compilationTarget` and caps optimizer runs at 1,000,000 first. Writes the request to disk when `DEBUG_VERIFY` is set. |
 | `getVerifyArgs(cache)` / `storeVerifyArgs(cache, map)` | Read / write the lazy-verification queue `verify/args.json`. |
 | `putVerifyArgs(cache, address, args)` / `deleteVerifyArgs(cache, address)` | Add / remove one queue entry. |
@@ -702,7 +695,7 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | --- | --- |
 | `migration(name, actions)` | Creates a `Migration`. Every migration file default-exports one. |
 | `loadMigration(path)` | Imports a file and checks its default export is a `Migration`. |
-| `loadMigrations(paths)` | Loads several migrations, skipping any whose `enacted()` returns true (called with no DM arguments). |
+| `loadMigrations(paths, managers?)` | Loads migrations. When given both deployment managers, skips migrations whose `enacted(dm, govDm)` returns true. |
 | `getArtifactSpec(migration)` | Cache path of a migration's artifact: `artifacts/<name>.json`. |
 | `generateMigration(cache, name, timestamp?)` | Writes a new migration file from the template; throws if the file already exists. Returns the file name. |
 | `migrationTemplate({ timestamp, name })` | The source text of a new, empty migration. |
@@ -741,13 +734,11 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `getDisk` / `putDisk` *(private)* | Read / write a file. Writes go to a temp file that is then renamed, so parallel processes never read a half-written file. |
 | `compose`, `deepClone`, `parseJson` *(internal)* | Chain two functions; deep-copy nested maps; parse JSON, returning `undefined` with a warning if it's invalid. |
 
-### `NonceManager.ts`
+### `Signer.ts`
 
-| Method | What it does |
+| Function | What it does |
 | --- | --- |
-| `ExtendedNonceManager._reset()` | Sets the local nonce back to the chain's transaction count. |
-| `ExtendedNonceManager._signTypedData(domain, types, value)` | EIP-712 signing through `eth_signTypedData_v4`, which ethers' `NonceManager` doesn't provide. |
-| `ExtendedNonceManager.sendTransaction(tx)` | Sends as usual; on failure resets the nonce before re-throwing. |
+| `serializeSignerSends(signer)` | Queues sends by provider and address while preserving the original Hardhat signer. |
 
 ### `DiffState.ts`
 
@@ -773,7 +764,6 @@ Every function in the plugin, file by file. "internal" means it is not exported 
 | `mapValues(obj, fn)` | Applies `fn` to every value of an object. |
 | `asArray(v)` | Wraps a single value in an array; `undefined` becomes `[]`. |
 | `txCost(receipt)` | Gas used × effective gas price, in wei. |
-| `asyncCallWithTimeout(promise, timeLimit = 2 min)` | Rejects with "Async call timeout limit reached" if the promise takes too long. |
 
 ### Types-only files
 

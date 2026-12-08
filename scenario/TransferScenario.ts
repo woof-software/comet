@@ -545,9 +545,6 @@ scenario(
   {},
   async ({ comet, actors }, context, world) => {
     const { albert, betty } = actors;
-    // The actors' signers belong to this deployment manager. World._revert swaps in a fork that does not
-    // hold them, so their nonce counts have to be reset through this reference.
-    const dm = world.deploymentManager;
 
     const baseToken = context.getAssetByAddress(await comet.baseToken());
     const baseScale = (await comet.baseScale()).toBigInt();
@@ -602,8 +599,6 @@ scenario(
       // Drop albert's position so its collateral cannot back the next asset's borrow.
       // Hardhat deletes a snapshot once it is reverted to, so a fresh one is taken for the next asset.
       snapshot = await world._revertAndSnapshot(snapshot);
-      // The revert does not rewind the pending nonce counts the signers keep, so reset them
-      await dm.resetSignersPendingCounts();
       checkedAssets++;
     }
     expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);

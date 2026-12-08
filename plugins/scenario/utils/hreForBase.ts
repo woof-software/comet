@@ -10,6 +10,7 @@ import { ForkSpec } from '../World';
 import { HttpNetworkConfig, HttpNetworkUserConfig } from 'hardhat/types';
 import { EthereumProvider } from 'hardhat/types/provider';
 import { networkConfigs } from '../../../hardhat.config';
+import { withRetry, withTimeout } from '../../deployment_manager/Retry';
 
 /*
 mimics https://github.com/nomiclabs/hardhat/blob/master/packages/hardhat-core/src/internal/lib/hardhat-lib.ts
@@ -91,29 +92,11 @@ export function migrationStarted() {
 }
 
 async function getBlockNumberWithRetry(provider: ethers.providers.JsonRpcProvider): Promise<number> {
-  const maxAttempts = 5;
-  const retryDelayMs = 5000;
-  const requestTimeoutMs = 10000;
-  
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await Promise.race([
-        provider.getBlockNumber(),
-        new Promise<number>((_, reject) =>
-          setTimeout(() => reject(new Error(`Timed out fetching block number after ${requestTimeoutMs / 1000}s`)), requestTimeoutMs)
-        ),
-      ]);
-    } catch (error) {
-      if (attempt === maxAttempts) {
-        throw error;
-      }
-
-      console.warn(`Failed to fetch block number (attempt ${attempt}/${maxAttempts}). Retrying in ${retryDelayMs / 1000}s...`);
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-    }
-  }
-
-  throw new Error('Failed to fetch block number after retries.');
+  return withRetry(() => withTimeout(() => provider.getBlockNumber(), 10_000), {
+    retries: 4,
+    baseDelayMs: 5000,
+    onRetry: (_error, delay) => console.warn(`Failed to fetch block number. Retrying in ${delay}ms...`),
+  });
 }
 
 export async function forkedHreForBase(base: ForkSpec): Promise<HardhatRuntimeEnvironment> {
@@ -130,18 +113,17 @@ export async function forkedHreForBase(base: ForkSpec): Promise<HardhatRuntimeEn
 
   const providerUrl = activeMigration ? networkConfigs.find(c => c.network === base.network)?.url : baseNetwork.url;
   const provider = new ethers.providers.JsonRpcProvider(providerUrl);
+  const rollback = getBlockRollback(base);
+  const latestBlock = providerUrl ? await getBlockNumberWithRetry(provider) : undefined;
 
-  if (providerUrl) {
+  if (latestBlock !== undefined) {
     console.log(`Forking from network: ${base.network}`);
-    console.log(`At block number: ${await getBlockNumberWithRetry(provider) - (getBlockRollback(base) || 0)}`);
+    console.log(`At block number: ${latestBlock - rollback}`);
+    if (!base.blockNumber) base.blockNumber = latestBlock - rollback;
   }
 
-  // noNetwork otherwise
-  if (!base.blockNumber && providerUrl && getBlockRollback(base) !== undefined)
-    base.blockNumber = await getBlockNumberWithRetry(provider) - getBlockRollback(base); // arbitrary number of blocks to go back
-
   if (getBlockRollback(base) === 0) 
-    base.blockNumber = (await getBlockNumberWithRetry(provider)) - 1;
+    base.blockNumber = (latestBlock ?? await getBlockNumberWithRetry(provider)) - 1;
 
   if (!baseNetwork) 
     throw new Error(`cannot find network config for network: ${base.network}`);

@@ -1,4 +1,5 @@
 import { DeploymentManager } from '../../plugins/deployment_manager';
+import { withRetry, withTimeout } from '../../plugins/deployment_manager/Retry';
 import { impersonateAddress } from '../../plugins/scenario/utils';
 import { setNextBaseFeeToZero, setNextBlockTimestamp } from './hreUtils';
 import { BigNumber, ethers, utils } from 'ethers';
@@ -214,15 +215,15 @@ export async function simulateL2ToL1TokenBridging(
   // Parse recent ProposalCreated events to find actions that bridge tokens from L2 to L1
   // ProposalCreated(address indexed rootMessageSender, uint256 id, address[] targets, uint256[] values, string[] signatures, bytes[] calldatas, uint256 eta)
   console.log('Fetching recent ProposalCreated events from BridgeReceiver...');
-  const latestBlockNumber = await bridgeDeploymentManager.hre.ethers.provider.getBlockNumber();
-  const proposalCreatedEvents = await bridgeDeploymentManager.retry(() =>
-    bridgeDeploymentManager.hre.ethers.provider.getLogs({
-      fromBlock: l2StartingBlockNumber ?? latestBlockNumber - 1000,
-      toBlock: 'latest',
-      address: bridgeReceiver.address,
-      topics: [utils.id('ProposalCreated(address,uint256,address[],uint256[],string[],bytes[],uint256)')]
-    })
-  );
+  const provider = bridgeDeploymentManager.hre.ethers.provider;
+  const latestBlockNumber = await withRetry(() => withTimeout(() => provider.getBlockNumber(), 10_000));
+  const filter = {
+    fromBlock: l2StartingBlockNumber ?? latestBlockNumber - 1000,
+    toBlock: 'latest',
+    address: bridgeReceiver.address,
+    topics: [utils.id('ProposalCreated(address,uint256,address[],uint256[],string[],bytes[],uint256)')],
+  };
+  const proposalCreatedEvents = await withRetry(() => withTimeout(() => provider.getLogs(filter), 120_000));
 
   const bridgeERC20ToSignature = 'bridgeERC20To(address,address,address,uint256,uint32,bytes)';
 

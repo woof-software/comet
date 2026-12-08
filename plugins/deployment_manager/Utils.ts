@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import { HardhatRuntimeEnvironment as HRE } from 'hardhat/types';
-import { Contract } from 'ethers';
+import { Contract, providers } from 'ethers';
 import { ABI, BuildFile, ContractMetadata } from './Types';
 
 type InputOrOutput = {
@@ -88,7 +88,7 @@ export function getEthersContract<C extends Contract>(address: string, buildFile
 export function mergeABI(abi0: ABI, abi1: ABI): ABIEntry[] {
   const parsedABI0: ABIEntry[] = typeof abi0 === 'string' ? JSON.parse(abi0) : abi0;
   const parsedABI1: ABIEntry[] = typeof abi1 === 'string' ? JSON.parse(abi1) : abi1;
-  const entries = {};
+  const entries: Record<string, ABIEntry> = {};
   for (const abiEntry of parsedABI0.concat(parsedABI1)) {
     const { type, name, inputs } = abiEntry;
     const normalizedEntry = { type, name, inputs: inputs && inputs.map(i => ({ type: i.type })) };
@@ -112,7 +112,7 @@ export function mergeIntoProxyContract<C extends Contract>(contracts: Contract[]
   return mergeContracts(contracts.slice(-1)[0].address, contracts, hre);
 }
 
-export function objectToMap<V>(obj: object | { [k: string]: V }): Map<string, V> {
+export function objectToMap<V>(obj: object | { [k: string]: V } | undefined): Map<string, V> {
   if (obj === undefined) {
     return new Map();
   } else {
@@ -124,7 +124,7 @@ export function objectFromMap<V>(map: Map<string, V>): { [k: string]: V } {
   return Object.fromEntries(map.entries());
 }
 
-export function mapValues<V, W>(o: { string: V }, f: (V) => W): { [k: string]: W } {
+export function mapValues<V, W>(o: Record<string, V>, f: (value: V) => W): Record<string, W> {
   return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]));
 }
 
@@ -140,27 +140,8 @@ export function asArray<A>(v: A | A[]): A[] {
   }
 }
 
-export function txCost({ cumulativeGasUsed, effectiveGasPrice }): bigint {
+export function txCost(
+  { cumulativeGasUsed, effectiveGasPrice }: Pick<providers.TransactionReceipt, 'cumulativeGasUsed' | 'effectiveGasPrice'>
+): bigint {
   return cumulativeGasUsed.mul(effectiveGasPrice).toBigInt();
-}
-
-/**
- * Call an async function with a maximum time limit (in milliseconds) for the timeout
- * @param asyncPromise an async promise to resolve
- * @param timeLimit time limit before timeout in milliseconds. Default is 2 min
- */
-export async function asyncCallWithTimeout(asyncPromise: Promise<any>, timeLimit: number = 120_000) {
-  let timeoutHandle;
-
-  const timeoutPromise = new Promise((_resolve, reject) => {
-    timeoutHandle = setTimeout(
-      () => reject(new Error('Async call timeout limit reached')),
-      timeLimit
-    );
-  });
-
-  return Promise.race([asyncPromise, timeoutPromise]).then(result => {
-    clearTimeout(timeoutHandle);
-    return result;
-  });
 }

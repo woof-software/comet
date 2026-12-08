@@ -17,7 +17,7 @@ export default migration('${timestamp}_${name}', {
   },
 
   enact: async (deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager, vars: Vars) => {
-    // No governance changes
+    // For a governance change, return govDeploymentManager.propose(actions, description).
   }
 });\n`;
 }
