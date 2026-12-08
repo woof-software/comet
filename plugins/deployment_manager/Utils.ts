@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import { HardhatRuntimeEnvironment as HRE } from 'hardhat/types';
-import { Contract } from 'ethers';
+import { Contract, providers } from 'ethers';
 import { ABI, BuildFile, ContractMetadata } from './Types';
 
 type InputOrOutput = {
@@ -78,9 +78,9 @@ export function getPrimaryContract(buildFile: BuildFile): [string, ContractMetad
   return [targetContract, contractMetadata];
 }
 
-export function getEthersContract<C extends Contract>(address: string, buildFile: BuildFile, hre: HRE): C {
+export function getEthersContract<TContract extends Contract>(address: string, buildFile: BuildFile, hre: HRE): TContract {
   const [_, metadata] = getPrimaryContract(buildFile);
-  return new hre.ethers.Contract(address, metadata.abi, hre.ethers.provider) as C;
+  return new hre.ethers.Contract(address, metadata.abi, hre.ethers.provider) as TContract;
 }
 
 // merge two ABIs, duplicate entries are removed
@@ -88,7 +88,7 @@ export function getEthersContract<C extends Contract>(address: string, buildFile
 export function mergeABI(abi0: ABI, abi1: ABI): ABIEntry[] {
   const parsedABI0: ABIEntry[] = typeof abi0 === 'string' ? JSON.parse(abi0) : abi0;
   const parsedABI1: ABIEntry[] = typeof abi1 === 'string' ? JSON.parse(abi1) : abi1;
-  const entries = {};
+  const entries: { [key: string]: ABIEntry } = {};
   for (const abiEntry of parsedABI0.concat(parsedABI1)) {
     const { type, name, inputs } = abiEntry;
     const normalizedEntry = { type, name, inputs: inputs && inputs.map(i => ({ type: i.type })) };
@@ -98,17 +98,17 @@ export function mergeABI(abi0: ABI, abi1: ABI): ABIEntry[] {
   return Object.values(entries);
 }
 
-export function mergeContracts<C extends Contract>(address: string, contracts: Contract[], hre: HRE): C {
+export function mergeContracts<TContract extends Contract>(address: string, contracts: Contract[], hre: HRE): TContract {
   return contracts.slice(1).reduce((merged, contract) => {
     return new hre.ethers.Contract(
       address,
       mergeABI(merged.interface.format('json'), contract.interface.format('json')),
       hre.ethers.provider
     );
-  }, new hre.ethers.Contract(address, contracts[0].interface, hre.ethers.provider)) as C;
+  }, new hre.ethers.Contract(address, contracts[0].interface, hre.ethers.provider)) as TContract;
 }
 
-export function mergeIntoProxyContract<C extends Contract>(contracts: Contract[], hre: HRE): C {
+export function mergeIntoProxyContract<TContract extends Contract>(contracts: Contract[], hre: HRE): TContract {
   return mergeContracts(contracts.slice(-1)[0].address, contracts, hre);
 }
 
@@ -124,7 +124,7 @@ export function objectFromMap<V>(map: Map<string, V>): { [k: string]: V } {
   return Object.fromEntries(map.entries());
 }
 
-export function mapValues<V, W>(o: { string: V }, f: (V) => W): { [k: string]: W } {
+export function mapValues<V, W>(o: { [k: string]: V }, f: (v: V) => W): { [k: string]: W } {
   return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]));
 }
 
@@ -140,7 +140,7 @@ export function asArray<A>(v: A | A[]): A[] {
   }
 }
 
-export function txCost({ cumulativeGasUsed, effectiveGasPrice }): bigint {
+export function txCost({ cumulativeGasUsed, effectiveGasPrice }: providers.TransactionReceipt): bigint {
   return cumulativeGasUsed.mul(effectiveGasPrice).toBigInt();
 }
 
@@ -149,10 +149,10 @@ export function txCost({ cumulativeGasUsed, effectiveGasPrice }): bigint {
  * @param asyncPromise an async promise to resolve
  * @param timeLimit time limit before timeout in milliseconds. Default is 2 min
  */
-export async function asyncCallWithTimeout(asyncPromise: Promise<any>, timeLimit: number = 120_000) {
-  let timeoutHandle;
+export async function asyncCallWithTimeout<T>(asyncPromise: Promise<T>, timeLimit: number = 120_000): Promise<T> {
+  let timeoutHandle: NodeJS.Timeout;
 
-  const timeoutPromise = new Promise((_resolve, reject) => {
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timeoutHandle = setTimeout(
       () => reject(new Error('Async call timeout limit reached')),
       timeLimit

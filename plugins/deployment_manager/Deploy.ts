@@ -28,28 +28,27 @@ export interface DeployOpts {
  * @param timeLimit time limit before timeout in milliseconds
  * @param wait time to wait between tries in milliseconds
  */
-async function retry(fn: () => Promise<any>, retries: number = 7, timeLimit?: number, wait: number = 500) {
+async function retry(fn: () => Promise<void>, retries: number = 7, timeLimit?: number, wait: number = 500): Promise<void> {
   try {
     return await asyncCallWithTimeout(fn(), timeLimit);
   } catch (e) {
     if (retries === 0) throw e;
 
     console.warn(`Retrying with retries left: ${retries}, wait: ${wait}, error is: `, e);
-    await this.resetSignersPendingCounts();
 
     await new Promise(ok => setTimeout(ok, wait));
     return retry(fn, retries - 1, timeLimit, wait * 2);
   }
 }
 
-async function doDeploy<C extends Contract>(
+async function doDeploy<TContract extends Contract>(
   name: string,
   factory: ContractFactory,
   args: any[],
   opts: DeployOpts,
   src: string,
   gasPrice?: bigint
-): Promise<C> {
+): Promise<TContract> {
   const trace = opts.trace ?? debug;
   trace(`Deploying ${name} with args ${stringifyJson(args)} via ${src}`);
   const contract = await factory.deploy(...args, {
@@ -57,21 +56,21 @@ async function doDeploy<C extends Contract>(
   });
   await contract.deployed();
   trace(contract.deployTransaction, `Deployed ${name} @ ${contract.address}`);
-  return contract as C;
+  return contract as TContract;
 }
 
 // Deploys a contract given a build file (e.g. something imported or spidered)
-async function deployFromBuildFile<C extends Contract>(
+async function deployFromBuildFile<TContract extends Contract>(
   buildFile: BuildFile,
   deployArgs: any[],
   hre: HardhatRuntimeEnvironment,
   deployOpts: DeployOpts
-): Promise<C> {
+): Promise<TContract> {
   const [contractName, metadata] = getPrimaryContract(buildFile);
   const [ethersSigner] = await hre.ethers.getSigners();
   const signer = deployOpts.connect ?? ethersSigner;
   const factory = new hre.ethers.ContractFactory(metadata.abi, metadata.bin, signer);
-  return doDeploy(contractName, factory, deployArgs, deployOpts, 'build file');
+  return doDeploy<TContract>(contractName, factory, deployArgs, deployOpts, 'build file');
 }
 
 async function maybeStoreCache(deployOpts: DeployOpts, contract: Contract, buildFile: BuildFile) {
@@ -104,21 +103,21 @@ async function getBuildFileFromArtifacts(
 /**
  * Deploys a contract from hardhat artifacts
  */
-export async function deploy<C extends Contract>(
+export async function deploy<TContract extends Contract>(
   contractFile: string,
   deployArgs: any[],
   hre: HardhatRuntimeEnvironment,
   deployOpts: DeployOpts
-): Promise<C> {
+): Promise<TContract> {
   const contractFileName = contractFile.split('/').reverse()[0];
   const contractName = contractFileName.replace('.sol', '');
-  let factory = (await hre.ethers.getContractFactory(contractName));
+  let factory = await hre.ethers.getContractFactory(contractName);
   if (deployOpts.connect) {
     factory = factory.connect(deployOpts.connect);
   }
 
   const gasPrice = await hre.ethers.provider.getGasPrice();
-  const contract = await doDeploy(contractName, factory, deployArgs, deployOpts, 'artifact', gasPrice.toBigInt() * 12n / 10n);
+  const contract = await doDeploy<TContract>(contractName, factory, deployArgs, deployOpts, 'artifact', gasPrice.toBigInt() * 12n / 10n);
   const buildFile = await getBuildFileFromArtifacts(contractFile, contractFileName);
   if (!buildFile.contract) {
     // This is just to make it clear which contract was deployed, when reading the build file
@@ -147,19 +146,19 @@ export async function deploy<C extends Contract>(
 
   await maybeStoreCache(deployOpts, contract, buildFile);
 
-  return contract as C;
+  return contract;
 }
 
 /**
  * Deploy a new contract from a build file, e.g. something imported or crawled
  */
-export async function deployBuild<C extends Contract>(
+export async function deployBuild<TContract extends Contract>(
   buildFile: BuildFile,
   deployArgs: any[],
   hre: HardhatRuntimeEnvironment,
   deployOpts: DeployOpts
-): Promise<C> {
-  const contract: C = await deployFromBuildFile(buildFile, deployArgs, hre, deployOpts);
+): Promise<TContract> {
+  const contract = await deployFromBuildFile<TContract>(buildFile, deployArgs, hre, deployOpts);
   const verifyArgs: VerifyArgs = {
     via: 'buildfile',
     contract,

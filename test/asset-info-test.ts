@@ -1,10 +1,11 @@
-import { expect, exp, makeProtocol, ONE } from './helpers';
+import { AssetsOpts, expect, exp, makeProtocol, ONE, Protocol } from './helpers';
 import { ethers } from 'hardhat';
 import {
   SimplePriceFeed__factory,
   FaucetToken__factory,
   CometHarnessExtendedAssetList__factory
 } from '../build/types';
+import { AssetConfigStruct } from '../build/types/CometHarnessExtendedAssetList';
 
 describe('asset info', function () {
   it('initializes protocol', async () => {
@@ -40,8 +41,8 @@ describe('asset info', function () {
   });
 
   it('reverts if too many assets are passed', async () => {
-    let priceFeeds = {};
-    const assets = {
+    const priceFeeds: Protocol['priceFeeds'] = {};
+    const assets: AssetsOpts = {
       USDC: {},
       ASSET1: {},
       ASSET2: {},
@@ -79,7 +80,7 @@ describe('asset info', function () {
       priceFeeds[asset] = priceFeed;
     }
     const FaucetFactory = (await ethers.getContractFactory('FaucetToken')) as FaucetToken__factory;
-    const tokens = {};
+    const tokens: Protocol['tokens'] = {};
     for (const symbol in assets) {
       const config = assets[symbol];
       const decimals = config.decimals || 18;
@@ -111,7 +112,7 @@ describe('asset info', function () {
       baseMinForRewards: 0,
       baseBorrowMin: 0,
       targetReserves: 0,
-      assetConfigs: Object.entries(assets).reduce((acc, [symbol], _i) => {
+      assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol], _i) => {
         if (symbol != base) {
           acc.push({
             asset: tokens[symbol].address,

@@ -63,10 +63,10 @@ export class Cache {
       return [spec.toLowerCase()];
     } else if (Array.isArray(spec)) {
       return spec.map((s) => s.toLowerCase());
-    } else if (spec.hasOwnProperty('rel')) {
-      return [this.network, this.deployment, ...this.getPath(spec['rel'])];
-    } else if (spec.hasOwnProperty('top')) {
-      return this.getPath(spec['top']);
+    } else if ('rel' in spec) {
+      return [this.network, this.deployment, ...this.getPath(spec.rel)];
+    } else if ('top' in spec) {
+      return this.getPath(spec.top);
     }
   }
 
@@ -109,7 +109,7 @@ export class Cache {
     throw new Error('unreachable');
   }
 
-  private async putDisk<T>(spec: FileSpec, data: T, transformer: (T) => string) {
+  private async putDisk<T>(spec: FileSpec, data: T, transformer: (data: T) => string) {
     let path = this.getFilePath(spec);
     let dir = nodepath.dirname(path);
     // TODO: Fix this logic
@@ -148,7 +148,7 @@ export class Cache {
     }
   }
 
-  async storeCache<T>(spec: FileSpec, data: T, diskTransformer: (T) => string = stringifyJson) {
+  async storeCache<T>(spec: FileSpec, data: T, diskTransformer: (data: T) => string = stringifyJson) {
     this.putMemory<T>(spec, data);
     if (this.writeCacheToDisk) {
       await this.putDisk<T>(spec, data, diskTransformer);
@@ -160,7 +160,7 @@ export class Cache {
     return new Map(await this.readCache(spec, compose<string, object, Map<string, V>>(parseJson, objectToMap)));
   }
 
-  async storeMap<K, V>(spec: FileSpec, map: Map<K, V>) {
+  async storeMap<K extends string, V>(spec: FileSpec, map: Map<K, V>) {
     // make sure we have our own copy of the map so others don't modify the memory version
     await this.storeCache(spec, new Map(map), compose(objectFromMap, stringifyJson));
   }

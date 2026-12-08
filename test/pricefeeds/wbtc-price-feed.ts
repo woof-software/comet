@@ -1,10 +1,11 @@
+import { BigNumberish } from 'ethers';
 import { ethers, exp, expect } from '../helpers';
 import {
   SimplePriceFeed__factory,
   WBTCPriceFeed__factory
 } from '../../build/types';
 
-export async function makeWBTCPriceFeed({ WBTCToBTCPrice, BTCToUSDPrice }) {
+export async function makeWBTCPriceFeed({ WBTCToBTCPrice, BTCToUSDPrice }: { WBTCToBTCPrice: BigNumberish, BTCToUSDPrice: BigNumberish }) {
   const SimplePriceFeedFactory = (await ethers.getContractFactory(
     'SimplePriceFeed'
   )) as SimplePriceFeed__factory;

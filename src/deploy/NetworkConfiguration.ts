@@ -133,43 +133,41 @@ function getOverridesOrConfig(
   config: NetworkConfiguration,
   contracts: ContractMap,
 ): ProtocolConfiguration {
-  const interestRateInfoMapping = (rates: NetworkRateConfiguration) => ({
-    supplyKink: _ => percentage(rates.supplyKink),
-    supplyPerYearInterestRateSlopeLow: _ => percentage(rates.supplySlopeLow),
-    supplyPerYearInterestRateSlopeHigh: _ => percentage(rates.supplySlopeHigh, false),
-    supplyPerYearInterestRateBase: _ => percentage(rates.supplyBase),
-    borrowKink: _ => percentage(rates.borrowKink),
-    borrowPerYearInterestRateSlopeLow: _ => percentage(rates.borrowSlopeLow),
-    borrowPerYearInterestRateSlopeHigh: _ => percentage(rates.borrowSlopeHigh, false),
-    borrowPerYearInterestRateBase: _ => percentage(rates.borrowBase),
-  });
-  const trackingInfoMapping = (tracking: NetworkTrackingConfiguration) => ({
-    trackingIndexScale: _ => stringToBigInt(tracking.indexScale),
-    baseTrackingSupplySpeed: _ => stringToBigInt(tracking.baseSupplySpeed),
-    baseTrackingBorrowSpeed: _ => stringToBigInt(tracking.baseBorrowSpeed),
-    baseMinForRewards: _ => stringToBigInt(tracking.baseMinForRewards),
-  });
-  const mapping = () => ({
-    name: _ => config.name,
-    symbol: _ => config.symbol,
-    governor: _ => config.governor ? address(config.governor) : getContractAddress('timelock', contracts),
-    pauseGuardian: _ => config.pauseGuardian ? address(config.pauseGuardian) : getContractAddress('timelock', contracts),
-    baseToken: _ => getContractAddress(config.baseToken, contracts, config.baseTokenAddress),
-    baseTokenPriceFeed: _ => getContractAddress(`${config.baseToken}:priceFeed`, contracts, config.baseTokenPriceFeed),
-    baseBorrowMin: _ => stringToBigInt(config.borrowMin),
-    storeFrontPriceFactor: _ => percentage(config.storeFrontPriceFactor),
-    targetReserves: _ => stringToBigInt(config.targetReserves),
-    ...interestRateInfoMapping(config.rates),
-    ...trackingInfoMapping(config.tracking),
-    assetConfigs: _ => getAssetConfigs(config.assets, contracts),
-    rewardTokenAddress: _ => (config.rewardToken || config.rewardTokenAddress) ?
-      getContractAddress(config.rewardToken, contracts, config.rewardTokenAddress) :
-      undefined,
-  });
-  const result = Object.entries(mapping()).reduce((acc, [k, f]) => {
-    return { [k]: overrides[k] ?? f(config), ...acc };
-  }, {});
-  return result;
+  // `??` only evaluates the config value when there's no override, so a missing contract
+  // (which throws in getContractAddress) is fine as long as it's overridden
+  const { rates, tracking } = config;
+  return {
+    name: overrides.name ?? config.name,
+    symbol: overrides.symbol ?? config.symbol,
+    governor: overrides.governor ??
+      (config.governor ? address(config.governor) : getContractAddress('timelock', contracts)),
+    pauseGuardian: overrides.pauseGuardian ??
+      (config.pauseGuardian ? address(config.pauseGuardian) : getContractAddress('timelock', contracts)),
+    baseToken: overrides.baseToken ??
+      getContractAddress(config.baseToken, contracts, config.baseTokenAddress),
+    baseTokenPriceFeed: overrides.baseTokenPriceFeed ??
+      getContractAddress(`${config.baseToken}:priceFeed`, contracts, config.baseTokenPriceFeed),
+    baseBorrowMin: overrides.baseBorrowMin ?? stringToBigInt(config.borrowMin),
+    storeFrontPriceFactor: overrides.storeFrontPriceFactor ?? percentage(config.storeFrontPriceFactor),
+    targetReserves: overrides.targetReserves ?? stringToBigInt(config.targetReserves),
+    supplyKink: overrides.supplyKink ?? percentage(rates.supplyKink),
+    supplyPerYearInterestRateSlopeLow: overrides.supplyPerYearInterestRateSlopeLow ?? percentage(rates.supplySlopeLow),
+    supplyPerYearInterestRateSlopeHigh: overrides.supplyPerYearInterestRateSlopeHigh ?? percentage(rates.supplySlopeHigh, false),
+    supplyPerYearInterestRateBase: overrides.supplyPerYearInterestRateBase ?? percentage(rates.supplyBase),
+    borrowKink: overrides.borrowKink ?? percentage(rates.borrowKink),
+    borrowPerYearInterestRateSlopeLow: overrides.borrowPerYearInterestRateSlopeLow ?? percentage(rates.borrowSlopeLow),
+    borrowPerYearInterestRateSlopeHigh: overrides.borrowPerYearInterestRateSlopeHigh ?? percentage(rates.borrowSlopeHigh, false),
+    borrowPerYearInterestRateBase: overrides.borrowPerYearInterestRateBase ?? percentage(rates.borrowBase),
+    trackingIndexScale: overrides.trackingIndexScale ?? stringToBigInt(tracking.indexScale),
+    baseTrackingSupplySpeed: overrides.baseTrackingSupplySpeed ?? stringToBigInt(tracking.baseSupplySpeed),
+    baseTrackingBorrowSpeed: overrides.baseTrackingBorrowSpeed ?? stringToBigInt(tracking.baseBorrowSpeed),
+    baseMinForRewards: overrides.baseMinForRewards ?? stringToBigInt(tracking.baseMinForRewards),
+    assetConfigs: overrides.assetConfigs ?? getAssetConfigs(config.assets, contracts),
+    rewardTokenAddress: overrides.rewardTokenAddress ??
+      ((config.rewardToken || config.rewardTokenAddress)
+        ? getContractAddress(config.rewardToken, contracts, config.rewardTokenAddress)
+        : undefined),
+  };
 }
 
 export async function getConfiguration(

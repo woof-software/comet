@@ -1,3 +1,4 @@
+import { BigNumberish } from 'ethers';
 import { ethers, exp, expect } from '../helpers';
 import {
   SimplePriceFeed__factory,
@@ -5,7 +6,7 @@ import {
   WstETHPriceFeed__factory
 } from '../../build/types';
 
-export async function makeWstETH({ stEthPrice, tokensPerStEth }) {
+export async function makeWstETH({ stEthPrice, tokensPerStEth }: { stEthPrice: BigNumberish, tokensPerStEth: BigNumberish }) {
   const SimplePriceFeedFactory = (await ethers.getContractFactory('SimplePriceFeed')) as SimplePriceFeed__factory;
   const stETHPriceFeed = await SimplePriceFeedFactory.deploy(stEthPrice, 18);
 

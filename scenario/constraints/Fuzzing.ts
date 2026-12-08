@@ -13,14 +13,14 @@ export interface FuzzConfig {
 
 interface KV {
   key: string;
-  value: string | object;
+  value: unknown;
 }
 
 function isFuzzConfig(object: unknown): object is FuzzConfig {
   return Object.prototype.hasOwnProperty.call(object, 'type');
 }
 
-function* combos(choices: object[][]) {
+function* combos<T>(choices: T[][]): Generator<T[]> {
   if (choices.length == 0) {
     yield [];
   } else {
@@ -49,8 +49,8 @@ function getMaxValForBits(bits: number, isSigned: boolean = false): bigint {
   return max;
 }
 
-function createObject(keyValues: KV[]): object {
-  let config = {};
+function createObject(keyValues: KV[]): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
   for (let kv of keyValues) {
     config[kv.key] = kv.value;
   }
@@ -80,27 +80,33 @@ export function getFuzzedValues(fuzzConfig: FuzzConfig): any[] {
   }
 }
 
-export function getFuzzedRequirements(requirements: Requirements): Requirements[] {
-  let fuzzedRequirements: Requirements[] = [];
-  let keyValues: KV[][] = [];
+// Expands every FuzzConfig in the object, at any depth, into its fuzzed values: one object per combination
+function fuzz(object: object): Record<string, unknown>[] {
+  const fuzzedObjects: Record<string, unknown>[] = [];
+  const keyValues: KV[][] = [];
   // Create a list of fuzzed values for each key that needs to be fuzzed.
-  for (let key in requirements) {
-    let value = requirements[key];
+  for (const [key, value] of Object.entries(object)) {
     if (isFuzzConfig(value)) {
       let fuzzedValues = getFuzzedValues(value);
       keyValues.push(fuzzedValues.map(v => ({ key, value: v.toString() })));
-    } else if (typeof value === 'object' && typeof value !== null) {
+    } else if (typeof value === 'object' && value !== null) {
       // If value is a non-null object, recursively fuzz its properties
-      keyValues.push(getFuzzedRequirements(value).map(v => ({ key, value: v})));
+      keyValues.push(fuzz(value).map(v => ({ key, value: v })));
     } else {
       keyValues.push([{ key, value }]);
     }
   }
 
   // Create all combinations for the requirement.
-  for (let combo of combos(keyValues)) {
-    fuzzedRequirements.push(createObject(combo));
+  for (const combo of combos(keyValues)) {
+    fuzzedObjects.push(createObject(combo));
   }
 
-  return fuzzedRequirements;
+  return fuzzedObjects;
+}
+
+export function getFuzzedRequirements(requirements: Requirements): Requirements[] {
+  // Fuzzing only replaces FuzzConfig values with fuzzed ones, so every result keeps the requirements' shape;
+  // the compiler can't see that through the generic object rebuild
+  return fuzz(requirements) as Requirements[];
 }

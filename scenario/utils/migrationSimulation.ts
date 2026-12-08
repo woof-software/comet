@@ -8,6 +8,31 @@ import { debug } from '../../plugins/deployment_manager/Utils';
 import { vnetHreForBase } from '../../plugins/scenario/utils/hreForBase';
 import { COMP_WHALES } from '../../src/deploy';
 import relayMessage from './relayMessage';
+
+// An L2 message stashed by DeploymentManager.stashRelayMessage into cache/relay.json
+interface RelayMessage {
+  messenger: string;
+  callData: string;
+  signer: string;
+  eta?: number;
+}
+
+// The fields this file reads from a Tenderly simulate-bundle result
+interface SimulationResult {
+  simulation: {
+    id: string;
+    input: string;
+    status: boolean;
+  };
+  transaction: {
+    transaction_info: {
+      logs: unknown[];
+    };
+  };
+}
+
+// Storage writes carried from one simulation into the next, by contract address
+type StateChanges = { [address: string]: { storage: { [slot: string]: string } } };
 import { updateCCIPStats } from './ccip';
 import { setEtherBalance } from './hreUtils';
 import { getOrCreateVirtualTestnet } from './tenderlyVnet';
@@ -398,9 +423,9 @@ async function simulateBundle(
   dm: DeploymentManager,
   simulations: any[],
   blockNumber: number = 0
-): Promise<any> {
-  const rollingStateChanges = {};
-  const results = [];
+): Promise<SimulationResult[]> {
+  const rollingStateChanges: StateChanges = {};
+  const results: SimulationResult[] = [];
 
   for (const sim of simulations) {
     const project = 'comet';
@@ -513,7 +538,7 @@ function loadCachedProposal() {
   return json;
 }
 
-function loadCachedRelayMessages() {
+function loadCachedRelayMessages(): RelayMessage[] {
   const file = path.resolve(__dirname, '../../cache/relay.json');
   if (!existsSync(file)) {
     return [];
@@ -526,7 +551,7 @@ function loadCachedRelayMessages() {
   return JSON.parse(raw);
 }
 
-function loadCachedBytecodes() {
+function loadCachedBytecodes(): string[] {
   const file = path.resolve(__dirname, '../../cache/bytecodes.json');
   if (!existsSync(file)) {
     return [];

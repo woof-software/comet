@@ -3,6 +3,7 @@ import { SafeFactory } from '@safe-global/safe-core-sdk';
 import EthersAdapter from '@safe-global/safe-ethers-lib';
 import { nonForkedHreForBase, forkedHreForBase } from '../plugins/scenario/utils/hreForBase';
 import { ethers } from 'ethers';
+import type { JsonFragment } from '@ethersproject/abi';
 import type { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 
 const SRC_NETWORK = process.env['SRC_NETWORK'] ?? 'mainnet';
@@ -17,7 +18,7 @@ async function main() {
   const guardian = await comet.pauseGuardian();
 
   // Get owners and threshold from existing multisig
-  const GnosisABI = [
+  const GnosisABI: JsonFragment[] = [
     {'constant':true,'inputs':[],'name':'getOwners','outputs':[{'internalType':'address[]','name':'','type':'address[]'}],'payable':false,'stateMutability':'view','type':'function'},
     {'constant':true,'inputs':[],'name':'getThreshold','outputs':[{'internalType':'uint256','name':'','type':'uint256'}],'payable':false,'stateMutability':'view','type':'function'},
   ];

@@ -5,7 +5,7 @@ import { DeploymentManager } from '../../deployment_manager/DeploymentManager';
 
 describe('Migration', () => {
   it('test a simple migration', async () => {
-    let x = [];
+    let x: string[] = [];
     let m = migration('test migration', {
       prepare: async (_deploymentManager, _govDm) => {
         x = [...x, 'step 1'];

@@ -10,31 +10,34 @@ import {
   DynamicConstraint,
   Transformer
 } from './Scenario';
+// Types only: CometContext.ts needs the Loader at import time, so it can't be loaded before Loader.load()
+import type { CometContext } from '../../scenario/context/CometContext';
+import type { Requirements } from '../../scenario/constraints/Requirements';
 
-export interface ScenarioBuilder<T, U, R> {
-  (name: string, requirements: R, property: Property<T, U>): void;
-  only: (name: string, requirements: R, property: Property<T, U>) => void;
-  skip: (name: string, requirements: R, property: Property<T, U>) => void;
+export interface ScenarioBuilder {
+  (name: string, requirements: Requirements, property: Property): void;
+  only: (name: string, requirements: Requirements, property: Property) => void;
+  skip: (name: string, requirements: Requirements, property: Property) => void;
 }
 
-export class Loader<T, U, R> {
-  scenarios: { [name: string]: Scenario<T, U, R> };
-  constraints?: StaticConstraint<T>[];
-  initializer?: Initializer<T>;
-  transformer?: Transformer<T, U>;
+export class Loader {
+  scenarios: { [name: string]: Scenario };
+  constraints?: StaticConstraint<CometContext>[];
+  initializer?: Initializer;
+  transformer?: Transformer;
 
-  static instance: any;
+  static instance: Loader;
 
-  static get<T, U, R>(): Loader<T, U, R> {
+  static get(): Loader {
     if (!this.instance)
       throw new Error('Loader not initialized');
     return this.instance;
   }
 
-  static async load<T, U, R>(glob = 'scenario/**.ts'): Promise<Loader<T, U, R>> {
+  static async load(glob = 'scenario/**.ts'): Promise<Loader> {
     if (this.instance)
       throw new Error('Loader already initialized');
-    return await (this.instance = new Loader() as Loader<T, U, R>).load(glob);
+    return await (this.instance = new Loader()).load(glob);
   }
 
   async load(glob = 'scenario/**.ts'): Promise<this> {
@@ -48,9 +51,9 @@ export class Loader<T, U, R> {
   }
 
   configure(
-    constraints: StaticConstraint<T>[],
-    initializer: Initializer<T>,
-    transformer: Transformer<T, U>,
+    constraints: StaticConstraint<CometContext>[],
+    initializer: Initializer,
+    transformer: Transformer,
   ): this {
     this.constraints = constraints;
     this.initializer = initializer;
@@ -58,17 +61,17 @@ export class Loader<T, U, R> {
     return this;
   }
 
-  env(): ScenarioEnv<T, U> {
+  env(): ScenarioEnv {
     if (!this.constraints || !this.initializer || !this.transformer)
       throw new Error('Loader not configured');
-    return this as ScenarioEnv<T, U>;
+    return this as ScenarioEnv;
   }
 
   scenarioFun(
-    constraints: DynamicConstraint<T, R>[]
-  ): ScenarioBuilder<T, U, R> {
+    constraints: DynamicConstraint<CometContext, Requirements>[]
+  ): ScenarioBuilder {
     const addScenarioWithOpts =
-      (flags: ScenarioFlags) => (name: string, requirements: R, property: Property<T, U>) => {
+      (flags: ScenarioFlags) => (name: string, requirements: Requirements, property: Property) => {
         this.addScenario(name, constraints, requirements, property, flags);
       };
     return Object.assign(addScenarioWithOpts(null), {
@@ -79,14 +82,14 @@ export class Loader<T, U, R> {
 
   addScenario(
     name: string,
-    constraints: DynamicConstraint<T, R>[],
-    requirements: R,
-    property: Property<T, U>,
+    constraints: DynamicConstraint<CometContext, Requirements>[],
+    requirements: Requirements,
+    property: Property,
     flags: ScenarioFlags = null
   ) {
     if (this.scenarios[name])
       throw new Error(`Duplicate scenarios by name: ${name}`);
-    this.scenarios[name] = new Scenario<T, U, R>(
+    this.scenarios[name] = new Scenario(
       name,
       constraints,
       requirements,
@@ -96,7 +99,7 @@ export class Loader<T, U, R> {
     );
   }
 
-  splitScenarios(): [Scenario<T, U, R>[], Scenario<T, U, R>[]] {
+  splitScenarios(): [Scenario[], Scenario[]] {
     const scenarios = Object.values(this.scenarios);
     const rest = scenarios.filter(s => s.flags === null);
     const only = scenarios.filter(s => s.flags === 'only');

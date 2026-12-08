@@ -1,7 +1,7 @@
 import { DeploymentManager } from '../../plugins/deployment_manager';
 import { executeBridgedProposal } from './bridgeProposal';
 import { impersonateAddress, setNextBaseFeeToZero } from './hreUtils';
-import { Contract, ethers } from 'ethers';
+import { Contract, ContractReceipt, ethers } from 'ethers';
 import { Log } from '@ethersproject/abstract-provider';
 import { OpenBridgedProposal } from '../context/Gov';
 import { isTenderlyLog } from './tenderlyVnet';
@@ -151,7 +151,7 @@ export default async function relayPolygonMessage(
           polygonReceiverSigner.address
         );
       }
-      const onStateReceiveTxn = await (
+      const onStateReceiveTxn: ContractReceipt = await (
         await fxChild.connect(polygonReceiverSigner).onStateReceive(
           123, // stateId
           stateSyncedData, // _data

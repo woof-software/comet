@@ -4,8 +4,10 @@ import {
   SweepableBridgeReceiverHarness__factory,
   FaucetToken__factory,
   NonStandardFaucetToken__factory,
+  SweepableBridgeReceiverHarness,
+  Timelock,
 } from '../../build/types';
-import { encodeBridgeReceiverCalldata, makeTimelock } from './base-bridge-receiver-test';
+import { BridgeReceiverProposal, encodeBridgeReceiverCalldata, makeTimelock } from './base-bridge-receiver-test';
 
 async function makeSweepableBridgeReceiver({ initialize } = { initialize: true }) {
   const [_defaultSigner, govTimelockAdmin, ...signers] = await ethers.getSigners();
@@ -40,7 +42,11 @@ async function makeFaucetToken(initialAmount: number, name: string, decimals: nu
   return token;
 }
 
-async function proposeAndExecute(sweepableBridgeReceiver, govTimelock, { targets, values, signatures, calldatas }) {
+async function proposeAndExecute(
+  sweepableBridgeReceiver: SweepableBridgeReceiverHarness,
+  govTimelock: Timelock,
+  { targets, values, signatures, calldatas }: BridgeReceiverProposal
+) {
   // enqueue proposal to sweep tokens
   const calldata = encodeBridgeReceiverCalldata({
     targets,

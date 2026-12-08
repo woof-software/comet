@@ -1,5 +1,5 @@
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
-import { BigNumberish, Signature, ethers, ContractReceipt, Overrides, PayableOverrides } from 'ethers';
+import { BigNumberish, BytesLike, Signature, ethers, ContractReceipt, Overrides, PayableOverrides } from 'ethers';
 import { CometContext } from './CometContext';
 import { AddressLike, resolveAddress } from './Address';
 import { ERC20__factory } from '../../build/types';
@@ -14,6 +14,41 @@ export const types = {
     { name: 'expiry', type: 'uint256' },
   ],
 };
+
+interface AssetAmount {
+  asset: string;
+  amount: BigNumberish;
+}
+
+interface AssetAmountTo extends AssetAmount {
+  dst: string;
+}
+
+interface AssetAmountFromTo extends AssetAmountTo {
+  src: string;
+}
+
+// safe* variants also raise the supply cap to the amount, which takes a bigint
+interface SafeAssetAmount extends AssetAmount {
+  amount: bigint;
+}
+
+interface SafeAssetAmountTo extends SafeAssetAmount {
+  dst: string;
+}
+
+interface SafeAssetAmountFromTo extends SafeAssetAmountTo {
+  src: string;
+}
+
+// What an owner signs to let a manager act on their account (Comet's allowBySig)
+export interface AuthorizationParams {
+  manager: string;
+  isAllowed: boolean;
+  nonce: BigNumberish;
+  expiry: number;
+  chainId: number;
+}
 
 function floor(n: number): bigint {
   return BigInt(Math.floor(n));
@@ -79,65 +114,65 @@ export default class CometActor {
     return await (await comet.connect(this.signer).allow(manager, isAllowed)).wait();
   }
 
-  async safeSupplyAsset({ asset, amount }): Promise<ContractReceipt> {
+  async safeSupplyAsset({ asset, amount }: SafeAssetAmount): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     await this.context.bumpSupplyCaps({ [asset]: amount });
     return await (await comet.connect(this.signer).supply(asset, amount)).wait();
   }
 
-  async supplyAsset({ asset, amount }): Promise<ContractReceipt> {
+  async supplyAsset({ asset, amount }: AssetAmount): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).supply(asset, amount)).wait();
   }
 
-  async supplyAssetTo({ dst, asset, amount }): Promise<ContractReceipt> {
+  async supplyAssetTo({ dst, asset, amount }: AssetAmountTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).supplyTo(dst, asset, amount)).wait();
   }
 
-  async safeSupplyAssetTo({ dst, asset, amount }): Promise<ContractReceipt> {
+  async safeSupplyAssetTo({ dst, asset, amount }: SafeAssetAmountTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     await this.context.bumpSupplyCaps({ [asset]: amount });
     return await (await comet.connect(this.signer).supplyTo(dst, asset, amount)).wait();
   }
 
-  async supplyAssetFrom({ src, dst, asset, amount }): Promise<ContractReceipt> {
+  async supplyAssetFrom({ src, dst, asset, amount }: AssetAmountFromTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).supplyFrom(src, dst, asset, amount)).wait();
   }
 
-  async safeSupplyAssetFrom({ src, dst, asset, amount }): Promise<ContractReceipt> {
+  async safeSupplyAssetFrom({ src, dst, asset, amount }: SafeAssetAmountFromTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     await this.context.bumpSupplyCaps({ [asset]: amount });
     return await (await comet.connect(this.signer).supplyFrom(src, dst, asset, amount)).wait();
   }
 
-  async transferAsset({ dst, asset, amount }): Promise<ContractReceipt> {
+  async transferAsset({ dst, asset, amount }: AssetAmountTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).transferAsset(dst, asset, amount)).wait();
   }
 
-  async transferAssetFrom({ src, dst, asset, amount }): Promise<ContractReceipt> {
+  async transferAssetFrom({ src, dst, asset, amount }: AssetAmountFromTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).transferAssetFrom(src, dst, asset, amount)).wait();
   }
 
-  async withdrawAsset({ asset, amount }): Promise<ContractReceipt> {
+  async withdrawAsset({ asset, amount }: AssetAmount): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).withdraw(asset, amount)).wait();
   }
 
-  async withdrawAssetFrom({ src, dst, asset, amount }): Promise<ContractReceipt> {
+  async withdrawAssetFrom({ src, dst, asset, amount }: AssetAmountFromTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).withdrawFrom(src, dst, asset, amount)).wait();
   }
 
-  async withdrawAssetTo({ dst, asset, amount }): Promise<ContractReceipt> {
+  async withdrawAssetTo({ dst, asset, amount }: AssetAmountTo): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).withdrawTo(dst, asset, amount)).wait();
   }
 
-  async absorb({ absorber, accounts }): Promise<ContractReceipt> {
+  async absorb({ absorber, accounts }: { absorber: string, accounts: string[] }): Promise<ContractReceipt> {
     const comet = await this.context.getComet();
     return await (await comet.connect(this.signer).absorb(absorber, accounts)).wait();
   }
@@ -148,13 +183,7 @@ export default class CometActor {
     nonce,
     expiry,
     chainId,
-  }: {
-    manager: string;
-    isAllowed: boolean;
-    nonce: BigNumberish;
-    expiry: number;
-    chainId: number;
-  }): Promise<Signature> {
+  }: AuthorizationParams): Promise<Signature> {
     const comet = await this.context.getComet();
     const domain = {
       name: await comet.name(),
@@ -194,7 +223,7 @@ export default class CometActor {
       .allowBySig(owner, manager, isAllowed, nonce, expiry, signature.v, signature.r, signature.s)).wait();
   }
 
-  async invoke({ actions, calldata }, overrides?: PayableOverrides): Promise<ContractReceipt> {
+  async invoke({ actions, calldata }: { actions: BytesLike[], calldata: BytesLike[] }, overrides?: PayableOverrides): Promise<ContractReceipt> {
     const bulker = await this.context.getBulker();
     return await (await bulker.connect(this.signer).invoke(actions, calldata, { ...overrides })).wait();
   }

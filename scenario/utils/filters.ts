@@ -73,7 +73,7 @@ export function matchesDeployment(
   ctx: CometContext,
   deploymentCriteria: DeploymentCriterion[]
 ): boolean {
-  const currentDeployment = {
+  const currentDeployment: Record<string, string> = {
     network: ctx.world.base.network,
     deployment: ctx.world.base.deployment,
   };

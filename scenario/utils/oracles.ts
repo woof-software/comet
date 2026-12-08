@@ -5,6 +5,12 @@ import { impersonateAddress, getProxyAdmin } from './hreUtils';
 import { exp } from './math';
 import { ADDRESSES } from '../../src/addresses';
 
+// Redstone feeds to mock on each network
+const REDSTONE_FEEDS: { [network: string]: string[] } = {
+  mantle: ADDRESSES.mantle.REDSTONE_FEEDS,
+  unichain: ADDRESSES.unichain.REDSTONE_FEEDS,
+};
+
 // Renzo's oracle registry: maps each token to the price oracle Renzo reads it from
 interface RenzoOracle extends Contract {
   setOracleAddress(token: string, oracle: string): Promise<ContractTransaction>;
@@ -45,8 +51,8 @@ export async function redeployRenzoOracle(dm: DeploymentManager) {
 }
 
 export async function mockAllRedstoneOracles(dm: DeploymentManager) {
-  const feeds = ADDRESSES[dm.network]?.REDSTONE_FEEDS;
-  if (!Array.isArray(feeds)) {
+  const feeds = REDSTONE_FEEDS[dm.network];
+  if (!feeds) {
     debug(`No redstone feeds found for network: ${dm.network}`);
     return;
   }

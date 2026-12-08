@@ -5,27 +5,10 @@ export function sameAddress(a: string, b: string): boolean {
   return utils.getAddress(a) === utils.getAddress(b);
 }
 
-// Runs on load: every address must be EIP-55 checksummed (getAddress alone accepts lowercase, hiding typos).
-function assertAddressesAreValid<T>(addresses: T): T {
-  for (const address of collectAddresses(addresses)) {
-    const checksummed = utils.getAddress(address);
-    if (address !== checksummed) {
-      throw new Error(`src/addresses.ts: ${address} is not EIP-55 checksummed, write it as ${checksummed}`);
-    }
-  }
-  return addresses;
-}
-
-// Walks nested groups (such as assets) and lists (such as REDSTONE_FEEDS) and returns every address in them
-function collectAddresses(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  return Object.values(value as object).flatMap(collectAddresses);
-}
-
 // Every external contract address used by src/, scenario/ and plugins/, grouped by the network it lives on.
-// Network keys match DeploymentManager's network names, so code can look up ADDRESSES[dm.network].
+// Network keys match DeploymentManager's network names.
 // Whale lists stay in src/deploy/index.ts; market contracts stay in deployments/.
-export const ADDRESSES = assertAddressesAreValid({
+export const ADDRESSES = {
   mainnet: {
     assets: {
       WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
@@ -155,4 +138,13 @@ export const ADDRESSES = assertAddressesAreValid({
       '0x85C4F855Bc0609D2584405819EdAEa3aDAbfE97D', // rsETH / ETH
     ],
   },
-} as const);
+};
+
+// Runs on load: every address must be EIP-55 checksummed (getAddress alone accepts lowercase, hiding typos).
+// JSON.stringify is only used to visit every nested value.
+JSON.stringify(ADDRESSES, (_key, value) => {
+  if (typeof value === 'string' && value !== utils.getAddress(value)) {
+    throw new Error(`src/addresses.ts: ${value} is not EIP-55 checksummed, write it as ${utils.getAddress(value)}`);
+  }
+  return value;
+});

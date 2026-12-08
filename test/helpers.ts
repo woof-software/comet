@@ -38,9 +38,9 @@ import {
   CometHarnessInterfaceExtendedAssetList as CometWithExtendedAssetList,
   MarketAdminPermissionChecker, MarketAdminPermissionChecker__factory,
 } from '../build/types';
-import { BigNumber } from 'ethers';
-import { TransactionReceipt, TransactionResponse } from '@ethersproject/abstract-provider';
-import { TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
+import { BigNumber, ContractReceipt, ContractTransaction } from 'ethers';
+import { Result } from 'ethers/lib/utils';
+import { AssetConfigStruct, TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
 
 // Snapshot
 import { takeSnapshot, SnapshotRestorer } from './helpers/snapshot';
@@ -60,22 +60,24 @@ export enum ReentryAttack {
   BuyCollateral = 3,
 }
 
+export type AssetOpts = {
+  name?: string;
+  initial?: Numeric;
+  decimals?: Numeric;
+  borrowCF?: Numeric;
+  liquidateCF?: Numeric;
+  liquidationFactor?: Numeric;
+  supplyCap?: Numeric;
+  initialPrice?: number;
+  priceFeedDecimals?: number;
+  factory?: FaucetToken__factory | EvilToken__factory | FaucetWETH__factory | NonStandardFaucetFeeToken__factory;
+};
+
+export type AssetsOpts = { [symbol: string]: AssetOpts };
+
 export type ProtocolOpts = {
   start?: number;
-  assets?: {
-    [symbol: string]: {
-      name?: string;
-      initial?: Numeric;
-      decimals?: Numeric;
-      borrowCF?: Numeric;
-      liquidateCF?: Numeric;
-      liquidationFactor?: Numeric;
-      supplyCap?: Numeric;
-      initialPrice?: number;
-      priceFeedDecimals?: number;
-      factory?: FaucetToken__factory | EvilToken__factory | FaucetWETH__factory | NonStandardFaucetFeeToken__factory;
-    };
-  };
+  assets?: AssetsOpts;
   name?: string;
   symbol?: string;
   governor?: SignerWithAddress;
@@ -266,7 +268,7 @@ export function toYears(seconds: number, secondsPerYear = 31536000): number {
   return seconds / secondsPerYear;
 }
 
-export function defaultAssets(overrides = {}, perAssetOverrides = {}) {
+export function defaultAssets(overrides: AssetOpts = {}, perAssetOverrides: AssetsOpts = {}): AssetsOpts {
   return {
     COMP: Object.assign(
       {
@@ -353,7 +355,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
   const signers = await ethers.getSigners();
 
   const assets = opts.assets || defaultAssets();
-  let priceFeeds = {};
+  const priceFeeds: Protocol['priceFeeds'] = {};
   const PriceFeedFactory = (await ethers.getContractFactory('SimplePriceFeed')) as SimplePriceFeed__factory;
   for (const asset in assets) {
     const initialPrice = exp(assets[asset].initialPrice || 1, 8);
@@ -387,7 +389,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
   const targetReserves = dfn(opts.targetReserves, 0);
 
   const FaucetFactory = (await ethers.getContractFactory('FaucetToken')) as FaucetToken__factory;
-  const tokens = {};
+  const tokens: Protocol['tokens'] = {};
   for (const symbol in assets) {
     const config = assets[symbol];
     const decimals = config.decimals || 18;
@@ -433,7 +435,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
     baseMinForRewards,
     baseBorrowMin,
     targetReserves,
-    assetConfigs: Object.entries(assets).reduce((acc, [symbol, config], _i) => {
+    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
       if (symbol != base && _i <= 12) {
         acc.push({
           asset: tokens[symbol].address,
@@ -448,7 +450,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
       return acc;
     }, []),
   };
-  config.assetConfigs = Object.entries(assets).reduce((acc, [symbol, config], _i) => {
+  config.assetConfigs = Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
     if (symbol != base) {
       acc.push({
         asset: tokens[symbol].address,
@@ -553,7 +555,7 @@ export async function getConfigurationForConfigurator(
     baseMinForRewards,
     baseBorrowMin,
     targetReserves,
-    assetConfigs: Object.entries(assets).reduce((acc, [symbol, config], _i) => {
+    assetConfigs: Object.entries(assets).reduce<AssetConfigStruct[]>((acc, [symbol, config], _i) => {
       if (symbol != base) {
         acc.push({
           asset: tokens[symbol].address,
@@ -756,8 +758,13 @@ export async function getLiquidityWithLiquidateCF(comet: CometMainInterface, tok
   return BigNumber.from(priceUSD).mul(assetInfo.liquidateCollateralFactor).div(factorScale);
 }
 
-export function objectify(arrayObject) {
-  const obj = {};
+// A struct returned by a contract call, by field name, with BigNumbers converted to bigint
+export type Objectified<T> = {
+  [K in Exclude<keyof T, keyof unknown[] | `${number}`>]: T[K] extends BigNumber ? bigint : T[K];
+};
+
+export function objectify<T extends Result>(arrayObject: T): Objectified<T> {
+  const obj: Record<string, unknown> = {};
   for (const key in arrayObject) {
     if (isNaN(Number(key))) {
       const value = arrayObject[key];
@@ -768,7 +775,8 @@ export function objectify(arrayObject) {
       }
     }
   }
-  return obj;
+  // Built key by key from the struct's named fields, which is what Objectified<T> describes
+  return obj as Objectified<T>;
 }
 
 export async function baseBalanceOf(comet: CometInterface, account: string): Promise<bigint> {
@@ -795,35 +803,42 @@ type TotalsAndReserves = {
   };
 };
 
-export async function portfolio({ cometWithExtendedAssetList, base, tokens }, account): Promise<Portfolio> {
-  const internal = { [base]: await baseBalanceOf(cometWithExtendedAssetList, account) };
-  const external = { [base]: BigInt(await tokens[base].balanceOf(account)) };
+type ProtocolBalances = Pick<Protocol, 'cometWithExtendedAssetList' | 'base' | 'tokens'>;
+
+export async function portfolio(
+  { cometWithExtendedAssetList, base, tokens }: ProtocolBalances,
+  account: string
+): Promise<Portfolio> {
+  const internal: Portfolio['internal'] = { [base]: await baseBalanceOf(cometWithExtendedAssetList, account) };
+  const external: Portfolio['external'] = { [base]: (await tokens[base].balanceOf(account)).toBigInt() };
   for (const symbol in tokens) {
     if (symbol != base) {
-      internal[symbol] = BigInt(await cometWithExtendedAssetList.collateralBalanceOf(account, tokens[symbol].address));
-      external[symbol] = BigInt(await tokens[symbol].balanceOf(account));
+      internal[symbol] = (await cometWithExtendedAssetList.collateralBalanceOf(account, tokens[symbol].address)).toBigInt();
+      external[symbol] = (await tokens[symbol].balanceOf(account)).toBigInt();
     }
   }
   return { internal, external };
 }
 
-export async function totalsAndReserves({ cometWithExtendedAssetList, base, tokens }): Promise<TotalsAndReserves> {
-  const totals = { [base]: BigInt((await cometWithExtendedAssetList.totalsBasic()).totalSupplyBase) };
-  const reserves = { [base]: BigInt(await cometWithExtendedAssetList.getReserves()) };
+export async function totalsAndReserves(
+  { cometWithExtendedAssetList, base, tokens }: ProtocolBalances
+): Promise<TotalsAndReserves> {
+  const totals: TotalsAndReserves['totals'] = { [base]: (await cometWithExtendedAssetList.totalsBasic()).totalSupplyBase.toBigInt() };
+  const reserves: TotalsAndReserves['reserves'] = { [base]: (await cometWithExtendedAssetList.getReserves()).toBigInt() };
   for (const symbol in tokens) {
     if (symbol != base) {
-      totals[symbol] = BigInt((await cometWithExtendedAssetList.totalsCollateral(tokens[symbol].address)).totalSupplyAsset);
-      reserves[symbol] = BigInt(await cometWithExtendedAssetList.getCollateralReserves(tokens[symbol].address));
+      totals[symbol] = (await cometWithExtendedAssetList.totalsCollateral(tokens[symbol].address)).totalSupplyAsset.toBigInt();
+      reserves[symbol] = (await cometWithExtendedAssetList.getCollateralReserves(tokens[symbol].address)).toBigInt();
     }
   }
   return { totals, reserves };
 }
 
-export interface TransactionResponseExt extends TransactionResponse {
-  receipt: TransactionReceipt;
+export interface TransactionResponseExt extends ContractTransaction {
+  receipt: ContractReceipt;
 }
 
-export async function wait(tx: TransactionResponse | Promise<TransactionResponse>): Promise<TransactionResponseExt> {
+export async function wait(tx: ContractTransaction | Promise<ContractTransaction>): Promise<TransactionResponseExt> {
   const tx_ = await tx;
   let receipt = await tx_.wait();
   return {
@@ -832,9 +847,12 @@ export async function wait(tx: TransactionResponse | Promise<TransactionResponse
   };
 }
 
-export function event(tx, index) {
+// An event argument, with BigNumbers (also inside structs and arrays) converted to bigint
+export type EventValue = bigint | string | number | boolean | EventValue[];
+
+export function event(tx: { receipt: ContractReceipt }, index: number): { [event: string]: { [arg: string]: EventValue } } {
   const ev = tx.receipt.events[index],
-    args = {};
+    args: { [arg: string]: EventValue } = {};
   for (const k in ev.args) {
     const v = ev.args[k];
     if (isNaN(Number(k))) {
@@ -851,8 +869,8 @@ export function event(tx, index) {
 }
 
 // Convert all BigNumbers in an array into BigInts
-function convertToBigInt(arr) {
-  const newArr = [];
+function convertToBigInt(arr: Result): EventValue[] {
+  const newArr: EventValue[] = [];
   for (const v of arr) {
     if (Array.isArray(v)) {
       newArr.push(convertToBigInt(v));
