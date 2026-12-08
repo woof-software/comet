@@ -130,7 +130,7 @@ Without borrowers the borrow index stops. There is no debt for it to grow. The s
 
 So there is a limit. Once lenders' total balance reaches the tokens the market actually holds, the supply rate drops to 0 and the supply index stops. It starts again as soon as the first borrow brings utilization above 0. This keeps lenders from being owed more than the market can pay out. [Utilization §5](utilization.md#5-empty-and-no-borrow-markets) has a worked example.
 
-This cutoff replaces an older fix that clamped the supply index back down *after* it had grown too far. Now the rate is cut before the index moves. The cutoff is checked once per accrual, and the rate applies to the whole time since the last one, so a single long gap can overshoot by a few wei before the rate reaches 0.
+This cutoff replaces an older fix that clamped the supply index back down *after* it had grown too far. Now the rate is cut before the index moves. The cutoff is checked once per accrual, and the full rate applies to the whole time since the last one. So the overshoot is not bounded: it grows with the length of the gap between exhausting the reserves and the next accrual ([Utilization §5](utilization.md#5-empty-and-no-borrow-markets) works through an example).
 
 ### Why stopping matters
 
