@@ -105,7 +105,7 @@ export function githubTransactionJournal(
   repository: string | undefined, ref: string | undefined, token: string | undefined, baseUrl = 'https://api.github.com'
 ): TransactionJournal {
   if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository) || !ref || !token) {
-    throw new Error('Transaction recovery requires MIGRATION_JOURNAL_REPOSITORY, MIGRATION_JOURNAL_REF and MIGRATION_JOURNAL_TOKEN');
+    throw new Error('Transaction recovery requires DEPLOYMENT_JOURNAL_REPOSITORY, DEPLOYMENT_JOURNAL_REF and DEPLOYMENT_JOURNAL_TOKEN');
   }
 
   const apiUrl = `${baseUrl}/repos/${repository}/contents/transaction-attempts`;
@@ -146,10 +146,10 @@ export function githubTransactionJournal(
 }
 
 export function deploymentTransactionJournal(directory: string): TransactionJournal {
-  const { GITHUB_ACTIONS, GITHUB_REPOSITORY, MIGRATION_JOURNAL_REPOSITORY,
-    MIGRATION_JOURNAL_REF, MIGRATION_JOURNAL_TOKEN } = process.env;
-  if (GITHUB_ACTIONS === 'true' || MIGRATION_JOURNAL_REPOSITORY || MIGRATION_JOURNAL_REF || MIGRATION_JOURNAL_TOKEN) {
-    return githubTransactionJournal(MIGRATION_JOURNAL_REPOSITORY || GITHUB_REPOSITORY, MIGRATION_JOURNAL_REF, MIGRATION_JOURNAL_TOKEN);
+  const { GITHUB_ACTIONS, GITHUB_REPOSITORY, DEPLOYMENT_JOURNAL_REPOSITORY,
+    DEPLOYMENT_JOURNAL_REF, DEPLOYMENT_JOURNAL_TOKEN } = process.env;
+  if (GITHUB_ACTIONS === 'true' || DEPLOYMENT_JOURNAL_REPOSITORY || DEPLOYMENT_JOURNAL_REF || DEPLOYMENT_JOURNAL_TOKEN) {
+    return githubTransactionJournal(DEPLOYMENT_JOURNAL_REPOSITORY || GITHUB_REPOSITORY, DEPLOYMENT_JOURNAL_REF, DEPLOYMENT_JOURNAL_TOKEN);
   }
   return localTransactionJournal(directory);
 }

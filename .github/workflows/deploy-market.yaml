@@ -93,8 +93,8 @@ jobs:
           DEPLOY_NETWORK: ${{ inputs.network }}
           DEPLOYMENT: ${{ inputs.deployment }}
           SIMULATE: ${{ inputs.simulate }}
-          MIGRATION_JOURNAL_REF: ${{ vars.MIGRATION_JOURNAL_REF }}
-          MIGRATION_JOURNAL_TOKEN: ${{ github.token }}
+          DEPLOYMENT_JOURNAL_REF: ${{ vars.DEPLOYMENT_JOURNAL_REF }}
+          DEPLOYMENT_JOURNAL_TOKEN: ${{ github.token }}
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
           NETWORK_PROVIDER: ${{ inputs.eth_pk == '' && 'http://localhost:8585' || '' }}
