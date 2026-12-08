@@ -1,0 +1,267 @@
+{
+  "source": {
+    "network": "optimism",
+    "address": "0x371db45c7ee248daff4dc1ffb67a20faa0ecfe02",
+    "contract": "Configurator",
+    "compiler": "v0.8.15+commit.e14f2714"
+  },
+  "storage": [
+    {
+      "label": "version",
+      "slot": 0,
+      "offset": 0,
+      "type": "uint256"
+    },
+    {
+      "label": "configuratorParams",
+      "slot": 1,
+      "offset": 0,
+      "type": "mapping(address => struct CometConfiguration.Configuration)"
+    },
+    {
+      "label": "governor",
+      "slot": 2,
+      "offset": 0,
+      "type": "address"
+    },
+    {
+      "label": "factory",
+      "slot": 3,
+      "offset": 0,
+      "type": "mapping(address => address)"
+    },
+    {
+      "label": "marketAdminPermissionChecker",
+      "slot": 4,
+      "offset": 0,
+      "type": "contract MarketAdminPermissionCheckerInterface"
+    }
+  ],
+  "types": {
+    "uint256": {
+      "encoding": "inplace",
+      "numberOfBytes": 32
+    },
+    "mapping(address => struct CometConfiguration.Configuration)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "struct CometConfiguration.Configuration"
+    },
+    "address": {
+      "encoding": "inplace",
+      "numberOfBytes": 20
+    },
+    "struct CometConfiguration.Configuration": {
+      "encoding": "inplace",
+      "numberOfBytes": 352,
+      "members": [
+        {
+          "label": "governor",
+          "slot": 0,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "pauseGuardian",
+          "slot": 1,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "baseToken",
+          "slot": 2,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "baseTokenPriceFeed",
+          "slot": 3,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "extensionDelegate",
+          "slot": 4,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "supplyKink",
+          "slot": 4,
+          "offset": 20,
+          "type": "uint64"
+        },
+        {
+          "label": "supplyPerYearInterestRateSlopeLow",
+          "slot": 5,
+          "offset": 0,
+          "type": "uint64"
+        },
+        {
+          "label": "supplyPerYearInterestRateSlopeHigh",
+          "slot": 5,
+          "offset": 8,
+          "type": "uint64"
+        },
+        {
+          "label": "supplyPerYearInterestRateBase",
+          "slot": 5,
+          "offset": 16,
+          "type": "uint64"
+        },
+        {
+          "label": "borrowKink",
+          "slot": 5,
+          "offset": 24,
+          "type": "uint64"
+        },
+        {
+          "label": "borrowPerYearInterestRateSlopeLow",
+          "slot": 6,
+          "offset": 0,
+          "type": "uint64"
+        },
+        {
+          "label": "borrowPerYearInterestRateSlopeHigh",
+          "slot": 6,
+          "offset": 8,
+          "type": "uint64"
+        },
+        {
+          "label": "borrowPerYearInterestRateBase",
+          "slot": 6,
+          "offset": 16,
+          "type": "uint64"
+        },
+        {
+          "label": "storeFrontPriceFactor",
+          "slot": 6,
+          "offset": 24,
+          "type": "uint64"
+        },
+        {
+          "label": "trackingIndexScale",
+          "slot": 7,
+          "offset": 0,
+          "type": "uint64"
+        },
+        {
+          "label": "baseTrackingSupplySpeed",
+          "slot": 7,
+          "offset": 8,
+          "type": "uint64"
+        },
+        {
+          "label": "baseTrackingBorrowSpeed",
+          "slot": 7,
+          "offset": 16,
+          "type": "uint64"
+        },
+        {
+          "label": "baseMinForRewards",
+          "slot": 8,
+          "offset": 0,
+          "type": "uint104"
+        },
+        {
+          "label": "baseBorrowMin",
+          "slot": 8,
+          "offset": 13,
+          "type": "uint104"
+        },
+        {
+          "label": "targetReserves",
+          "slot": 9,
+          "offset": 0,
+          "type": "uint104"
+        },
+        {
+          "label": "assetConfigs",
+          "slot": 10,
+          "offset": 0,
+          "type": "struct CometConfiguration.AssetConfig[]"
+        }
+      ]
+    },
+    "uint64": {
+      "encoding": "inplace",
+      "numberOfBytes": 8
+    },
+    "uint104": {
+      "encoding": "inplace",
+      "numberOfBytes": 13
+    },
+    "struct CometConfiguration.AssetConfig[]": {
+      "encoding": "dynamic_array",
+      "numberOfBytes": 32,
+      "base": "struct CometConfiguration.AssetConfig"
+    },
+    "struct CometConfiguration.AssetConfig": {
+      "encoding": "inplace",
+      "numberOfBytes": 96,
+      "members": [
+        {
+          "label": "asset",
+          "slot": 0,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "priceFeed",
+          "slot": 1,
+          "offset": 0,
+          "type": "address"
+        },
+        {
+          "label": "decimals",
+          "slot": 1,
+          "offset": 20,
+          "type": "uint8"
+        },
+        {
+          "label": "borrowCollateralFactor",
+          "slot": 1,
+          "offset": 21,
+          "type": "uint64"
+        },
+        {
+          "label": "liquidateCollateralFactor",
+          "slot": 2,
+          "offset": 0,
+          "type": "uint64"
+        },
+        {
+          "label": "liquidationFactor",
+          "slot": 2,
+          "offset": 8,
+          "type": "uint64"
+        },
+        {
+          "label": "supplyCap",
+          "slot": 2,
+          "offset": 16,
+          "type": "uint128"
+        }
+      ]
+    },
+    "uint8": {
+      "encoding": "inplace",
+      "numberOfBytes": 1
+    },
+    "uint128": {
+      "encoding": "inplace",
+      "numberOfBytes": 16
+    },
+    "mapping(address => address)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "address"
+    },
+    "contract MarketAdminPermissionCheckerInterface": {
+      "encoding": "inplace",
+      "numberOfBytes": 20
+    }
+  }
+}

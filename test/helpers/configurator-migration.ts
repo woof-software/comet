@@ -17,7 +17,7 @@ export const ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a
 // Storage layout of the V1 Configurator, where the asset configs still live inside the Configuration:
 // configuratorParams is the mapping at slot 1, Configuration.assetConfigs is the struct's 11th slot (offset 10),
 // and each old AssetConfig takes 3 slots (asset | priceFeed + decimals + borrowCF | liquidateCF + liquidationFactor + supplyCap).
-// In the final layout the same offset 10 is read as Configuration.assetList
+// In the final layout the Configuration ends at offset 8, so the old array's slot is no longer read
 const CONFIGURATOR_PARAMS_SLOT = 1;
 const ASSET_CONFIGS_OFFSET = 10;
 const OLD_ASSET_CONFIG_SLOTS = 3;

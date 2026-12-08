@@ -1,0 +1,324 @@
+{
+  "source": {
+    "network": "base",
+    "address": "0xd149132db93c44e0b306493dc3021966167b1b02",
+    "contract": "CometExtAssetList",
+    "compiler": "v0.8.15+commit.e14f2714"
+  },
+  "storage": [
+    {
+      "label": "baseSupplyIndex",
+      "slot": 0,
+      "offset": 0,
+      "type": "uint64"
+    },
+    {
+      "label": "baseBorrowIndex",
+      "slot": 0,
+      "offset": 8,
+      "type": "uint64"
+    },
+    {
+      "label": "trackingSupplyIndex",
+      "slot": 0,
+      "offset": 16,
+      "type": "uint64"
+    },
+    {
+      "label": "trackingBorrowIndex",
+      "slot": 0,
+      "offset": 24,
+      "type": "uint64"
+    },
+    {
+      "label": "totalSupplyBase",
+      "slot": 1,
+      "offset": 0,
+      "type": "uint104"
+    },
+    {
+      "label": "totalBorrowBase",
+      "slot": 1,
+      "offset": 13,
+      "type": "uint104"
+    },
+    {
+      "label": "lastAccrualTime",
+      "slot": 1,
+      "offset": 26,
+      "type": "uint40"
+    },
+    {
+      "label": "pauseFlags",
+      "slot": 1,
+      "offset": 31,
+      "type": "uint8"
+    },
+    {
+      "label": "totalsCollateral",
+      "slot": 2,
+      "offset": 0,
+      "type": "mapping(address => struct CometStorage.TotalsCollateral)"
+    },
+    {
+      "label": "isAllowed",
+      "slot": 3,
+      "offset": 0,
+      "type": "mapping(address => mapping(address => bool))"
+    },
+    {
+      "label": "userNonce",
+      "slot": 4,
+      "offset": 0,
+      "type": "mapping(address => uint256)"
+    },
+    {
+      "label": "userBasic",
+      "slot": 5,
+      "offset": 0,
+      "type": "mapping(address => struct CometStorage.UserBasic)"
+    },
+    {
+      "label": "userCollateral",
+      "slot": 6,
+      "offset": 0,
+      "type": "mapping(address => mapping(address => struct CometStorage.UserCollateral))"
+    },
+    {
+      "label": "liquidatorPoints",
+      "slot": 7,
+      "offset": 0,
+      "type": "mapping(address => struct CometStorage.LiquidatorPoints)"
+    },
+    {
+      "label": "extendedPauseFlags",
+      "slot": 8,
+      "offset": 0,
+      "type": "uint24"
+    },
+    {
+      "label": "collateralsWithdrawPauseFlags",
+      "slot": 8,
+      "offset": 3,
+      "type": "uint24"
+    },
+    {
+      "label": "collateralsSupplyPauseFlags",
+      "slot": 8,
+      "offset": 6,
+      "type": "uint24"
+    },
+    {
+      "label": "collateralsTransferPauseFlags",
+      "slot": 8,
+      "offset": 9,
+      "type": "uint24"
+    },
+    {
+      "label": "deactivatedCollaterals",
+      "slot": 8,
+      "offset": 12,
+      "type": "uint24"
+    }
+  ],
+  "types": {
+    "uint64": {
+      "encoding": "inplace",
+      "numberOfBytes": 8
+    },
+    "uint104": {
+      "encoding": "inplace",
+      "numberOfBytes": 13
+    },
+    "uint40": {
+      "encoding": "inplace",
+      "numberOfBytes": 5
+    },
+    "uint8": {
+      "encoding": "inplace",
+      "numberOfBytes": 1
+    },
+    "mapping(address => struct CometStorage.TotalsCollateral)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "struct CometStorage.TotalsCollateral"
+    },
+    "address": {
+      "encoding": "inplace",
+      "numberOfBytes": 20
+    },
+    "struct CometStorage.TotalsCollateral": {
+      "encoding": "inplace",
+      "numberOfBytes": 32,
+      "members": [
+        {
+          "label": "totalSupplyAsset",
+          "slot": 0,
+          "offset": 0,
+          "type": "uint128"
+        },
+        {
+          "label": "_reserved",
+          "slot": 0,
+          "offset": 16,
+          "type": "uint128"
+        }
+      ]
+    },
+    "uint128": {
+      "encoding": "inplace",
+      "numberOfBytes": 16
+    },
+    "mapping(address => mapping(address => bool))": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "mapping(address => bool)"
+    },
+    "mapping(address => bool)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "bool"
+    },
+    "bool": {
+      "encoding": "inplace",
+      "numberOfBytes": 1
+    },
+    "mapping(address => uint256)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "uint256"
+    },
+    "uint256": {
+      "encoding": "inplace",
+      "numberOfBytes": 32
+    },
+    "mapping(address => struct CometStorage.UserBasic)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "struct CometStorage.UserBasic"
+    },
+    "struct CometStorage.UserBasic": {
+      "encoding": "inplace",
+      "numberOfBytes": 32,
+      "members": [
+        {
+          "label": "principal",
+          "slot": 0,
+          "offset": 0,
+          "type": "int104"
+        },
+        {
+          "label": "baseTrackingIndex",
+          "slot": 0,
+          "offset": 13,
+          "type": "uint64"
+        },
+        {
+          "label": "baseTrackingAccrued",
+          "slot": 0,
+          "offset": 21,
+          "type": "uint64"
+        },
+        {
+          "label": "assetsIn",
+          "slot": 0,
+          "offset": 29,
+          "type": "uint16"
+        },
+        {
+          "label": "_reserved",
+          "slot": 0,
+          "offset": 31,
+          "type": "uint8"
+        }
+      ]
+    },
+    "int104": {
+      "encoding": "inplace",
+      "numberOfBytes": 13
+    },
+    "uint16": {
+      "encoding": "inplace",
+      "numberOfBytes": 2
+    },
+    "mapping(address => mapping(address => struct CometStorage.UserCollateral))": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "mapping(address => struct CometStorage.UserCollateral)"
+    },
+    "mapping(address => struct CometStorage.UserCollateral)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "struct CometStorage.UserCollateral"
+    },
+    "struct CometStorage.UserCollateral": {
+      "encoding": "inplace",
+      "numberOfBytes": 32,
+      "members": [
+        {
+          "label": "balance",
+          "slot": 0,
+          "offset": 0,
+          "type": "uint128"
+        },
+        {
+          "label": "_reserved",
+          "slot": 0,
+          "offset": 16,
+          "type": "uint128"
+        }
+      ]
+    },
+    "mapping(address => struct CometStorage.LiquidatorPoints)": {
+      "encoding": "mapping",
+      "numberOfBytes": 32,
+      "key": "address",
+      "value": "struct CometStorage.LiquidatorPoints"
+    },
+    "struct CometStorage.LiquidatorPoints": {
+      "encoding": "inplace",
+      "numberOfBytes": 32,
+      "members": [
+        {
+          "label": "numAbsorbs",
+          "slot": 0,
+          "offset": 0,
+          "type": "uint32"
+        },
+        {
+          "label": "numAbsorbed",
+          "slot": 0,
+          "offset": 4,
+          "type": "uint64"
+        },
+        {
+          "label": "approxSpend",
+          "slot": 0,
+          "offset": 12,
+          "type": "uint128"
+        },
+        {
+          "label": "_reserved",
+          "slot": 0,
+          "offset": 28,
+          "type": "uint32"
+        }
+      ]
+    },
+    "uint32": {
+      "encoding": "inplace",
+      "numberOfBytes": 4
+    },
+    "uint24": {
+      "encoding": "inplace",
+      "numberOfBytes": 3
+    }
+  }
+}

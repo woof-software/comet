@@ -1,7 +1,7 @@
 import { CometContext, scenario } from './context/CometContext';
 import { utils } from 'ethers';
 import { expect } from 'chai';
-import { expectBase, isBulkerSupported, getBulkerCollateralIndex, getExpectedBaseBalance, matchesDeployment } from './utils';
+import { expectBase, isBulkerSupported, getBulkerCollateralIndex, getExpectedBaseBalance, matchesDeployment, servicePatch2 } from './utils';
 import { exp } from '../test/helpers';
 import { getBulkerCollateralAmount, getConfigForScenario } from './utils/scenarioHelper';
 
@@ -272,6 +272,86 @@ scenario(
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
     expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
     expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase - (toSupplyEth - toWithdrawEth));
+
+    return txn; // return txn to measure gas
+  }
+);
+
+// Whether the market's Bulker comes from the release. The release adds nothing to the Bulker and only removes the
+// ACTION_CLAIM_REWARD constant, so the new Bulker is the one whose ACTION_CLAIM_REWARD() getter reverts or returns nothing
+async function isBulkerRedeployed(ctx: CometContext): Promise<boolean> {
+  const bulker = await ctx.getBulker();
+  if (bulker == null) return false;
+  const ethers = ctx.world.deploymentManager.hre.ethers;
+  const iface = new ethers.utils.Interface(['function ACTION_CLAIM_REWARD() external view returns (bytes32)']);
+  try {
+    const result = await ethers.provider.call({ to: bulker.address, data: iface.getSighash('ACTION_CLAIM_REWARD') });
+    return ethers.utils.hexDataLength(result) === 0;
+  } catch (e) {
+    return true;
+  }
+}
+
+scenario(
+  'Comet#bulker > new Bulker runs every action on an upgraded market and rejects the claim reward action',
+  {
+    filter: async (ctx) => await isBulkerRedeployed(ctx) && await servicePatch2(ctx) && await getBulkerCollateralIndex(ctx) !== -1,
+    supplyCaps: async (ctx) => await getCollateralSupplyCaps(ctx),
+    tokenBalances: async (ctx) => await getCollateralTokenBalances(ctx, '== 0'),
+  },
+  async ({ comet, actors, bulker }, context) => {
+    const { albert, betty } = actors;
+    const wrappedNativeToken = (await bulker.wrappedNativeToken()).toLowerCase();
+    const baseAssetAddress = await comet.baseToken();
+    const baseAsset = context.getAssetByAddress(baseAssetAddress);
+    const baseScale = (await comet.baseScale()).toBigInt();
+    const collateralIndex = await getBulkerCollateralIndex(context);
+    const config = getConfigForScenario(context, collateralIndex);
+    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
+    const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * scaleBN.toBigInt();
+    const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
+    const toTransferBase = BigInt(config.bulkerBorrowAsset) * baseScale;
+    const toSupplyNative = exp(0.01, 18);
+    const toWithdrawNative = exp(0.005, 18);
+    const nativeIsBase = baseAssetAddress.toLowerCase() === wrappedNativeToken;
+    let nativeIsCollateral = false;
+    for (let i = 0; i < await comet.numAssets(); i++) {
+      if ((await comet.getAssetInfo(i)).asset.toLowerCase() === wrappedNativeToken) nativeIsCollateral = true;
+    }
+
+    await collateralAsset.approve(albert, comet.address);
+    await albert.allow(bulker.address, true);
+
+    // Albert supplies collateral, borrows base, transfers base to Betty, and supplies and withdraws the native token
+    // when it is the base or a collateral of the market
+    const calldata = [
+      utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]),
+      utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]),
+      utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]),
+    ];
+    const actions = [await bulker.ACTION_SUPPLY_ASSET(), await bulker.ACTION_WITHDRAW_ASSET(), await bulker.ACTION_TRANSFER_ASSET()];
+    const withNative = nativeIsBase || nativeIsCollateral;
+    if (withNative) {
+      calldata.push(utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyNative]));
+      calldata.push(utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawNative]));
+      actions.push(await bulker.ACTION_SUPPLY_NATIVE_TOKEN(), await bulker.ACTION_WITHDRAW_NATIVE_TOKEN());
+    }
+    const txn = await albert.invoke({ actions, calldata }, { value: withNative ? toSupplyNative : 0 });
+
+    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const nativeRepaid = nativeIsBase ? toSupplyNative - toWithdrawNative : 0n;
+    expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
+    if (nativeIsCollateral) expect(await comet.collateralBalanceOf(albert.address, wrappedNativeToken)).to.be.equal(toSupplyNative - toWithdrawNative);
+    expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
+    expectBase((await comet.balanceOf(betty.address)).toBigInt(), getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex));
+    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase - nativeRepaid);
+
+    // The action the old Bulker had for CometRewards is gone
+    const claimRewardCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'bool'], [comet.address, albert.address, albert.address, true]);
+    await expect(bulker.connect(albert.signer).invoke([utils.formatBytes32String('ACTION_CLAIM_REWARD')], [claimRewardCalldata]))
+      .to.be.revertedWithCustomError(bulker, 'UnhandledAction');
 
     return txn; // return txn to measure gas
   }

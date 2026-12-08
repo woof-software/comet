@@ -610,6 +610,18 @@ describe('bulker', function () {
       .to.be.reverted; // Should revert with "custom error 'Unauthorized()'"
   });
 
+  it('reverts on the removed claim reward action', async () => {
+    const protocol = await makeProtocol({});
+    const { cometWithExtendedAssetList : comet, tokens: { WETH }, users: [alice] } = protocol;
+    const bulkerInfo = await makeBulker({ weth: WETH.address });
+    const { bulker } = bulkerInfo;
+
+    // The action is sent as the old Bulker named it, with its old arguments (comet, rewards, src, shouldAccrue)
+    const claimRewardCalldata = ethers.utils.defaultAbiCoder.encode(['address', 'address', 'address', 'bool'], [comet.address, alice.address, alice.address, true]);
+    await expect(bulker.connect(alice).invoke([ethers.utils.formatBytes32String('ACTION_CLAIM_REWARD')], [claimRewardCalldata]))
+      .to.be.revertedWithCustomError(bulker, 'UnhandledAction');
+  });
+
   describe('admin functions', function () {
     it('transferAdmin', async () => {
       const protocol = await makeProtocol({});
