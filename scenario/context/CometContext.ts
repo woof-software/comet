@@ -433,7 +433,7 @@ export const dynamicConstraints: DynamicConstraint<CometContext, Requirements>[]
   new ReservesConstraint()
 ];
 
-export const scenarioLoader = Loader.get<CometContext, CometProperties, Requirements>().configure(
+export const scenarioLoader = Loader.get().configure(
   staticConstraints,
   getInitialContext,
   getContextProperties,

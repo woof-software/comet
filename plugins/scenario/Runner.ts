@@ -3,6 +3,8 @@ import { ForkSpec, World } from './World';
 import { Loader } from './Loader';
 import { showReport, pluralize, Result, FormatConfig } from './Report';
 import { AssertionError } from 'chai';
+// Types only: CometContext.ts needs the Loader at import time, so it can't be loaded before Loader.load()
+import type { CometContext } from '../../scenario/context/CometContext';
 
 function* combos<T>(choices: T[][]): Generator<T[]> {
   if (choices.length == 0) {
@@ -13,7 +15,7 @@ function* combos<T>(choices: T[][]): Generator<T[]> {
   }
 }
 
-function asList<Context>(solutions: Solution<Context> | Solution<Context>[]): Solution<Context>[] {
+function asList(solutions: Solution<CometContext> | Solution<CometContext>[]): Solution<CometContext>[] {
   return Array.isArray(solutions) ? solutions : [solutions];
 }
 
@@ -26,7 +28,7 @@ export class Runner {
     this.world = world;
   }
 
-  async *applyStaticConstraints<Context, Properties>(env: ScenarioEnv<Context, Properties>): AsyncGenerator<Context> {
+  async *applyStaticConstraints(env: ScenarioEnv): AsyncGenerator<CometContext> {
     const { world } = this;
     const { constraints } = env;
 
@@ -45,7 +47,7 @@ export class Runner {
       // create a fresh copy of context that solutions can modify
       // note: changes to the static context won't currently be shared with dynamic constraints
       //  if context forking is added back to the env it could be supported
-      let context: Context = await env.initializer(world);
+      let context: CometContext = await env.initializer(world);
 
       // apply each solution in the combo, then check they all still hold
       for (const solution of combo)
@@ -58,9 +60,9 @@ export class Runner {
     }
   }
 
-  async run<Context, Properties, Requirements>(
-    scenario: Scenario<Context, Properties, Requirements>,
-    staticContext: Context
+  async run(
+    scenario: Scenario,
+    staticContext: CometContext
   ): Promise<Result> {
     const { base, world } = this;
     const { constraints = [], env } = scenario;
@@ -84,7 +86,7 @@ export class Runner {
       // create a fresh copy of context that solutions can modify
       // note: context is not 'forked' from the static constraint context
       //  a forker could be added back to the env if needed to support that
-      let context: Context = await env.initializer(world);
+      let context: CometContext = await env.initializer(world);
 
       try {
         // apply each solution in the combo, then check they all still hold
@@ -113,9 +115,9 @@ export class Runner {
     return this.generateResult(base, scenario, startTime, cumulativeGas, numSolutionSets);
   }
 
-  private generateResult<Context, Properties, Requirements>(
+  private generateResult(
     base: ForkSpec,
-    scenario: Scenario<Context, Properties, Requirements>,
+    scenario: Scenario,
     startTime: number,
     totalGas: number,
     numSolutionSets: number,
