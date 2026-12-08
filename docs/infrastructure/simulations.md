@@ -93,7 +93,7 @@ Usage is documented in [`SCENARIO.md`](../../SCENARIO.md); the engine itself (wo
 
 ## 4. Migration simulation
 
-`migrate --simulate` runs a migration's `prepare` and, with `--enact`, its `enact` step against a fork built from the market's base spec. The Deployment Manager cache is not written unless `--overwrite` is passed, and verification drops to `lazy`. The migration file itself is still rewritten after `--enact` (it gains `enacted() { return true; }`) unless `--no-enacted` is passed.
+`migrate --simulate` runs a migration's `prepare` and, with `--enact`, its `enact` step against a fork built from the market's base spec. The Deployment Manager cache is not written unless `--overwrite` is passed, and verification drops to `lazy`. Simulated enactment requires a `pending` entry in `migrations.json` and leaves the migration script and registry unchanged.
 
 ```bash
 yarn hardhat migrate --network mainnet --deployment usdc --simulate 1712345678_my_change

@@ -18,8 +18,10 @@ export default migration('1_cool', {
     return {};
   },
 
+  // For a governance proposal, declare its zero-based bridge action indexes:
+  // proposal: { destinationActions: [] }, // empty for L1-only
   enact: async (deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager, vars: Vars) => {
-    // No governance changes
+    // For a tracked proposal, return the governor.propose(...) transaction without waiting for its receipt.
   }
 });
 `;

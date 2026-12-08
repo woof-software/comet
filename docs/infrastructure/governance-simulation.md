@@ -217,22 +217,22 @@ yarn hardhat migrate --network mainnet --deployment usdc --simulate 1712345678_m
 
 # Prepare + enact on a fork, as a whale: the proposal is submitted, nothing more
 # (vote, queue and execute only happen under --tenderly / --tenderly-vnet or in scenarios)
-yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted \
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact \
   --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 
 # Full lifecycle, shareable simulation links per step
-yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted --tenderly \
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --tenderly \
   --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 
 # Full lifecycle on a hosted fork, real transactions, cross-chain
-yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted --tenderly-vnet \
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --tenderly-vnet \
   --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 
 # The whole protocol against the post-proposal world (migration must be staged in git)
 yarn hardhat scenario --bases mainnet
 ```
 
-`--no-enacted` keeps the task from rewriting the migration file: any enact, simulated or not, adds `enacted() { return true; }` to it otherwise (see [Deployment Manager §10.3](deployment-manager.md#103-run)). Base names come from `hardhat.config.ts` - the mainnet USDC base is `mainnet`, and the scenario task throws on an unknown base.
+Simulated enactment requires a `pending` entry in `migrations.json` and leaves the migration script and registry unchanged. See the [migration registry guide](migration-registry.md). Base names come from `hardhat.config.ts`. The mainnet USDC base is `mainnet`, and the scenario task throws on an unknown base.
 
 In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly` and `tenderlyVnet`, so the same runs are reproducible from the GitHub UI with the exact committed code.
 

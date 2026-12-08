@@ -1,9 +1,12 @@
 import { DeploymentManager } from './DeploymentManager';
 import { FileSpec } from './Cache';
+import type { ContractTransaction } from 'ethers';
 
 export interface Actions<T> {
   prepare: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<T>;
-  enact: (dm: DeploymentManager, govDm: DeploymentManager, t: T) => Promise<void>;
+  enact: (dm: DeploymentManager, govDm: DeploymentManager, t: T) => Promise<void | ContractTransaction>;
+  proposal?: { destinationActions: number[] };
+  /** @deprecated Use migrations.json to track migration status. */
   enacted?: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<boolean>;
   verify?: (dm: DeploymentManager, govDm: DeploymentManager, preMigrationBlockNumber: number) => Promise<void>;
 }
@@ -23,20 +26,6 @@ export async function loadMigration(path: string): Promise<Migration<any>> {
   if (!(thing instanceof Migration))
     throw new Error(`Does not export a valid default Migration`);
   return thing;
-}
-
-export async function loadMigrations(paths: string[]): Promise<Migration<any>[]> {
-  const migrations = [];
-  for (const path of paths) {
-    const enacted = (await loadMigration(path)).actions?.enacted;
-    if(!enacted){
-      migrations.push(await loadMigration(path));
-      continue;
-    }
-    if(!await enacted(undefined, undefined))
-      migrations.push(await loadMigration(path));
-  }
-  return migrations;
 }
 
 export function migration<T>(name: string, actions: Actions<T>) {
