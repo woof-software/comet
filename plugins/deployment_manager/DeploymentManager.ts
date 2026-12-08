@@ -166,24 +166,24 @@ export class DeploymentManager {
   }
 
   /* Unconditionally casts a contract as the given artifact type, without caching */
-  async cast<C extends Contract>(address: string, artifact: string): Promise<C> {
+  async cast<TContract extends Contract>(address: string, artifact: string): Promise<TContract> {
     const buildFile = await readContract(this.cache, this.hre, artifact, this.network, address, true);
-    return getEthersContract<C>(address, buildFile, this.hre);
+    return getEthersContract<TContract>(address, buildFile, this.hre);
   }
 
   /* Conditionally clones a contract with its alias from a given network to this deployment */
-  async clone<C extends Contract>(
+  async clone<TContract extends Contract>(
     alias: Alias,
     address: string,
     deployArgs: any[],
     fromNetwork = 'mainnet', // XXX maybe we should default to the network of the deployment manager
     force?: boolean,
     retries?: number
-  ): Promise<C> {
-    const maybeExisting: C = await this.contract(alias);
+  ): Promise<TContract> {
+    const maybeExisting: TContract = await this.contract(alias);
     if (!maybeExisting || maybeExisting.address == constants.AddressZero || force) {
       const buildFile = await this.import(address, fromNetwork);
-      const contract: C = await this._deployBuild(buildFile, deployArgs, retries);
+      const contract: TContract = await this._deployBuild(buildFile, deployArgs, retries);
       await this.putAlias(alias, contract);
       return contract;
     }
@@ -191,29 +191,29 @@ export class DeploymentManager {
   }
 
   /* Conditionally deploy a contract with its alias if it does not exist, or if forced */
-  async deploy<C extends Contract, DeployArgs extends Array<any>>(
+  async deploy<TContract extends Contract, DeployArgs extends Array<any>>(
     alias: Alias,
     contractFile: string,
     deployArgs: DeployArgs,
     force?: boolean,
     retries?: number,
-  ): Promise<C> {
-    const maybeExisting: C = await this.contract(alias);
+  ): Promise<TContract> {
+    const maybeExisting: TContract = await this.contract(alias);
     if (!maybeExisting || force) {
-      const contract: C = await this._deploy(contractFile, deployArgs, retries);
+      const contract: TContract = await this._deploy(contractFile, deployArgs, retries);
       await this.putAlias(alias, contract);
       return contract;
     }
     return maybeExisting;
   }
 
-  async existing<C extends Contract>(
+  async existing<TContract extends Contract>(
     alias: Alias,
     addresses: string | string[],
     network = 'mainnet',
     artifact?: string
-  ): Promise<C> {
-    const maybeExisting = await this.contract<C>(alias);
+  ): Promise<TContract> {
+    const maybeExisting = await this.contract<TContract>(alias);
     if (!maybeExisting || artifact) {
       const trace = this.tracer();
       const contracts = await Promise.all(
@@ -225,10 +225,10 @@ export class DeploymentManager {
             buildFile = await this.import(address, network);
           }
           trace(`Loaded ${buildFile.contract} from ${address} for '${alias}'`);
-          return getEthersContract<C>(address, buildFile, this.hre);
+          return getEthersContract<TContract>(address, buildFile, this.hre);
         })
       );
-      const contract = mergeIntoProxyContract<C>(contracts, this.hre);
+      const contract = mergeIntoProxyContract<TContract>(contracts, this.hre);
       await this.putAlias(alias, contract);
       trace(`Loaded ${alias} from ${network} @ ${addresses}`);
       return contract;
@@ -236,15 +236,15 @@ export class DeploymentManager {
     return maybeExisting;
   }
 
-  async fromDep<C extends Contract>(
+  async fromDep<TContract extends Contract>(
     alias: Alias,
     network: string,
     deployment: string,
     otherAlias = alias
-  ): Promise<C> {
+  ): Promise<TContract> {
     const trace = this.tracer();
     const spider = await this.spiderOther(network, deployment);
-    const contract = spider.contracts.get(otherAlias) as C;
+    const contract = spider.contracts.get(otherAlias) as TContract;
     if (!contract) {
       throw new Error(`Unable to find contract ${network}/${deployment}:${otherAlias}`);
     }
@@ -254,7 +254,7 @@ export class DeploymentManager {
   }
 
   /* Deploys a contract from Hardhat artifacts */
-  async _deploy<C extends Contract>(contractFile: string, deployArgs: any[], retries?: number): Promise<C> {
+  async _deploy<TContract extends Contract>(contractFile: string, deployArgs: any[], retries?: number): Promise<TContract> {
     if(this.config.saveBytecode) {
       const contractFileName = contractFile.split('/').reverse()[0].split('.')[0];
       const artifact = this.hre.artifacts.readArtifactSync(contractFileName);
@@ -276,7 +276,7 @@ export class DeploymentManager {
         const pendingTx = await signer.provider.getTransactionCount(signer.address, 'pending');
         console.log(`Pending transactions for ${contractFile} deployment: ${pendingTx}`);
 
-        return deploy<C>(contractFile, deployArgs, this.hre, await this.deployOpts());
+        return deploy<TContract>(contractFile, deployArgs, this.hre, await this.deployOpts());
       },
       retries
     );
@@ -358,9 +358,9 @@ export class DeploymentManager {
   }
 
   /* Deploys a contract from a build file, e.g. an one imported contract */
-  async _deployBuild<C extends Contract>(buildFile: BuildFile, deployArgs: any[], retries?: number): Promise<C> {
+  async _deployBuild<TContract extends Contract>(buildFile: BuildFile, deployArgs: any[], retries?: number): Promise<TContract> {
     const contract = await this.retry(
-      async () => deployBuild<C>(buildFile, deployArgs, this.hre, await this.deployOpts()),
+      async () => deployBuild<TContract>(buildFile, deployArgs, this.hre, await this.deployOpts()),
       retries
     );
     this.counter++;
@@ -533,15 +533,15 @@ export class DeploymentManager {
    * "Compound Comet"
    * ```
    **/
-  async contract<T extends Contract>(alias: string, signer?: SignerWithAddress | Wallet): Promise<T | undefined> {
+  async contract<TContract extends Contract>(alias: string, signer?: SignerWithAddress | Wallet): Promise<TContract | undefined> {
     const contracts = await this.contracts();
     const contract = contracts.get(alias);
-    return contract && contract.connect(signer ?? await this.getSigner()) as T;
+    return contract && contract.connect(signer ?? await this.getSigner()) as TContract;
   }
 
-  async getContractOrThrow<T extends Contract>(alias: string, signer?: SignerWithAddress): Promise<T> {
+  async getContractOrThrow<TContract extends Contract>(alias: string, signer?: SignerWithAddress): Promise<TContract> {
     const tag = `${this.network}/${this.deployment}`;
-    const contract = await this.contract<T>(alias, signer);
+    const contract = await this.contract<TContract>(alias, signer);
     if (!contract) {
       throw new Error(`${tag} deployment missing ${alias}`);
     }

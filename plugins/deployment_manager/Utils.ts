@@ -78,9 +78,9 @@ export function getPrimaryContract(buildFile: BuildFile): [string, ContractMetad
   return [targetContract, contractMetadata];
 }
 
-export function getEthersContract<C extends Contract>(address: string, buildFile: BuildFile, hre: HRE): C {
+export function getEthersContract<TContract extends Contract>(address: string, buildFile: BuildFile, hre: HRE): TContract {
   const [_, metadata] = getPrimaryContract(buildFile);
-  return new hre.ethers.Contract(address, metadata.abi, hre.ethers.provider) as C;
+  return new hre.ethers.Contract(address, metadata.abi, hre.ethers.provider) as TContract;
 }
 
 // merge two ABIs, duplicate entries are removed
@@ -98,17 +98,17 @@ export function mergeABI(abi0: ABI, abi1: ABI): ABIEntry[] {
   return Object.values(entries);
 }
 
-export function mergeContracts<C extends Contract>(address: string, contracts: Contract[], hre: HRE): C {
+export function mergeContracts<TContract extends Contract>(address: string, contracts: Contract[], hre: HRE): TContract {
   return contracts.slice(1).reduce((merged, contract) => {
     return new hre.ethers.Contract(
       address,
       mergeABI(merged.interface.format('json'), contract.interface.format('json')),
       hre.ethers.provider
     );
-  }, new hre.ethers.Contract(address, contracts[0].interface, hre.ethers.provider)) as C;
+  }, new hre.ethers.Contract(address, contracts[0].interface, hre.ethers.provider)) as TContract;
 }
 
-export function mergeIntoProxyContract<C extends Contract>(contracts: Contract[], hre: HRE): C {
+export function mergeIntoProxyContract<TContract extends Contract>(contracts: Contract[], hre: HRE): TContract {
   return mergeContracts(contracts.slice(-1)[0].address, contracts, hre);
 }
 

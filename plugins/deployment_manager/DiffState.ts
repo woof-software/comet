@@ -1,12 +1,11 @@
 import { diff as jestDiff } from 'jest-diff';
 import { diff } from 'deep-object-diff';
-import { CallOverrides, Contract } from 'ethers';
+import { Contract } from 'ethers';
 import { CometInterface } from '../../build/types';
-import { AssetInfoStructOutput } from '../../build/types/CometInterface';
 
-export async function diffState<C, S extends object>(
-  contract: C,
-  getState: (c: C, blockNumber?: number) => Promise<S>,
+export async function diffState(
+  contract: Contract,
+  getState: (c: Contract, blockNumber?: number) => Promise<object>,
   oldBlockNumber: number,
   newBlockNumber?: number
 ): Promise<object> {
@@ -29,7 +28,7 @@ export async function diffState<C, S extends object>(
 
 // Comet's parameters, plus one asset config per collateral keyed by the asset's symbol
 export async function getCometConfig(comet: CometInterface, blockNumber?: number) {
-  const blockTag: CallOverrides = { blockTag: blockNumber ?? 'latest' };
+  const blockTag = { blockTag: blockNumber ?? 'latest' };
 
   const [
     governor,
@@ -83,8 +82,19 @@ export async function getCometConfig(comet: CometInterface, blockNumber?: number
         ['function symbol() external view returns (string memory)'],
         comet.provider
       );
-      const symbol: string = await asset.symbol(blockTag);
-      return [symbol, toAssetConfig(assetInfo)] as const;
+      const symbol = await asset.symbol(blockTag);
+      // bigint instead of BigNumber, so migrations can compare against exp(...) values
+      const assetConfig = {
+        offset: assetInfo.offset,
+        asset: assetInfo.asset,
+        priceFeed: assetInfo.priceFeed,
+        scale: assetInfo.scale.toBigInt(),
+        borrowCollateralFactor: assetInfo.borrowCollateralFactor.toBigInt(),
+        liquidateCollateralFactor: assetInfo.liquidateCollateralFactor.toBigInt(),
+        liquidationFactor: assetInfo.liquidationFactor.toBigInt(),
+        supplyCap: assetInfo.supplyCap.toBigInt(),
+      };
+      return [symbol, assetConfig] as const;
     })
   );
 
@@ -110,19 +120,5 @@ export async function getCometConfig(comet: CometInterface, blockNumber?: number
     targetReserves: targetReserves.toBigInt(),
     numAssets,
     ...Object.fromEntries(assets),
-  };
-}
-
-// bigint instead of BigNumber, so migrations can compare against exp(...) values
-function toAssetConfig(info: AssetInfoStructOutput) {
-  return {
-    offset: info.offset,
-    asset: info.asset,
-    priceFeed: info.priceFeed,
-    scale: info.scale.toBigInt(),
-    borrowCollateralFactor: info.borrowCollateralFactor.toBigInt(),
-    liquidateCollateralFactor: info.liquidateCollateralFactor.toBigInt(),
-    liquidationFactor: info.liquidationFactor.toBigInt(),
-    supplyCap: info.supplyCap.toBigInt(),
   };
 }
