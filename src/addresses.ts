@@ -5,79 +5,10 @@ export function sameAddress(a: string, b: string): boolean {
   return utils.getAddress(a) === utils.getAddress(b);
 }
 
-// Nested groups (such as assets) and lists (such as REDSTONE_FEEDS) of addresses
-type AddressTree = string | readonly AddressTree[] | { readonly [key: string]: AddressTree };
-
-// Runs on load: every address must be EIP-55 checksummed (getAddress alone accepts lowercase, hiding typos).
-function assertAddressesAreValid<T extends AddressTree>(addresses: T): T {
-  for (const address of collectAddresses(addresses)) {
-    const checksummed = utils.getAddress(address);
-    if (address !== checksummed) {
-      throw new Error(`src/addresses.ts: ${address} is not EIP-55 checksummed, write it as ${checksummed}`);
-    }
-  }
-  return addresses;
-}
-
-// Returns every address in the tree
-function collectAddresses(tree: AddressTree): string[] {
-  if (typeof tree === 'string') return [tree];
-  return Object.values(tree).flatMap(collectAddresses);
-}
-
-// The external addresses a network can have; each network defines only some of them
-export interface NetworkAddresses {
-  // Tokens by symbol
-  assets?: { [symbol: string]: string };
-
-  // GovernorBravo that cloneGov copies onto local and testnet deployments
-  GOVERNOR_BRAVO_IMPL?: string;
-  GOVERNOR_BRAVO?: string;
-
-  // Renzo's oracle registry and its admin, used to repoint the stETH oracle on forks
-  RENZO_ORACLE?: string;
-  RENZO_ADMIN?: string;
-  STETH_ETH_FEED?: string;
-
-  // Bridges: L1 contracts used to simulate L2→L1 token bridging, and L2 system contracts
-  ARBITRUM_BRIDGE?: string;
-  ARBITRUM_OUTBOX?: string;
-  BASE_L1_PORTAL?: string;
-  OPTIMISM_L1_PORTAL?: string;
-  ARB_SYS?: string;
-  GATEWAY_ROUTER?: string;
-  STATE_RECEIVER?: string;
-  CHILD_CHAIN_MANAGER?: string;
-  L2_STANDARD_BRIDGE?: string;
-  SETTER_ROLE_ACCOUNT?: string;
-  // Bridged tokens that TokenSourcer mints through the bridge instead of searching for holders
-  BRIDGE_MINTABLE_TOKENS?: string[];
-
-  // CCTP
-  CCTP_TOKEN_MINTER?: string;
-  CCTP_TOKEN_MESSENGER?: string;
-
-  // CCIP
-  CCIP_ROUTER?: string;
-  CCIP_RONIN_OFF_RAMP?: string;
-  CCIP_COMMIT_STORE?: string;
-  CCIP_PRICE_REGISTRY?: string;
-  CCIP_TOKEN_ADMIN_REGISTRY?: string;
-
-  // DEXes and flash-loan source for the liquidation bot
-  BALANCER_VAULT?: string;
-  UNISWAP_ROUTER?: string;
-  UNISWAP_V3_FACTORY?: string;
-  SUSHISWAP_ROUTER?: string;
-
-  // Redstone feeds that scenarios replace with mocks, so prices stay fresh on a fork
-  REDSTONE_FEEDS?: string[];
-}
-
 // Every external contract address used by src/, scenario/ and plugins/, grouped by the network it lives on.
-// Network keys match DeploymentManager's network names, so code can look up ADDRESSES[dm.network].
+// Network keys match DeploymentManager's network names.
 // Whale lists stay in src/deploy/index.ts; market contracts stay in deployments/.
-export const ADDRESSES = assertAddressesAreValid({
+export const ADDRESSES = {
   mainnet: {
     assets: {
       WETH: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
@@ -207,10 +138,13 @@ export const ADDRESSES = assertAddressesAreValid({
       '0x85C4F855Bc0609D2584405819EdAEa3aDAbfE97D', // rsETH / ETH
     ],
   },
-} satisfies Record<string, NetworkAddresses>);
+};
 
-// Typed lookup by DeploymentManager network name; undefined for a network with no entry
-export function networkAddresses(network: string): NetworkAddresses | undefined {
-  const byNetwork: Record<string, NetworkAddresses> = ADDRESSES;
-  return byNetwork[network];
-}
+// Runs on load: every address must be EIP-55 checksummed (getAddress alone accepts lowercase, hiding typos).
+// JSON.stringify is only used to visit every nested value.
+JSON.stringify(ADDRESSES, (_key, value) => {
+  if (typeof value === 'string' && value !== utils.getAddress(value)) {
+    throw new Error(`src/addresses.ts: ${value} is not EIP-55 checksummed, write it as ${utils.getAddress(value)}`);
+  }
+  return value;
+});

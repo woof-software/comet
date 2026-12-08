@@ -3,7 +3,7 @@ import { BigNumber, Contract, Event, EventFilter } from 'ethers';
 import { erc20 } from './ERC20';
 import { DeploymentManager } from '../../deployment_manager/DeploymentManager';
 import { setNextBaseFeeToZero } from '../../../scenario/utils/hreUtils';
-import { ADDRESSES, networkAddresses, sameAddress } from '../../../src/addresses';
+import { ADDRESSES, sameAddress } from '../../../src/addresses';
 
 const getMaxEntry = (args: [string, BigNumber][]) =>
   args.reduce(([a1, m], [a2, e]) => (m.gte(e) == true ? [a1, m] : [a2, e]));
@@ -116,8 +116,7 @@ async function addTokens(
   block = block ?? (await ethers.provider.getBlockNumber());
   let tokenContract = new ethers.Contract(asset, erc20, ethers.provider);
   let filter = tokenContract.filters.Transfer();
-  const mintableByBridge: readonly string[] = networkAddresses(dm.network)?.BRIDGE_MINTABLE_TOKENS ?? [];
-  if (mintableByBridge.some(addr => sameAddress(addr, asset))) {
+  if (dm.network === 'unichain' && ADDRESSES.unichain.BRIDGE_MINTABLE_TOKENS.some(addr => sameAddress(addr, asset))) {
     await dm.hre.network.provider.request({
       method: 'hardhat_impersonateAccount',
       params: [ADDRESSES.unichain.L2_STANDARD_BRIDGE],

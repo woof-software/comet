@@ -1,12 +1,24 @@
 import { Contract } from 'ethers';
 import { JsonFragment } from '@ethersproject/abi';
 import { DeploymentManager } from '../../plugins/deployment_manager';
-import { ADDRESSES, networkAddresses } from '../../src/addresses';
+import { ADDRESSES } from '../../src/addresses';
 
 // Tokens whose CCIP prices are refreshed on each network
 const CCIP_TOKENS: { [network: string]: string[] } = {
   mainnet: [ADDRESSES.mainnet.assets.WETH, ADDRESSES.mainnet.assets.LINK, ADDRESSES.mainnet.assets.GHO],
   ronin: [ADDRESSES.ronin.assets.WETH, ADDRESSES.ronin.assets.WRON, ADDRESSES.ronin.assets.LINK],
+};
+
+// The CommitStore is impersonated to push fresh prices into the PriceRegistry
+const CCIP_CONTRACTS: { [network: string]: { commitStore: string, priceRegistry: string } } = {
+  mainnet: {
+    commitStore: ADDRESSES.mainnet.CCIP_COMMIT_STORE,
+    priceRegistry: ADDRESSES.mainnet.CCIP_PRICE_REGISTRY,
+  },
+  ronin: {
+    commitStore: ADDRESSES.ronin.CCIP_COMMIT_STORE,
+    priceRegistry: ADDRESSES.ronin.CCIP_PRICE_REGISTRY,
+  },
 };
 
 const dest = new Map<string, string>([
@@ -18,12 +30,12 @@ export async function updateCCIPStats(
   dm: DeploymentManager,
   tenderlyLogs?: any[]
 ) {
-  // The CommitStore is impersonated to push fresh prices into the PriceRegistry
-  const { CCIP_COMMIT_STORE: commitStore, CCIP_PRICE_REGISTRY: priceRegistry } = networkAddresses(dm.network) ?? {};
-  if (!commitStore || !priceRegistry) {
+  const contracts = CCIP_CONTRACTS[dm.network];
+  if (!contracts) {
     console.log(`No CCIP config for network ${dm.network}, skipping CCIP stats update.`);
     return;
   }
+  const { commitStore, priceRegistry } = contracts;
   const abi: JsonFragment[] = [
     {
       inputs: [
