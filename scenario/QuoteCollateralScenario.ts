@@ -35,42 +35,41 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       const { asset } = await comet.getAssetInfo(i);
 
       // Get baseScale first to calculate proper QUOTE_AMOUNT
-      const baseScale = (await comet.baseScale()).toBigInt();
+      const baseScale = (await comet.baseScale());
       // QUOTE_AMOUNT should be in base token units (e.g., 10000 * baseScale for 10000 base tokens)
       const QUOTE_AMOUNT = BigInt(10000) * baseScale;
-      
+
       // Get initial asset info and prices
       let assetInfo = await comet.getAssetInfoByAddress(asset);
-      const assetPrice = (await comet.getPrice(assetInfo.priceFeed)).toBigInt();
-      const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-      const factorScale = (await comet.factorScale()).toBigInt();
-      const assetScale = assetInfo.scale.toBigInt();
-      const liquidationFactor = assetInfo.liquidationFactor.toBigInt();
-      const storeFrontPriceFactor = (await comet.storeFrontPriceFactor()).toBigInt();
+      const assetPrice = (await comet.getPrice(assetInfo.priceFeed));
+      const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed()));
+      const factorScale = (await comet.factorScale());
+      const assetScale = assetInfo.scale;
+      const liquidationFactor = assetInfo.liquidationFactor;
+      const storeFrontPriceFactor = (await comet.storeFrontPriceFactor());
 
       // First quote with discount
-      const quoteAmount = (await comet.quoteCollateral(asset, QUOTE_AMOUNT)).toBigInt();
+      const quoteAmount = (await comet.quoteCollateral(asset, QUOTE_AMOUNT));
       const discountFactor = storeFrontPriceFactor * (factorScale - liquidationFactor) / factorScale;
       const assetPriceDiscounted = assetPrice * (factorScale - discountFactor) / factorScale;
       const expectedQuoteWithDiscount = (basePrice * QUOTE_AMOUNT * assetScale) / assetPriceDiscounted / baseScale;
       expect(quoteAmount).to.equal(expectedQuoteWithDiscount);
-      
+
       await context.setNextBaseFeeToZero();
-      await configurator.connect(admin.signer).updateAssetLiquidationFactor(comet.address, asset, 0n, { gasPrice: 0 });
+      await configurator.connect(admin.signer).updateAssetLiquidationFactor(await comet.getAddress(), asset, 0n, { gasPrice: 0 });
       await context.setNextBaseFeeToZero();
-      await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(configurator.address, comet.address, { gasPrice: 0 });
+      await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(await configurator.getAddress(), await comet.getAddress(), { gasPrice: 0 });
 
       assetInfo = await comet.getAssetInfoByAddress(asset);
       expect(assetInfo.liquidationFactor).to.equal(0);
 
       // Second quote without discount. The upgrade mined new blocks, so the prices are read again
-      const quoteAmountWithoutDiscount = (await comet.quoteCollateral(asset, QUOTE_AMOUNT)).toBigInt();
-      const assetPriceAfter = (await comet.getPrice(assetInfo.priceFeed)).toBigInt();
-      const basePriceAfter = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
+      const quoteAmountWithoutDiscount = (await comet.quoteCollateral(asset, QUOTE_AMOUNT));
+      const assetPriceAfter = (await comet.getPrice(assetInfo.priceFeed));
+      const basePriceAfter = (await comet.getPrice(await comet.baseTokenPriceFeed()));
       // When liquidationFactor = 0, no discount is applied, so the quote uses the oracle price directly (same formula as the contract)
-      const expectedQuoteWithoutDiscount = (basePriceAfter * QUOTE_AMOUNT * assetInfo.scale.toBigInt()) / assetPriceAfter / baseScale;
+      const expectedQuoteWithoutDiscount = (basePriceAfter * QUOTE_AMOUNT * assetInfo.scale) / assetPriceAfter / baseScale;
       expect(quoteAmountWithoutDiscount).to.equal(expectedQuoteWithoutDiscount);
     }
   );
 }
-

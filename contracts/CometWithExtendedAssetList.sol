@@ -446,8 +446,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
                 // so in case if excluded asset's oracle reverts (e.g. stale, broken, decommissioned),
                 // it won't block the entire collateralization check, and won't paralyze borrows and transfers.
                 // the asset has zero influence on their borrow capacity.
-                if (asset.borrowCollateralFactor == 0) { 
-                    continue; 
+                if (asset.borrowCollateralFactor == 0) {
+                    continue;
                 }
 
                 newAmount = mulPrice(
@@ -515,8 +515,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
                 // Skip assets that do not count toward the liquidation threshold. It avoids getPrice() call for price feed
                 // so in case if excluded asset's oracle reverts (e.g. stale, broken, decommissioned),
                 // it won't block the entire liquidation check, and won't paralyze liquidations of accounts which hold it.
-                if (asset.liquidateCollateralFactor == 0) { 
-                    continue; 
+                if (asset.liquidateCollateralFactor == 0) {
+                    continue;
                 }
 
                 assetPrices[i] = getPrice(asset.priceFeed);
@@ -1244,7 +1244,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
      */
     function withdrawCollateral(address src, address to, address asset, uint128 amount) internal {
         accrueAccountInternal(src);
-        
+
         uint128 srcCollateral = userCollateral[src][asset].balance;
         uint128 srcCollateralNew = srcCollateral - amount;
 
@@ -1443,7 +1443,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         //
         // By skipping the discount, the protocol sells such collateral at the fair oracle
         // price — no liquidation incentive is needed for non-liquidatable assets.
-        // Market price will be used if liquidationFactor == 0   
+        // Market price will be used if liquidationFactor == 0
         if (assetInfo.liquidationFactor != 0) {
             // Store front discount is derived from the collateral asset's liquidationFactor and storeFrontPriceFactor
             // discount = storeFrontPriceFactor * (1e18 - liquidationFactor)

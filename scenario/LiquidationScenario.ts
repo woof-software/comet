@@ -3,6 +3,8 @@ import { event, expect } from '../test/helpers';
 import { MAX_ASSETS, expectRevertCustom, isValidAssetIndex, timeUntilUnderwater, isTriviallySourceable, usesAssetList, isAssetDelisted, supportsExtendedPause } from './utils';
 import { matchesDeployment } from './utils';
 import { getConfigForScenario } from './utils/scenarioHelper';
+import { EventLog, parseEther, toQuantity } from 'ethers';
+import { getHardhatEthers } from '../plugins/deployment_manager/hardhat3/runtime';
 
 scenario(
   'Comet#liquidation > isLiquidatable=true for underwater position',
@@ -34,7 +36,7 @@ scenario(
       await world.increaseTime(timeBeforeLiquidation);
     }
 
-    await betty.withdrawAsset({ asset: baseToken, amount: BigInt(getConfigForScenario(context).liquidationBase) / 100n * baseScale.toBigInt() }); // force accrue
+    await betty.withdrawAsset({ asset: baseToken, amount: BigInt(getConfigForScenario(context).liquidationBase) / 100n * baseScale }); // force accrue
 
     expect(await comet.isLiquidatable(albert.address)).to.be.true;
   }
@@ -58,19 +60,17 @@ scenario(
   async ({ comet, actors }, context, world) => {
     // Set fees for USDT for testing
     const USDT = await world.deploymentManager.existing('USDT', await comet.baseToken(), world.base.network);
-    const USDTAdminAddress = await USDT.owner();
-    await world.deploymentManager.hre.network.provider.send('hardhat_setBalance', [
+    const USDTAdminAddress = await USDT.getFunction('owner')();
+    const ethers = await getHardhatEthers(world.deploymentManager.hre);
+    await ethers.provider.send('hardhat_setBalance', [
       USDTAdminAddress,
-      world.deploymentManager.hre.ethers.utils.hexStripZeros(world.deploymentManager.hre.ethers.utils.parseEther('100').toHexString()),
+      toQuantity(parseEther('100')),
     ]);
-    await world.deploymentManager.hre.network.provider.request({
-      method: 'hardhat_impersonateAccount',
-      params: [USDTAdminAddress],
-    });
+    await ethers.provider.send('hardhat_impersonateAccount', [USDTAdminAddress]);
     // mine a block to ensure the impersonation is effective
-    const USDTAdminSigner = await world.deploymentManager.hre.ethers.getSigner(USDTAdminAddress);
+    const USDTAdminSigner = await ethers.getSigner(USDTAdminAddress);
     // 10 basis points, and max 10 USDT
-    await USDT.connect(USDTAdminSigner).setParams(10, 10);
+    await USDT.connect(USDTAdminSigner).getFunction('setParams')(10, 10);
 
     const { albert, betty } = actors;
 
@@ -89,23 +89,23 @@ scenario(
     const lp1 = await comet.liquidatorPoints(betty.address);
 
     // increments absorber's numAbsorbs
-    expect(lp1.numAbsorbs).to.eq(lp0.numAbsorbs + 1);
+    expect(lp1.numAbsorbs).to.eq(lp0.numAbsorbs + 1n);
     // increases absorber's numAbsorbed
-    expect(lp1.numAbsorbed.toNumber()).to.eq(lp0.numAbsorbed.toNumber() + 1);
+    expect(lp1.numAbsorbed).to.eq(lp0.numAbsorbed + 1n);
     // XXX test approxSpend?
 
     const baseBalance = await albert.getCometBaseBalance();
-    expect(Number(baseBalance)).to.be.greaterThanOrEqual(0);
+    expect(baseBalance >= 0n).to.be.true;
 
     // clears out all of liquidated user's collateral
     const numAssets = await comet.numAssets();
     for (let i = 0; i < numAssets; i++) {
       const { asset } = await comet.getAssetInfo(i);
-      expect(await comet.collateralBalanceOf(albert.address, asset)).to.eq(0);
+      expect(await comet.collateralBalanceOf(albert.address, asset)).to.eq(0n);
     }
 
     // clears assetsIn
-    expect((await comet.userBasic(albert.address)).assetsIn).to.eq(0);
+    expect((await comet.userBasic(albert.address)).assetsIn).to.eq(0n);
   }
 );
 
@@ -129,7 +129,7 @@ scenario(
   async ({ comet, actors }, context, world) => {
     const { albert, betty } = actors;
     const baseToken = await comet.baseToken();
-    const baseBorrowMin = (await comet.baseBorrowMin()).toBigInt();
+    const baseBorrowMin = await comet.baseBorrowMin();
 
     await world.increaseTime(
       await timeUntilUnderwater({
@@ -168,7 +168,7 @@ scenario(
   async ({ comet, actors }, context, world) => {
     const { albert, betty } = actors;
 
-    
+
     const timeBeforeLiquidation = await timeUntilUnderwater({
       comet,
       actor: albert,
@@ -187,23 +187,23 @@ scenario(
     const lp1 = await comet.liquidatorPoints(betty.address);
 
     // increments absorber's numAbsorbs
-    expect(lp1.numAbsorbs).to.eq(lp0.numAbsorbs + 1);
+    expect(lp1.numAbsorbs).to.eq(lp0.numAbsorbs + 1n);
     // increases absorber's numAbsorbed
-    expect(lp1.numAbsorbed.toNumber()).to.eq(lp0.numAbsorbed.toNumber() + 1);
+    expect(lp1.numAbsorbed).to.eq(lp0.numAbsorbed + 1n);
     // XXX test approxSpend?
 
     const baseBalance = await albert.getCometBaseBalance();
-    expect(Number(baseBalance)).to.be.greaterThanOrEqual(0);
+    expect(baseBalance >= 0n).to.be.true;
 
     // clears out all of liquidated user's collateral
     const numAssets = await comet.numAssets();
     for (let i = 0; i < numAssets; i++) {
       const { asset } = await comet.getAssetInfo(i);
-      expect(await comet.collateralBalanceOf(albert.address, asset)).to.eq(0);
+      expect(await comet.collateralBalanceOf(albert.address, asset)).to.eq(0n);
     }
 
     // clears assetsIn
-    expect((await comet.userBasic(albert.address)).assetsIn).to.eq(0);
+    expect((await comet.userBasic(albert.address)).assetsIn).to.eq(0n);
   }
 );
 
@@ -239,10 +239,10 @@ scenario(
     );
 
     const ab0 = await betty.absorb({ absorber: betty.address, accounts: [albert.address] });
-    expect(ab0.events?.[2]?.event).to.be.equal('Transfer');
+    expect(event({ receipt: ab0 }, 2)).to.have.property('Transfer');
 
     const baseBalance = await albert.getCometBaseBalance();
-    expect(Number(baseBalance)).to.be.greaterThan(0);
+    expect(baseBalance > 0n).to.be.true;
   }
 );
 
@@ -265,7 +265,8 @@ scenario.skip(
     const { albert, betty, charles } = actors;
     const { asset: asset0Address, scale } = await comet.getAssetInfo(0);
 
-    const collateralBalance = scale.toBigInt() / 1000n; // .001
+    const collateralBalance = scale / 1000n; // .001
+    const cometAddress = await comet.getAddress();
 
     await world.increaseTime(
       await timeUntilUnderwater({
@@ -278,7 +279,7 @@ scenario.skip(
     await betty.absorb({ absorber: betty.address, accounts: [albert.address] });
 
     const txReceipt = await charles.withdrawAssetFrom({
-      src: comet.address,
+      src: cometAddress,
       dst: charles.address,
       asset: asset0Address,
       amount: collateralBalance
@@ -286,7 +287,7 @@ scenario.skip(
 
     expect(event({ receipt: txReceipt }, 0)).to.deep.equal({
       Transfer: {
-        from: comet.address,
+        from: cometAddress,
         to: charles.address,
         amount: collateralBalance
       }
@@ -294,7 +295,7 @@ scenario.skip(
 
     expect(event({ receipt: txReceipt }, 1)).to.deep.equal({
       WithdrawCollateral: {
-        src: comet.address,
+        src: cometAddress,
         to: charles.address,
         asset: asset0Address,
         amount: collateralBalance
@@ -347,48 +348,48 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       const { albert, admin } = actors;
       const { asset, borrowCollateralFactor, priceFeed, scale } = await comet.getAssetInfo(i);
       const collateralAsset = context.getAssetByAddress(asset);
-      const collateralScale = scale.toBigInt();
-      
+      const collateralScale = scale;
+
       // Get price feeds and scales
-      const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-      const collateralPrice = (await comet.getPrice(priceFeed)).toBigInt();
-      const baseScale = (await comet.baseScale()).toBigInt();
-      const factorScale = (await comet.factorScale()).toBigInt();
-      
+      const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed()));
+      const collateralPrice = (await comet.getPrice(priceFeed));
+      const baseScale = (await comet.baseScale());
+      const factorScale = (await comet.factorScale());
+
       // Target borrow amount (in base units, not wei)
       const targetBorrowBase = BigInt(getConfigForScenario(context, i).withdrawBase);
       const targetBorrowBaseWei = targetBorrowBase * baseScale;
-      
+
       // Calculate required collateral amount
       // Formula from CometBalanceConstraint.ts:
       const collateralWeiPerUnitBase = (collateralScale * basePrice) / collateralPrice;
       let collateralNeeded = (collateralWeiPerUnitBase * targetBorrowBaseWei) / baseScale;
-      collateralNeeded = (collateralNeeded * factorScale) / borrowCollateralFactor.toBigInt();
+      collateralNeeded = (collateralNeeded * factorScale) / borrowCollateralFactor;
       collateralNeeded = (collateralNeeded * 11n) / 10n; // add fudge factor to ensure collateralization
-      
+
       // Set up balances dynamically
       // 1. Source collateral tokens for albert
       await context.sourceTokens(collateralNeeded, collateralAsset, albert);
-      
+
       // 2. Approve and supply collateral
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: collateralNeeded });
-      
+
       // 3. Borrow base (this will make albert have negative base balance)
       const baseTokenAddress = await comet.baseToken();
       await albert.withdrawAsset({ asset: baseTokenAddress, amount: targetBorrowBaseWei });
-      
+
       // Verify initial state: position should be collateralized and not liquidatable
       expect(await comet.isLiquidatable(albert.address)).to.be.false;
-      
+
       // Set liquidateCF to 0 (CometWithExtendedAssetList allows this even if borrowCF > 0)
       // LiquidateCF can be set to 0, when borrowCF is zero, thus we need to set borrowCF to 0 first
       await context.setNextBaseFeeToZero();
-      await configurator.connect(admin.signer).updateAssetBorrowCollateralFactor(comet.address, asset, 0n, { gasPrice: 0 });
+      await configurator.connect(admin.signer).updateAssetBorrowCollateralFactor(await comet.getAddress(), asset, 0n, { gasPrice: 0 });
       await context.setNextBaseFeeToZero();
-      await configurator.connect(admin.signer).updateAssetLiquidateCollateralFactor(comet.address, asset, 0n, { gasPrice: 0 });
+      await configurator.connect(admin.signer).updateAssetLiquidateCollateralFactor(await comet.getAddress(), asset, 0n, { gasPrice: 0 });
       await context.setNextBaseFeeToZero();
-      await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(configurator.address, comet.address, { gasPrice: 0 });
+      await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(await configurator.getAddress(), await comet.getAddress(), { gasPrice: 0 });
 
       // Verify liquidateCF is 0
       const assetInfo = await comet.getAssetInfoByAddress(asset);
@@ -428,7 +429,7 @@ for (let i = 0; i < MAX_ASSETS; i++) {
   scenario(
     `Comet#liquidation > skips absorption of asset ${i} with liquidation factor = 0`,
     {
-      filter: async (ctx) => 
+      filter: async (ctx) =>
         await isValidAssetIndex(ctx, i) && await isTriviallySourceable(ctx, i, getConfigForScenario(ctx, i).supplyCollateral) && await usesAssetList(ctx) && !(await isAssetDelisted(ctx, i)) && await supportsExtendedPause(ctx),
       tokenBalances: async (ctx) => ({
         albert: { $base: '== 0' },
@@ -441,34 +442,34 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       const { albert, betty, admin } = actors;
       const { asset, borrowCollateralFactor, priceFeed, scale } = await comet.getAssetInfo(i);
       const collateralAsset = context.getAssetByAddress(asset);
-      const collateralScale = scale.toBigInt();
+      const collateralScale = scale;
       const baseToken = await comet.baseToken();
-      const baseScale = (await comet.baseScale()).toBigInt();
-      
+      const baseScale = (await comet.baseScale());
+
       // Get price feeds and scales
-      const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-      const collateralPrice = (await comet.getPrice(priceFeed)).toBigInt();
-      const factorScale = (await comet.factorScale()).toBigInt();
-      
+      const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed()));
+      const collateralPrice = (await comet.getPrice(priceFeed));
+      const factorScale = (await comet.factorScale());
+
       // Target borrow amount (in base units, not wei)
       const targetBorrowBase = BigInt(getConfigForScenario(context, i).withdrawBase);
       const targetBorrowBaseWei = targetBorrowBase * baseScale;
-      
+
       // Calculate required collateral amount
       // Formula from CometBalanceConstraint.ts:
       const collateralWeiPerUnitBase = (collateralScale * basePrice) / collateralPrice;
       let collateralNeeded = (collateralWeiPerUnitBase * targetBorrowBaseWei) / baseScale;
-      collateralNeeded = (collateralNeeded * factorScale) / borrowCollateralFactor.toBigInt();
+      collateralNeeded = (collateralNeeded * factorScale) / borrowCollateralFactor;
       collateralNeeded = (collateralNeeded * 11n) / 10n; // add fudge factor to ensure collateralization
-      
+
       // Set up balances dynamically
       // 1. Source collateral tokens for albert
       await context.sourceTokens(collateralNeeded, collateralAsset, albert);
-      
+
       // 2. Approve and supply collateral
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: collateralNeeded });
-      
+
       // 3. Borrow base (this will make albert have negative base balance)
       await albert.withdrawAsset({ asset: baseToken, amount: targetBorrowBaseWei });
 
@@ -489,11 +490,11 @@ for (let i = 0; i < MAX_ASSETS; i++) {
 
       // Verify account is liquidatable
       expect(await comet.isLiquidatable(albert.address)).to.be.true;
-      
+
       await context.setNextBaseFeeToZero();
-      await configurator.connect(admin.signer).updateAssetLiquidationFactor(comet.address, asset, 0n, { gasPrice: 0 });
+      await configurator.connect(admin.signer).updateAssetLiquidationFactor(await comet.getAddress(), asset, 0n, { gasPrice: 0 });
       await context.setNextBaseFeeToZero();
-      await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(configurator.address, comet.address, { gasPrice: 0 });
+      await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(await configurator.getAddress(), await comet.getAddress(), { gasPrice: 0 });
 
       // Verify liquidationFactor is 0
       expect((await comet.getAssetInfoByAddress(asset)).liquidationFactor).to.equal(0);
@@ -504,7 +505,7 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       const userCollateralBefore = (await comet.userCollateral(albert.address, asset)).balance;
       const totalsBefore = (await comet.totalsCollateral(asset)).totalSupplyAsset;
       // Accrual changes the indexes, not the principals, so these stay exact through the absorb
-      const principalBefore = (await comet.userBasic(albert.address)).principal.toBigInt();
+      const principalBefore = (await comet.userBasic(albert.address)).principal;
       expect(principalBefore).to.be.lessThan(0n);
       const totalsBasicBefore = await comet.totalsBasic();
 
@@ -513,16 +514,18 @@ for (let i = 0; i < MAX_ASSETS; i++) {
       // The collateral with liquidation factor = 0 is not seized
       expect((await comet.userCollateral(albert.address, asset)).balance).to.equal(userCollateralBefore);
       expect((await comet.totalsCollateral(asset)).totalSupplyAsset).to.equal(totalsBefore);
-      expect(receipt.events.filter(e => e.event === 'AbsorbCollateral')).to.have.length(0);
+      expect(receipt.logs.filter((log): log is EventLog => log instanceof EventLog)
+        .filter(log => log.eventName === 'AbsorbCollateral')).to.have.length(0);
 
       // The debt is still absorbed: nothing was seized, so the reserves cover all of it and albert ends at 0
-      const absorbDebt = receipt.events.filter(e => e.event === 'AbsorbDebt' && e.args.borrower === albert.address);
+      const absorbDebt = receipt.logs.filter((log): log is EventLog => log instanceof EventLog)
+        .filter(log => log.eventName === 'AbsorbDebt' && log.args.borrower === albert.address);
       expect(absorbDebt).to.have.length(1);
-      expect(absorbDebt[0].args.basePaidOut.toBigInt()).to.be.greaterThan(0n);
+      expect(absorbDebt[0].args.basePaidOut).to.be.greaterThan(0n);
       expect((await comet.userBasic(albert.address)).principal).to.equal(0);
       expect(await comet.borrowBalanceOf(albert.address)).to.equal(0);
       const totalsBasicAfter = await comet.totalsBasic();
-      expect(totalsBasicAfter.totalBorrowBase).to.equal(totalsBasicBefore.totalBorrowBase.toBigInt() + principalBefore);
+      expect(totalsBasicAfter.totalBorrowBase).to.equal(totalsBasicBefore.totalBorrowBase + principalBefore);
       expect(totalsBasicAfter.totalSupplyBase).to.equal(totalsBasicBefore.totalSupplyBase);
     }
   );
@@ -571,20 +574,20 @@ scenario(
   async ({ comet, configurator, proxyAdmin, actors }, context, world) => {
     const { albert, betty, admin } = actors;
     const baseToken = await comet.baseToken();
-    const baseScale = (await comet.baseScale()).toBigInt();
-    const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-    const factorScale = (await comet.factorScale()).toBigInt();
+    const baseScale = (await comet.baseScale());
+    const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed()));
+    const factorScale = (await comet.factorScale());
 
     // ── Step 1: Supply two different collateral assets ──
     // Asset0 — this one will later be de-listed (liquidationFactor set to 0)
     const assetInfo0 = await comet.getAssetInfo(0);
     const collateralAsset0 = context.getAssetByAddress(assetInfo0.asset);
-    const collateralPrice0 = (await comet.getPrice(assetInfo0.priceFeed)).toBigInt();
+    const collateralPrice0 = (await comet.getPrice(assetInfo0.priceFeed));
 
     // Asset1 — this one keeps normal parameters and should be seized during absorption
     const assetInfo1 = await comet.getAssetInfo(1);
     const collateralAsset1 = context.getAssetByAddress(assetInfo1.asset);
-    const collateralPrice1 = (await comet.getPrice(assetInfo1.priceFeed)).toBigInt();
+    const collateralPrice1 = (await comet.getPrice(assetInfo1.priceFeed));
 
     // Calculate how much of each collateral to supply so that combined they cover the borrow.
     // We split the borrow coverage roughly 50/50 between the two assets.
@@ -593,25 +596,25 @@ scenario(
     const halfBorrowWei = targetBorrowBaseWei / 2n;
 
     // Collateral needed for asset0 (covers ~half the borrow)
-    const collateralWeiPerUnitBase0 = (assetInfo0.scale.toBigInt() * basePrice) / collateralPrice0;
+    const collateralWeiPerUnitBase0 = (assetInfo0.scale * basePrice) / collateralPrice0;
     let collateralNeeded0 = (collateralWeiPerUnitBase0 * halfBorrowWei) / baseScale;
-    collateralNeeded0 = (collateralNeeded0 * factorScale) / assetInfo0.borrowCollateralFactor.toBigInt();
+    collateralNeeded0 = (collateralNeeded0 * factorScale) / assetInfo0.borrowCollateralFactor;
     collateralNeeded0 = (collateralNeeded0 * 12n) / 10n; // 20% buffer
 
     // Collateral needed for asset1 (covers ~half the borrow)
-    const collateralWeiPerUnitBase1 = (assetInfo1.scale.toBigInt() * basePrice) / collateralPrice1;
+    const collateralWeiPerUnitBase1 = (assetInfo1.scale * basePrice) / collateralPrice1;
     let collateralNeeded1 = (collateralWeiPerUnitBase1 * halfBorrowWei) / baseScale;
-    collateralNeeded1 = (collateralNeeded1 * factorScale) / assetInfo1.borrowCollateralFactor.toBigInt();
+    collateralNeeded1 = (collateralNeeded1 * factorScale) / assetInfo1.borrowCollateralFactor;
     collateralNeeded1 = (collateralNeeded1 * 12n) / 10n; // 20% buffer
 
     // Source, approve, and supply collateral asset0
     await context.sourceTokens(collateralNeeded0, collateralAsset0, albert);
-    await collateralAsset0.approve(albert, comet.address);
+    await collateralAsset0.approve(albert, await comet.getAddress());
     await albert.safeSupplyAsset({ asset: collateralAsset0.address, amount: collateralNeeded0 });
 
     // Source, approve, and supply collateral asset1
     await context.sourceTokens(collateralNeeded1, collateralAsset1, albert);
-    await collateralAsset1.approve(albert, comet.address);
+    await collateralAsset1.approve(albert, await comet.getAddress());
     await albert.safeSupplyAsset({ asset: collateralAsset1.address, amount: collateralNeeded1 });
 
     // ── Step 2: Borrow base tokens ──
@@ -645,11 +648,11 @@ scenario(
     // entirely — not seize it, not call getPrice() on it.
     await context.setNextBaseFeeToZero();
     await configurator.connect(admin.signer).updateAssetLiquidationFactor(
-      comet.address, assetInfo0.asset, 0n, { gasPrice: 0 }
+      await comet.getAddress(), assetInfo0.asset, 0n, { gasPrice: 0 }
     );
     await context.setNextBaseFeeToZero();
     await proxyAdmin.connect(admin.signer).deployAndUpgradeTo(
-      configurator.address, comet.address, { gasPrice: 0 }
+      await configurator.getAddress(), await comet.getAddress(), { gasPrice: 0 }
     );
 
     // Verify liquidationFactor for asset0 is now 0
@@ -666,7 +669,7 @@ scenario(
     const collateralBalance1_before = (await comet.userCollateral(albert.address, assetInfo1.asset)).balance;
     const totalSupply1_before = (await comet.totalsCollateral(assetInfo1.asset)).totalSupplyAsset;
     // Accrual changes the indexes, not the principals, so these stay exact through the absorb
-    const principalBefore = (await comet.userBasic(albert.address)).principal.toBigInt();
+    const principalBefore = (await comet.userBasic(albert.address)).principal;
     expect(principalBefore).to.be.lessThan(0n);
     const totalsBasicBefore = await comet.totalsBasic();
 
@@ -688,24 +691,25 @@ scenario(
     expect((await comet.userCollateral(albert.address, assetInfo1.asset)).balance)
       .to.equal(0);
     expect((await comet.totalsCollateral(assetInfo1.asset)).totalSupplyAsset)
-      .to.equal(totalSupply1_before.sub(collateralBalance1_before));
+      .to.equal((totalSupply1_before - collateralBalance1_before));
 
     // Only asset1 was seized, all of it
-    const absorbedCollateral = receipt.events.filter(e => e.event === 'AbsorbCollateral' && e.args.borrower === albert.address);
+    const absorbedCollateral = receipt.logs.filter((log): log is EventLog => log instanceof EventLog)
+      .filter(log => log.eventName === 'AbsorbCollateral' && log.args.borrower === albert.address);
     expect(absorbedCollateral).to.have.length(1);
     expect(absorbedCollateral[0].args.asset).to.equal(assetInfo1.asset);
     expect(absorbedCollateral[0].args.collateralAbsorbed).to.equal(collateralBalance1_before);
 
     // Debt was absorbed: the borrow is gone, and any asset1 value above the debt is credited to albert as supply
-    const absorbDebt = receipt.events.filter(e => e.event === 'AbsorbDebt' && e.args.borrower === albert.address);
+    const absorbDebt = receipt.logs.filter((log): log is EventLog => log instanceof EventLog)
+      .filter(log => log.eventName === 'AbsorbDebt' && log.args.borrower === albert.address);
     expect(absorbDebt).to.have.length(1);
-    expect(absorbDebt[0].args.basePaidOut.toBigInt()).to.be.greaterThan(0n);
-    const principalAfter = (await comet.userBasic(albert.address)).principal.toBigInt();
+    expect(absorbDebt[0].args.basePaidOut).to.be.greaterThan(0n);
+    const principalAfter = (await comet.userBasic(albert.address)).principal;
     expect(principalAfter).to.be.gte(0n);
     expect(await comet.borrowBalanceOf(albert.address)).to.equal(0);
     const totalsBasicAfter = await comet.totalsBasic();
-    expect(totalsBasicAfter.totalBorrowBase).to.equal(totalsBasicBefore.totalBorrowBase.toBigInt() + principalBefore);
-    expect(totalsBasicAfter.totalSupplyBase).to.equal(totalsBasicBefore.totalSupplyBase.toBigInt() + principalAfter);
+    expect(totalsBasicAfter.totalBorrowBase).to.equal(totalsBasicBefore.totalBorrowBase + principalBefore);
+    expect(totalsBasicAfter.totalSupplyBase).to.equal(totalsBasicBefore.totalSupplyBase + principalAfter);
   }
 );
-

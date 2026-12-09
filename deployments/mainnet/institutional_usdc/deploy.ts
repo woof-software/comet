@@ -1,5 +1,5 @@
-import { Deployed, DeploymentManager } from '../../../plugins/deployment_manager';
-import { DeploySpec } from '../../../src/deploy';
+import type { Deployed, DeploymentManager } from '../../../plugins/deployment_manager';
+import type { DeploySpec } from '../../../src/deploy';
 
 // The institutional USDC market is already live on mainnet (see roots.json).
 // Nothing is deployed here: the script only returns the existing contracts so

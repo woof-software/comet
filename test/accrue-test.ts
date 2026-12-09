@@ -1,8 +1,14 @@
-import { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from 'build/types';
-import { ethers, expect, exp, makeProtocol, oneMonth, oneDay, defaultAssets, UserBasic, SnapshotRestorer, takeSnapshot} from './helpers';
-import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
-import { BigNumber } from 'ethers';
-import { TotalsBasicStructOutput } from 'build/types/CometHarnessInterfaceExtendedAssetList';
+import { getNumber } from 'ethers';
+import type { EventLog } from 'ethers';
+import { CometHarnessExtendedAssetList__factory } from '../build/types';
+import type { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from '../build/types';
+import type { HardhatEthersSigner as SignerWithAddress } from '@nomicfoundation/hardhat-ethers/types';
+import { ethers, expect, exp, fastForward, getBlock, makeProtocol, wait, setTotalsBasic, oneMonth, oneDay, defaultAssets } from './helpers';
+import { takeSnapshot } from './helpers/snapshot';
+import type { SnapshotRestorer } from './helpers/snapshot';
+
+type UserBasic = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['userBasic']>>;
+type TotalsBasicStructOutput = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['totalsBasic']>>;
 
 describe('accrue', function () {
   // Constants
@@ -108,7 +114,7 @@ describe('accrue', function () {
     });
 
     it('accruing with no positions should be possible', async function () {
-      await expect(comet.accrueAccount(alice.address)).to.not.be.reverted;
+      await expect(comet.accrueAccount(alice.address)).to.not.revert(ethers);
     });
 
     it('utilization should still be 0 after accrue with no borrowers', async function () {
@@ -148,12 +154,12 @@ describe('accrue', function () {
 
       before(async function () {
         totalsBefore = await comet.totalsBasic();
-        await baseToken.allocateTo(comet.address, seedAmount);
+        await baseToken.allocateTo((await comet.getAddress()), seedAmount);
         await ethers.provider.send('evm_increaseTime', [oneDay]);
         await ethers.provider.send('evm_mine', []);
         await comet.accrueAccount(alice.address);
         totalsAfter = await comet.totalsBasic();
-        timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
+        timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
       });
 
       // Seeding only moves tokens into the protocol; it creates no supply or borrow, so the market is still empty
@@ -198,7 +204,7 @@ describe('accrue', function () {
 
   describe('lending position', function () {
     let totalsBefore: TotalsBasicStructOutput;
-    let totalSupplyBaseAfterSupply: BigNumber;
+    let totalSupplyBaseAfterSupply: bigint;
     let userBasicBefore: UserBasic;
     let lastAccrualTimeBeforeAccrue: number;
 
@@ -208,14 +214,14 @@ describe('accrue', function () {
 
     it('should allow supplying', async function () {
       await baseToken.allocateTo(alice.address, supplyAmount);
-      await baseToken.connect(alice).approve(comet.address, supplyAmount);
-      await comet.connect(alice).supply(baseToken.address, supplyAmount);
+      await baseToken.connect(alice).approve((await comet.getAddress()), supplyAmount);
+      await comet.connect(alice).supply((await baseToken.getAddress()), supplyAmount);
     });
 
     it('last accrue should be with supply', async function () {
       const block = await ethers.provider.getBlock('latest');
       const totalsAfter = await comet.totalsBasic();
-      expect(totalsAfter.lastAccrualTime).to.equal(block.timestamp);
+      expect(getNumber(totalsAfter.lastAccrualTime)).to.equal(block.timestamp);
     });
 
     it('utilization should be 0 with no borrowers', async function () {
@@ -235,7 +241,7 @@ describe('accrue', function () {
 
     it('total supply base should reflect supplied principal', async function () {
       const totalsAfter = await comet.totalsBasic();
-      const expectedPrincipal = BigNumber.from(supplyAmount).mul(INDEX_SCALE).div(totalsAfter.baseSupplyIndex);
+      const expectedPrincipal = supplyAmount * INDEX_SCALE / totalsAfter.baseSupplyIndex;
       expect(totalsAfter.totalSupplyBase).to.be.closeTo(expectedPrincipal, 1);
       totalSupplyBaseAfterSupply = totalsAfter.totalSupplyBase;
     });
@@ -260,7 +266,7 @@ describe('accrue', function () {
       await ethers.provider.send('evm_increaseTime', [oneMonth]);
       await ethers.provider.send('evm_mine', []);
       userBasicBefore = await comet.userBasic(alice.address);
-      lastAccrualTimeBeforeAccrue = (await comet.totalsBasic()).lastAccrualTime;
+      lastAccrualTimeBeforeAccrue = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
       await comet.accrueAccount(alice.address);
     });
@@ -268,14 +274,14 @@ describe('accrue', function () {
     it('supply index should accrue with utilization = 0', async function () {
       const totalsAfter = await comet.totalsBasic();
       const supplyRate = await comet.getSupplyRate(0);
-      expect(totalsAfter.baseSupplyIndex).to.be.closeTo(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(supplyRate).mul(oneMonth).div(exp(1, 18))), supplyRate.div(100));
+      expect(totalsAfter.baseSupplyIndex).to.be.closeTo(totalsBefore.baseSupplyIndex + totalsBefore.baseSupplyIndex * supplyRate * BigInt(oneMonth) / exp(1, 18), supplyRate / 100n);
     });
 
     it('tracking supply index should accrue with utilization = 0', async function () {
       const totalsAfter = await comet.totalsBasic();
       // Measured, not oneMonth + 1: under coverage the accrue block can land a second later
-      const timeElapsed = totalsAfter.lastAccrualTime - lastAccrualTimeBeforeAccrue;
-      expect(totalsAfter.trackingSupplyIndex).to.equal(BigNumber.from(0).add(BigNumber.from(config.baseTrackingSupplySpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsAfter.totalSupplyBase)));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - lastAccrualTimeBeforeAccrue;
+      expect(totalsAfter.trackingSupplyIndex).to.equal(0n + config.baseTrackingSupplySpeed * BigInt(timeElapsed) * baseTokenScale / totalsAfter.totalSupplyBase);
     });
 
     it('total supply base should not change after accrue', async function () {
@@ -302,15 +308,15 @@ describe('accrue', function () {
     it('user tracking index should accrue after supply interest', async function () {
       const userBasicAfter = await comet.userBasic(alice.address);
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - lastAccrualTimeBeforeAccrue;
-      const expectedTrackingIndex = userBasicBefore.baseTrackingIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsAfter.totalSupplyBase));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - lastAccrualTimeBeforeAccrue;
+      const expectedTrackingIndex = userBasicBefore.baseTrackingIndex + config.baseTrackingSupplySpeed * BigInt(timeElapsed) * baseTokenScale / totalsAfter.totalSupplyBase;
       expect(userBasicAfter.baseTrackingIndex).to.be.closeTo(expectedTrackingIndex, 1);
     });
 
     it('user tracking accrued should accrue after supply interest', async function () {
       const userBasicAfter = await comet.userBasic(alice.address);
       const totalsAfter = await comet.totalsBasic();
-      const expectedTrackingAccrued = userBasicBefore.principal.mul(totalsAfter.trackingSupplyIndex.sub(userBasicBefore.baseTrackingIndex)).div(INDEX_SCALE);
+      const expectedTrackingAccrued = userBasicBefore.principal * (totalsAfter.trackingSupplyIndex - userBasicBefore.baseTrackingIndex) / INDEX_SCALE;
       expect(userBasicAfter.baseTrackingAccrued).to.equal(expectedTrackingAccrued);
     });
 
@@ -326,16 +332,16 @@ describe('accrue', function () {
     let totalsBefore: TotalsBasicStructOutput;
     let userBasicBefore: UserBasic;
 
-    let supplyRateBefore: BigNumber;
-    let borrowRateBefore: BigNumber;
+    let supplyRateBefore: bigint;
+    let borrowRateBefore: bigint;
 
     before(async function () {
       // Bob supplies 1 WETH as collateral
       await collaterals.WETH.connect(bob).allocateTo(bob.address, exp(1, 18));
-      await collaterals.WETH.connect(bob).approve(comet.address, exp(1, 18));
-      await comet.connect(bob).supply(collaterals.WETH.address, exp(1, 18));
+      await collaterals.WETH.connect(bob).approve((await comet.getAddress()), exp(1, 18));
+      await comet.connect(bob).supply((await collaterals.WETH.getAddress()), exp(1, 18));
 
-      await expect(comet.connect(bob).withdraw(baseToken.address, borrowAmount)).to.not.be.reverted;
+      await expect(comet.connect(bob).withdraw((await baseToken.getAddress()), borrowAmount)).to.not.revert(ethers);
       totalsBefore = await comet.totalsBasic();
       userBasicBefore = await comet.userBasic(bob.address);
 
@@ -360,14 +366,14 @@ describe('accrue', function () {
 
     it('supply index should accrue with utilization > 0', async function () {
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(supplyRateBefore).mul(timeElapsed).div(exp(1, 18))));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
+      expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex + totalsBefore.baseSupplyIndex * supplyRateBefore * BigInt(timeElapsed) / exp(1, 18));
     });
 
     it('tracking supply index should accrue with utilization > 0', async function () {
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
+      expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex + config.baseTrackingSupplySpeed * BigInt(timeElapsed) * baseTokenScale / totalsBefore.totalSupplyBase);
     });
 
     it('total supply base should not change after accrue with utilization > 0', async function () {
@@ -377,14 +383,14 @@ describe('accrue', function () {
 
     it('borrow index should accrue with utilization > 0', async function () {
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      expect(totalsAfter.baseBorrowIndex).to.be.equal(totalsBefore.baseBorrowIndex.add(totalsBefore.baseBorrowIndex.mul(borrowRateBefore).mul(timeElapsed).div(exp(1, 18))));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
+      expect(totalsAfter.baseBorrowIndex).to.be.equal(totalsBefore.baseBorrowIndex + totalsBefore.baseBorrowIndex * borrowRateBefore * BigInt(timeElapsed) / exp(1, 18));
     });
 
     it('tracking borrow index should accrue with utilization > 0', async function () {
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex.add(BigNumber.from(config.baseTrackingBorrowSpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsBefore.totalBorrowBase)));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
+      expect(totalsAfter.trackingBorrowIndex).to.equal(totalsBefore.trackingBorrowIndex + config.baseTrackingBorrowSpeed * BigInt(timeElapsed) * baseTokenScale / totalsBefore.totalBorrowBase);
     });
 
     it('total borrow base should not change after accrue with utilization > 0', async function () {
@@ -400,15 +406,15 @@ describe('accrue', function () {
     it('user tracking index should accrue after borrow interest', async function () {
       const userBasicAfter = await comet.userBasic(bob.address);
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
-      const expectedBorrowTrackingIndex = userBasicBefore.baseTrackingIndex.add(BigNumber.from(config.baseTrackingBorrowSpeed).mul(timeElapsed).mul(baseTokenScale).div(totalsAfter.totalBorrowBase));
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
+      const expectedBorrowTrackingIndex = userBasicBefore.baseTrackingIndex + config.baseTrackingBorrowSpeed * BigInt(timeElapsed) * baseTokenScale / totalsAfter.totalBorrowBase;
       expect(userBasicAfter.baseTrackingIndex).to.be.closeTo(expectedBorrowTrackingIndex, 1);
     });
 
     it('user tracking accrued should accrue after borrow interest', async function () {
       const userBasicAfter = await comet.userBasic(bob.address);
       const totalsAfter = await comet.totalsBasic();
-      const expectedBorrowTrackingAccrued = userBasicBefore.principal.mul(-1).mul(totalsAfter.trackingBorrowIndex.sub(userBasicBefore.baseTrackingIndex)).div(INDEX_SCALE);
+      const expectedBorrowTrackingAccrued = userBasicBefore.principal * -1n * (totalsAfter.trackingBorrowIndex - userBasicBefore.baseTrackingIndex) / INDEX_SCALE;
       expect(userBasicAfter.baseTrackingAccrued).to.equal(expectedBorrowTrackingAccrued);
     });
 
@@ -425,10 +431,10 @@ describe('accrue', function () {
     });
 
     it('should allow repaying borrowed position', async function () {
-      const repayAmount = (await comet.borrowBalanceOf(bob.address)).add(100); // overpay to account for interest
+      const repayAmount = (await comet.borrowBalanceOf(bob.address)) + 100n; // overpay to account for interest
       await baseToken.connect(bob).allocateTo(bob.address, repayAmount);
-      await baseToken.connect(bob).approve(comet.address, repayAmount);
-      await comet.connect(bob).supply(baseToken.address, repayAmount);
+      await baseToken.connect(bob).approve((await comet.getAddress()), repayAmount);
+      await comet.connect(bob).supply((await baseToken.getAddress()), repayAmount);
     });
 
     it('borrow balance should be 0 after repay', async function () {
@@ -459,11 +465,11 @@ describe('accrue', function () {
       });
 
       it('supply index should update after repay accrue', async function () {
-        expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(await comet.getSupplyRate(0)).mul(1).div(exp(1, 18))));
+        expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex + totalsBefore.baseSupplyIndex * await comet.getSupplyRate(0) * 1n / exp(1, 18));
       });
 
       it('tracking supply index should update after repay accrue', async function () {
-        expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(1).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
+        expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex + config.baseTrackingSupplySpeed * 1n * baseTokenScale / totalsBefore.totalSupplyBase);
       });
 
       it('borrow index should not change after repay accrue because total borrow is 0', async function () {
@@ -499,37 +505,35 @@ describe('accrue', function () {
   describe('liquidation', function () {
     const suppliedCollateral = exp(1, 18);
 
-    let borrowedAmount: BigNumber;
-    let liquidatedAmount: BigNumber;
+    let borrowedAmount: bigint;
+    let liquidatedAmount: bigint;
 
     before(async function () {
       // Prepare position for liquidation
       await collaterals.WETH.connect(dave).allocateTo(dave.address, suppliedCollateral);
-      await collaterals.WETH.connect(dave).approve(comet.address, suppliedCollateral);
-      await comet.connect(dave).supply(collaterals.WETH.address, suppliedCollateral);
+      await collaterals.WETH.connect(dave).approve((await comet.getAddress()), suppliedCollateral);
+      await comet.connect(dave).supply((await collaterals.WETH.getAddress()), suppliedCollateral);
 
       // The harness returns the exact borrow limit. The borrow principal is rounded up, so its present value can
       // come out 1 wei above the requested amount. Borrowing 1 wei less than the limit keeps the position collateralized.
-      const maxBorrow = (await comet.getBorrowLimit(dave.address)).sub(1);
+      const maxBorrow = (await comet.getBorrowLimit(dave.address)) - 1n;
       borrowedAmount = maxBorrow;
 
       // Alice adds liquidity so the max borrow stays under the 200% utilization cap
       await baseToken.allocateTo(alice.address, maxBorrow);
-      await baseToken.connect(alice).approve(comet.address, maxBorrow);
-      await comet.connect(alice).supply(baseToken.address, maxBorrow);
+      await baseToken.connect(alice).approve((await comet.getAddress()), maxBorrow);
+      await comet.connect(alice).supply((await baseToken.getAddress()), maxBorrow);
 
-      await comet.connect(dave).withdraw(baseToken.address, maxBorrow);
+      await comet.connect(dave).withdraw((await baseToken.getAddress()), maxBorrow);
 
       // Liquidation starts once collateral value times the liquidate collateral factor falls below the debt value.
       // The price is solved from Dave's current debt: the price at which the collateral exactly covers the debt,
       // rounded down, then lowered by one unit. One price unit on 1 WETH is worth more than the protocol's rounding,
       // so the position is liquidatable right away, without waiting for interest to push the debt up.
-      const wethInfo = await comet.getAssetInfoByAddress(collaterals.WETH.address);
+      const wethInfo = await comet.getAssetInfoByAddress((await collaterals.WETH.getAddress()));
       const basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
-      const debtValue = (await comet.borrowBalanceOf(dave.address)).mul(basePrice).div(await comet.baseScale());
-      const droppedPrice = debtValue.mul(FACTOR_SCALE).mul(wethInfo.scale)
-        .div(BigNumber.from(suppliedCollateral).mul(wethInfo.liquidateCollateralFactor))
-        .sub(1);
+      const debtValue = (await comet.borrowBalanceOf(dave.address)) * basePrice / await comet.baseScale();
+      const droppedPrice = debtValue * FACTOR_SCALE * wethInfo.scale / (suppliedCollateral * wethInfo.liquidateCollateralFactor) - 1n;
       await priceFeeds.WETH.setPrice(droppedPrice);
     });
 
@@ -541,7 +545,14 @@ describe('accrue', function () {
     it('should allow liquidation', async function () {
       const liquidateTx = await comet.connect(alice).absorb(alice.address, [dave.address]);
       const receipt = await liquidateTx.wait();
-      liquidatedAmount = receipt.events?.filter((x) => x.event === 'AbsorbDebt')[0].args.basePaidOut;
+      if (!receipt) throw new Error('Liquidation transaction receipt not found');
+      const cometAddress = await comet.getAddress();
+      const absorbDebt = receipt.logs.find((log): log is EventLog =>
+        log.address.toLowerCase() === cometAddress.toLowerCase() &&
+          'args' in log && log.fragment.name === 'AbsorbDebt'
+      );
+      if (!absorbDebt) throw new Error('AbsorbDebt event not found');
+      liquidatedAmount = absorbDebt.args.basePaidOut;
       expect(liquidatedAmount).to.be.gt(borrowedAmount);
     });
 
@@ -560,11 +571,11 @@ describe('accrue', function () {
       });
 
       it('supply index should update after liquidation accrue', async function () {
-        expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex.add(totalsBefore.baseSupplyIndex.mul(await comet.getSupplyRate(0)).mul(1).div(exp(1, 18))));
+        expect(totalsAfter.baseSupplyIndex).to.be.equal(totalsBefore.baseSupplyIndex + totalsBefore.baseSupplyIndex * await comet.getSupplyRate(0) * 1n / exp(1, 18));
       });
 
       it('tracking supply index should update after liquidation accrue', async function () {
-        expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex.add(BigNumber.from(config.baseTrackingSupplySpeed).mul(1).mul(baseTokenScale).div(totalsBefore.totalSupplyBase)));
+        expect(totalsAfter.trackingSupplyIndex).to.equal(totalsBefore.trackingSupplyIndex + config.baseTrackingSupplySpeed * 1n * baseTokenScale / totalsBefore.totalSupplyBase);
       });
 
       it('borrow index should not change after liquidation accrue because the absorbed debt left total borrow at 0', async function () {
@@ -603,14 +614,14 @@ describe('accrue', function () {
       // Open a borrow so utilization > 0 and the borrow index accrues too (not only the supply index)
       const lenderSupply = exp(1_000, baseTokenDecimals);
       await baseToken.connect(alice).allocateTo(alice.address, lenderSupply);
-      await baseToken.connect(alice).approve(comet.address, lenderSupply);
-      await comet.connect(alice).supply(baseToken.address, lenderSupply);
+      await baseToken.connect(alice).approve((await comet.getAddress()), lenderSupply);
+      await comet.connect(alice).supply((await baseToken.getAddress()), lenderSupply);
 
       const collateralAmount = exp(1, 18);
       await collaterals.WETH.connect(dave).allocateTo(dave.address, collateralAmount);
-      await collaterals.WETH.connect(dave).approve(comet.address, collateralAmount);
-      await comet.connect(dave).supply(collaterals.WETH.address, collateralAmount);
-      await comet.connect(dave).withdraw(baseToken.address, exp(100, baseTokenDecimals));
+      await collaterals.WETH.connect(dave).approve((await comet.getAddress()), collateralAmount);
+      await comet.connect(dave).supply((await collaterals.WETH.getAddress()), collateralAmount);
+      await comet.connect(dave).withdraw((await baseToken.getAddress()), exp(100, baseTokenDecimals));
     });
 
     after(async function () {
@@ -636,17 +647,13 @@ describe('accrue', function () {
       await ethers.provider.send('evm_setAutomine', [true]);
 
       const totalsAfter = await comet.totalsBasic();
-      const timeElapsed = totalsAfter.lastAccrualTime - totalsBefore.lastAccrualTime;
+      const timeElapsed = getNumber(totalsAfter.lastAccrualTime) - getNumber(totalsBefore.lastAccrualTime);
 
       // If the second call also accrued, indices would be double. Verify single accrual.
       expect(totalsAfter.baseSupplyIndex).to.be.gt(totalsBefore.baseSupplyIndex);
       expect(totalsAfter.baseBorrowIndex).to.be.gt(totalsBefore.baseBorrowIndex);
-      const expectedSupplyIndex = totalsBefore.baseSupplyIndex.add(
-        totalsBefore.baseSupplyIndex.mul(supplyRate).mul(timeElapsed).div(FACTOR_SCALE)
-      );
-      const expectedBorrowIndex = totalsBefore.baseBorrowIndex.add(
-        totalsBefore.baseBorrowIndex.mul(borrowRate).mul(timeElapsed).div(FACTOR_SCALE)
-      );
+      const expectedSupplyIndex = totalsBefore.baseSupplyIndex + totalsBefore.baseSupplyIndex * supplyRate * BigInt(timeElapsed) / FACTOR_SCALE;
+      const expectedBorrowIndex = totalsBefore.baseBorrowIndex + totalsBefore.baseBorrowIndex * borrowRate * BigInt(timeElapsed) / FACTOR_SCALE;
       expect(totalsAfter.baseSupplyIndex).to.equal(expectedSupplyIndex);
       expect(totalsAfter.baseBorrowIndex).to.equal(expectedBorrowIndex);
     });
@@ -668,8 +675,8 @@ describe('accrue', function () {
 
       // Bob's supply triggers accrueInternal, advancing global state
       await baseToken.allocateTo(bob.address, supplyAmount);
-      await baseToken.connect(bob).approve(comet.address, supplyAmount);
-      await comet.connect(bob).supply(baseToken.address, supplyAmount);
+      await baseToken.connect(bob).approve((await comet.getAddress()), supplyAmount);
+      await comet.connect(bob).supply((await baseToken.getAddress()), supplyAmount);
 
       await ethers.provider.send('evm_increaseTime', [oneDay]);
       await ethers.provider.send('evm_mine', []);
@@ -712,7 +719,7 @@ describe('accrue', function () {
       // Principal should remain unchanged
       const userBasic = await comet.userBasic(alice.address);
       const { baseSupplyIndex } = await comet.totalsBasic();
-      const expectedBalance = BigNumber.from(userBasic.principal).mul(baseSupplyIndex).div(INDEX_SCALE);
+      const expectedBalance = userBasic.principal * baseSupplyIndex / INDEX_SCALE;
       expect(balanceAfter).to.equal(expectedBalance);
     });
   });
@@ -747,8 +754,8 @@ describe('accrue', function () {
 
     it('should revert when skipping too much time', async function () {
       const block = await ethers.provider.getBlock('latest');
-      const uint40Max = BigNumber.from(2).pow(40).sub(1);
-      const timeToSkip = uint40Max.sub(block.timestamp).add(1).toNumber();
+      const uint40Max = 2n ** 40n - 1n;
+      const timeToSkip = getNumber(uint40Max - BigInt(block.timestamp) + 1n);
       await ethers.provider.send('evm_increaseTime', [timeToSkip]);
       await ethers.provider.send('evm_mine', []);
       await expect(comet.accrueAccount(alice.address)).to.be.revertedWithCustomError(comet, 'TimestampTooLarge');
@@ -785,36 +792,36 @@ describe('accrue', function () {
       const [alice, bob] = protocol.users;
       const supplyAmount = exp(1000, baseTokenDecimals);
       await baseToken.allocateTo(alice.address, supplyAmount);
-      await baseToken.connect(alice).approve(comet.address, supplyAmount);
-      await comet.connect(alice).supply(baseToken.address, supplyAmount);
+      await baseToken.connect(alice).approve((await comet.getAddress()), supplyAmount);
+      await comet.connect(alice).supply((await baseToken.getAddress()), supplyAmount);
 
       const asset0Info = await comet.getAssetInfo(0);
 
       const priceAsset = (await priceFeeds.WETH.latestRoundData())[1];
       const priceBase = (await priceFeeds.USDC.latestRoundData())[1];
 
-      const asset0Decimals = await collaterals.WETH.decimals();
-      let amountCollateralToSupply: BigNumber;
+      const asset0Decimals = getNumber(await collaterals.WETH.decimals());
+      let amountCollateralToSupply: bigint;
 
       if (asset0Decimals > baseTokenDecimals) {
         const rescaleFactor = exp(1, asset0Decimals - baseTokenDecimals);
-        amountCollateralToSupply = BigNumber.from(supplyAmount).mul(rescaleFactor).mul(priceBase).mul(FACTOR_SCALE).mul(50).div(asset0Info.borrowCollateralFactor).div(priceAsset).div(100);
+        amountCollateralToSupply = supplyAmount * rescaleFactor * priceBase * FACTOR_SCALE * 50n / asset0Info.borrowCollateralFactor / priceAsset / 100n;
       } else {
         const rescaleFactor = exp(1, baseTokenDecimals - asset0Decimals);
-        amountCollateralToSupply = BigNumber.from(supplyAmount).mul(priceBase).mul(FACTOR_SCALE).mul(50).div(asset0Info.borrowCollateralFactor).div(priceAsset).div(rescaleFactor).div(100);
+        amountCollateralToSupply = supplyAmount * priceBase * FACTOR_SCALE * 50n / asset0Info.borrowCollateralFactor / priceAsset / rescaleFactor / 100n;
       }
 
       await collaterals.WETH.allocateTo(bob.address, amountCollateralToSupply);
-      await collaterals.WETH.connect(bob).approve(comet.address, amountCollateralToSupply);
-      await comet.connect(bob).supply(collaterals.WETH.address, amountCollateralToSupply);
+      await collaterals.WETH.connect(bob).approve((await comet.getAddress()), amountCollateralToSupply);
+      await comet.connect(bob).supply((await collaterals.WETH.getAddress()), amountCollateralToSupply);
       const borrowLimit = await comet.getBorrowLimit(bob.address);
-      await comet.connect(bob).withdraw(baseToken.address, borrowLimit);
+      await comet.connect(bob).withdraw((await baseToken.getAddress()), borrowLimit);
 
       const utilization = await comet.getUtilization();
       const supplyRate = await comet.getSupplyRate(utilization);
       const totals = await comet.totalsBasic();
-      const uint64Max = BigNumber.from(2).pow(64).sub(1);
-      const timeToOverflow = uint64Max.mul(FACTOR_SCALE).div(totals.baseSupplyIndex.mul(supplyRate)).add(1).toNumber();
+      const uint64Max = 2n ** 64n - 1n;
+      const timeToOverflow = getNumber(uint64Max * FACTOR_SCALE / (totals.baseSupplyIndex * supplyRate) + 1n);
       await ethers.provider.send('evm_increaseTime', [timeToOverflow]);
       await ethers.provider.send('evm_mine', []);
       await expect(comet.accrueAccount(alice.address)).to.be.revertedWithCustomError(comet, 'InvalidUInt64');
@@ -851,40 +858,305 @@ describe('accrue', function () {
       const [alice, bob] = protocol.users;
       const supplyAmount = exp(1000, baseTokenDecimals);
       await baseToken.allocateTo(alice.address, supplyAmount);
-      await baseToken.connect(alice).approve(comet.address, supplyAmount);
-      await comet.connect(alice).supply(baseToken.address, supplyAmount);
+      await baseToken.connect(alice).approve((await comet.getAddress()), supplyAmount);
+      await comet.connect(alice).supply((await baseToken.getAddress()), supplyAmount);
 
       const asset0Info = await comet.getAssetInfo(0);
 
       const priceAsset = (await priceFeeds.WETH.latestRoundData())[1];
       const priceBase = (await priceFeeds.USDC.latestRoundData())[1];
 
-      const asset0Decimals = await collaterals.WETH.decimals();
-      let amountCollateralToSupply: BigNumber;
+      const asset0Decimals = getNumber(await collaterals.WETH.decimals());
+      let amountCollateralToSupply: bigint;
 
       if (asset0Decimals > baseTokenDecimals) {
         const rescaleFactor = exp(1, asset0Decimals - baseTokenDecimals);
-        amountCollateralToSupply = BigNumber.from(supplyAmount).mul(rescaleFactor).mul(priceBase).mul(FACTOR_SCALE).mul(50).div(asset0Info.borrowCollateralFactor).div(priceAsset).div(100);
+        amountCollateralToSupply = supplyAmount * rescaleFactor * priceBase * FACTOR_SCALE * 50n / asset0Info.borrowCollateralFactor / priceAsset / 100n;
       } else {
         const rescaleFactor = exp(1, baseTokenDecimals - asset0Decimals);
-        amountCollateralToSupply = BigNumber.from(supplyAmount).mul(priceBase).mul(FACTOR_SCALE).mul(50).div(asset0Info.borrowCollateralFactor).div(priceAsset).div(rescaleFactor).div(100);
+        amountCollateralToSupply = supplyAmount * priceBase * FACTOR_SCALE * 50n / asset0Info.borrowCollateralFactor / priceAsset / rescaleFactor / 100n;
       }
 
       await collaterals.WETH.allocateTo(bob.address, amountCollateralToSupply);
-      await collaterals.WETH.connect(bob).approve(comet.address, amountCollateralToSupply);
-      await comet.connect(bob).supply(collaterals.WETH.address, amountCollateralToSupply);
+      await collaterals.WETH.connect(bob).approve((await comet.getAddress()), amountCollateralToSupply);
+      await comet.connect(bob).supply((await collaterals.WETH.getAddress()), amountCollateralToSupply);
       const borrowLimit = await comet.getBorrowLimit(bob.address);
-      await comet.connect(bob).withdraw(baseToken.address, borrowLimit);
+      await comet.connect(bob).withdraw((await baseToken.getAddress()), borrowLimit);
 
       const utilization = await comet.getUtilization();
       const borrowRate = await comet.getBorrowRate(utilization);
       const totals = await comet.totalsBasic();
-      const uint64Max = BigNumber.from(2).pow(64).sub(1);
-      const timeToOverflow = uint64Max.mul(FACTOR_SCALE).div(totals.baseBorrowIndex.mul(borrowRate)).add(1).toNumber();
+      const uint64Max = 2n ** 64n - 1n;
+      const timeToOverflow = getNumber(uint64Max * FACTOR_SCALE / (totals.baseBorrowIndex * borrowRate) + 1n);
       await ethers.provider.send('evm_increaseTime', [timeToOverflow]);
       await ethers.provider.send('evm_mine', []);
       await expect(comet.accrueAccount(alice.address)).to.be.revertedWithCustomError(comet, 'InvalidUInt64');
       await snapshot.restore();
     });
+  });
+});
+
+// Preserve the original exact accrual, reward-threshold and overflow regressions.
+const cometErrors = {
+  interface: CometHarnessExtendedAssetList__factory.createInterface(),
+};
+
+function projectBaseIndex(index: bigint, rate: bigint, time: bigint, factorScale = exp(1, 18)) {
+  return index + index * rate * time / factorScale;
+}
+
+function projectTrackingIndex(index: bigint, speed: bigint, time: bigint, base: bigint, baseScale = exp(1, 6)) {
+  return index + speed * time * baseScale / base;
+}
+
+describe('accrue accounting regressions', function () {
+  let snapshotId: string;
+
+  beforeEach(async () => {
+    snapshotId = await ethers.provider.send('evm_snapshot', []);
+  });
+
+  afterEach(async () => {
+    await ethers.provider.send('evm_revert', [snapshotId]);
+  });
+
+  it('fails if baseMinForRewards = 0', async () => {
+    await expect(
+      makeProtocol({
+        baseMinForRewards: 0,
+      })
+    ).to.be.revertedWithCustomError(cometErrors, 'BadMinimum');
+  });
+
+  it('accrue initially succeeds and has the right parameters', async () => {
+    const start = (await getBlock()).timestamp + 100;
+
+    const params = {
+      baseMinForRewards: 12331,
+      baseTrackingSupplySpeed: 668,
+      baseTrackingBorrowSpeed: 777,
+      start
+    };
+    const { cometWithExtendedAssetList : comet } = await makeProtocol(params);
+
+    const t0 = await comet.totalsBasic();
+    expect(t0.trackingSupplyIndex).to.be.equal(0n);
+    expect(t0.trackingBorrowIndex).to.be.equal(0n);
+    expect(t0.baseSupplyIndex).to.be.equal(exp(1, 15));
+    expect(t0.baseBorrowIndex).to.be.equal(exp(1, 15));
+    expect(t0.totalSupplyBase).to.be.equal(0n);
+    expect(t0.totalBorrowBase).to.be.equal(0n);
+
+    expect(t0.lastAccrualTime).to.equal(start);
+
+    const _a0 = await wait(comet.accrue());
+    expect(await comet.baseMinForRewards()).to.be.equal(params.baseMinForRewards);
+    expect(await comet.baseTrackingSupplySpeed()).to.be.equal(params.baseTrackingSupplySpeed);
+    expect(await comet.baseTrackingBorrowSpeed()).to.be.equal(params.baseTrackingBorrowSpeed);
+  });
+
+  it('accrues correctly with no time elapsed', async () => {
+    const { cometWithExtendedAssetList : comet } = await makeProtocol();
+
+    const now = Math.floor(Date.now() / 1000);
+    const _f0 = await wait(comet.setNow(now)); // this freezes the timestamp for the entire test
+
+    const totals = {
+      trackingSupplyIndex: 0,
+      trackingBorrowIndex: 0,
+      baseSupplyIndex: 2e15,
+      baseBorrowIndex: 3e15,
+      totalSupplyBase: 1000n,
+      totalBorrowBase: 1000n,
+      lastAccrualTime: 0,
+      pauseFlags: 0,
+    };
+    const _s0 = await wait(comet.setTotalsBasic(totals));
+
+    const t0 = await comet.totalsBasic();
+    const _a1 = await wait(comet.accrue());
+    const t1 = await comet.totalsBasic();
+    const _a2 = await wait(comet.accrue());
+    const t2 = await comet.totalsBasic();
+
+    expect(t0.lastAccrualTime).to.be.equal(0n);
+    expect(t0.totalSupplyBase).to.be.equal(totals.totalSupplyBase);
+    expect(t0.totalBorrowBase).to.be.equal(totals.totalBorrowBase);
+
+    expect(t1.lastAccrualTime).to.be.equal(now);
+    expect(t2.lastAccrualTime).to.be.equal(now);
+    expect(t2.baseSupplyIndex).to.be.equal(t1.baseSupplyIndex);
+    expect(t2.baseBorrowIndex).to.be.equal(t1.baseBorrowIndex);
+    expect(t2.trackingSupplyIndex).to.be.equal(t1.trackingSupplyIndex);
+    expect(t2.trackingBorrowIndex).to.be.equal(t1.trackingBorrowIndex);
+    expect(t2.totalSupplyBase).to.be.equal(t1.totalSupplyBase);
+    expect(t2.totalSupplyBase).to.be.equal(t1.totalSupplyBase);
+  });
+
+  it('accrues correctly with time elapsed and less than min rewards', async () => {
+    const start = (await getBlock()).timestamp + 100;
+    const params = {
+      baseMinForRewards: 12000n,
+      trackingIndexScale: exp(1, 15),
+      start,
+    };
+    const { cometWithExtendedAssetList : comet } = await makeProtocol(params);
+
+    const t1 = await setTotalsBasic(comet, {
+      totalSupplyBase: 11000n,
+      totalBorrowBase: 11000n,
+    });
+
+    const utilization = await comet.getUtilization();
+    const supplyRate = await comet.getSupplyRate(utilization);
+    const borrowRate = await comet.getBorrowRate(utilization);
+
+    await ethers.provider.send('evm_setAutomine', [false]);
+    const _a1 = await comet.accrue();
+    await ethers.provider.send('evm_mine', [start + 1000]);
+    await ethers.provider.send('evm_setAutomine', [true]);
+
+    const t2 = await comet.totalsBasic();
+
+    const timeElapsed = t2.lastAccrualTime - t1.lastAccrualTime;
+    expect(timeElapsed).to.be.equal(1000n);
+
+    expect(t2.baseSupplyIndex).to.be.equal(projectBaseIndex(t1.baseSupplyIndex, supplyRate, timeElapsed));
+    expect(t2.baseBorrowIndex).to.be.equal(projectBaseIndex(t1.baseBorrowIndex, borrowRate, timeElapsed));
+    expect(t2.trackingSupplyIndex).to.be.equal(t1.trackingSupplyIndex);
+    expect(t2.trackingBorrowIndex).to.be.equal(t1.trackingBorrowIndex);
+  });
+
+  it('accrues correctly with time elapsed and more than min rewards', async () => {
+    const start = (await getBlock()).timestamp + 100;
+    const params = {
+      baseMinForRewards: exp(12000, 6),
+      trackingIndexScale: exp(1, 15),
+      start,
+    };
+    const { cometWithExtendedAssetList : comet } = await makeProtocol(params);
+
+    const t0 = await comet.totalsBasic();
+    const t1 = await setTotalsBasic(comet, {
+      totalSupplyBase: exp(14000, 6),
+      totalBorrowBase: exp(13000, 6),
+    });
+
+    const utilization = await comet.getUtilization();
+    const supplyRate = await comet.getSupplyRate(utilization);
+    const borrowRate = await comet.getBorrowRate(utilization);
+
+    await ethers.provider.send('evm_setAutomine', [false]);
+    const _a1 = await comet.accrue();
+    await ethers.provider.send('evm_mine', [start + 1000]);
+    await ethers.provider.send('evm_setAutomine', [true]);
+
+    const t2 = await comet.totalsBasic();
+
+    const supplySpeed = await comet.baseTrackingSupplySpeed();
+    expect(supplySpeed).to.be.equal(params.trackingIndexScale);
+
+    const borrowSpeed = await comet.baseTrackingBorrowSpeed();
+    expect(borrowSpeed).to.be.equal(params.trackingIndexScale);
+
+    const timeElapsed = t2.lastAccrualTime - t0.lastAccrualTime;
+    expect(timeElapsed).to.be.equal(1000n);
+
+    expect(t2.baseSupplyIndex).to.be.equal(projectBaseIndex(t1.baseSupplyIndex, supplyRate, timeElapsed));
+    expect(t2.baseBorrowIndex).to.be.equal(projectBaseIndex(t1.baseBorrowIndex, borrowRate, timeElapsed));
+    expect(t2.trackingSupplyIndex).to.be.equal(projectTrackingIndex(t1.trackingSupplyIndex, supplySpeed, timeElapsed, t1.totalSupplyBase));
+    expect(t2.trackingBorrowIndex).to.be.equal(projectTrackingIndex(t1.trackingBorrowIndex, borrowSpeed, timeElapsed, t1.totalBorrowBase));
+  });
+
+  it('overflows if baseMinRewards is set too low and accrues no interest', async () => {
+    const params = {
+      baseMinForRewards: 12000,
+      trackingIndexScale: exp(1, 15),
+    };
+    const { cometWithExtendedAssetList : comet } = await makeProtocol(params);
+
+    const t0 = await comet.totalsBasic();
+    await fastForward(998);
+    const t1 = await setTotalsBasic(comet, {
+      totalSupplyBase: 14000,
+      totalBorrowBase: 13000,
+    });
+    await fastForward(2);
+    await expect(comet.accrue()).to.be.revertedWithCustomError(comet, 'InvalidUInt64');
+    const t2 = await comet.totalsBasic();
+
+    const utilization = await comet.getUtilization();
+    const supplyRate = await comet.getSupplyRate(utilization);
+    const borrowRate = await comet.getBorrowRate(utilization);
+    const timeElapsed = t2.lastAccrualTime - t0.lastAccrualTime;
+    expect(timeElapsed).to.be.equal(0n);
+
+    expect(t2.baseSupplyIndex).to.be.equal(projectBaseIndex(t1.baseSupplyIndex, supplyRate, timeElapsed));
+    expect(t2.baseBorrowIndex).to.be.equal(projectBaseIndex(t1.baseBorrowIndex, borrowRate, timeElapsed));
+    expect(t2.trackingSupplyIndex).to.be.equal(t1.trackingSupplyIndex);
+    expect(t2.trackingBorrowIndex).to.be.equal(t1.trackingBorrowIndex);
+  });
+
+  it('reverts on overflows', async () => {
+    const { cometWithExtendedAssetList : comet } = await makeProtocol();
+
+    const t0 = await comet.totalsBasic();
+    await fastForward(998);
+    await setTotalsBasic(comet, {
+      baseSupplyIndex: 2n ** 64n - 1n,
+      totalSupplyBase: 14000,
+      totalBorrowBase: 13000, // needs to have positive utilization for supply rate to be > 0
+    });
+    await fastForward(2);
+    await expect(comet.accrue()).to.be.revertedWithPanic(0x11);
+
+    await fastForward(998);
+    await setTotalsBasic(comet, {
+      baseSupplyIndex: t0.baseSupplyIndex,
+      baseBorrowIndex: 2n ** 64n - 1n,
+      totalSupplyBase: 140_000n,
+      totalBorrowBase: 1n, // Empty markets have a zero borrow rate after the service patch.
+    });
+    await fastForward(2);
+    await expect(comet.accrue()).to.be.revertedWithPanic(0x11);
+  });
+
+  it('supports up to the maximum timestamp then breaks', async () => {
+    const { cometWithExtendedAssetList : comet } = await makeProtocol();
+
+    await fastForward(100);
+    const _a0 = await wait(comet.accrue());
+
+    await fastForward(2 ** 40);
+    await expect(comet.accrue()).to.be.revertedWithCustomError(comet, 'TimestampTooLarge');
+  });
+});
+
+describe('getNow timestamp bounds', function () {
+  it('reverts if timestamp overflows', async () => {
+    const { cometWithExtendedAssetList: comet } = await makeProtocol();
+    const snapshot = await takeSnapshot();
+    try {
+      await ethers.provider.send('evm_mine', [2 ** 40]);
+      await expect(comet.getNow()).to.be.revertedWithCustomError(comet, 'TimestampTooLarge');
+    } finally {
+      await snapshot.restore();
+    }
+  });
+});
+
+describe('accrueAccount regressions', function () {
+  it('has no effect when called on an address with no protocol activity', async () => {
+    const { cometWithExtendedAssetList : comet, users: [unusedAccount] } = await makeProtocol();
+
+    const userBasic0 = await comet.userBasic(unusedAccount.address);
+    await comet.accrueAccount(unusedAccount.address);
+    const userBasic1 = await comet.userBasic(unusedAccount.address);
+
+    expect(userBasic0).to.deep.equal(userBasic1);
+    expect(userBasic1.principal).to.eq(0n);
+    expect(userBasic1.baseTrackingIndex).to.eq(0n);
+    expect(userBasic1.baseTrackingAccrued).to.eq(0n);
+    expect(userBasic1.assetsIn).to.eq(0n);
   });
 });

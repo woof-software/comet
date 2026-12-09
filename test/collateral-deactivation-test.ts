@@ -1,7 +1,9 @@
-import { CometExt, CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from 'build/types';
-import { MAX_ASSETS, ethers, exp, expect, makeProtocol, takeSnapshot, SnapshotRestorer } from './helpers';
-import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
-import { ContractTransaction } from 'ethers';
+import { CometExt__factory } from '../build/types';
+import type { CometExt, CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from '../build/types';
+import { MAX_ASSETS, ethers, exp, expect, makeProtocol, takeSnapshot } from './helpers';
+import type { SnapshotRestorer, SignerWithAddress } from './helpers';
+import type { ContractTransactionResponse } from 'ethers';
+import { MaxUint256 } from 'ethers';
 
 /**
  * @title Collateral deactivation and reactivation tests
@@ -121,18 +123,18 @@ describe('collateral deactivation functionality', function () {
       assets: { USDC: {}, ...collaterals },
     });
     comet = protocol.cometWithExtendedAssetList;
-    cometExt = comet.attach(comet.address) as CometExt;
+    cometExt = CometExt__factory.connect(await comet.getAddress(), comet.runner);
     governor = protocol.governor;
     pauseGuardian = protocol.pauseGuardian;
   });
 
   describe('collateral deactivation', function () {
     describe('happy path', function () {
-      let deactivateCollateralTx: ContractTransaction;
+      let deactivateCollateralTx: ContractTransactionResponse;
 
       it('allows to deactivate by pause guardian', async function () {
         deactivateCollateralTx = await cometExt.connect(pauseGuardian).deactivateCollateral(ASSET_INDEX);
-        await expect(deactivateCollateralTx).to.not.be.reverted;
+        await expect(deactivateCollateralTx).to.not.revert(ethers);
       });
 
       it('emits CollateralDeactivated event', async function () {
@@ -181,11 +183,11 @@ describe('collateral deactivation functionality', function () {
 
   describe('collateral activation', function () {
     describe('happy path', function () {
-      let activateCollateralTx: ContractTransaction;
+      let activateCollateralTx: ContractTransactionResponse;
 
       it('allows to activate by governor', async function () {
         activateCollateralTx = await cometExt.connect(governor).activateCollateral(ASSET_INDEX);
-        await expect(activateCollateralTx).to.not.be.reverted;
+        await expect(activateCollateralTx).to.not.revert(ethers);
       });
 
       it('emits CollateralActivated event', async function () {
@@ -203,7 +205,7 @@ describe('collateral deactivation functionality', function () {
       it('sets collateral as activated in comet', async function () {
         expect(await comet.isCollateralDeactivated(ASSET_INDEX)).to.be.false;
       });
-      
+
       it('updates deactivated collaterals flag in comet storage', async function () {
         expect(await comet.deactivatedCollaterals()).to.equal(0);
       });
@@ -238,7 +240,7 @@ describe('collateral deactivation functionality', function () {
 
         it(`allows to deactivate asset at index ${assetIndex}`, async function () {
           await cometExt.connect(pauseGuardian).deactivateCollateral(assetIndex);
-              
+
           // Verify that the collateral at assetIndex is deactivated
           expect(await comet.isCollateralDeactivated(assetIndex)).to.be.true;
         });
@@ -254,10 +256,10 @@ describe('collateral deactivation functionality', function () {
     describe('activation', function () {
       for (let i = 1; i <= MAX_ASSETS; i++) {
         let assetIndex = i - 1;
-        
-        it(`allows to activate asset at index ${assetIndex}`, async function () {                
+
+        it(`allows to activate asset at index ${assetIndex}`, async function () {
           await cometExt.connect(governor).activateCollateral(assetIndex);
-                
+
           // Verify that the collateral at assetIndex is activated
           expect(await comet.isCollateralDeactivated(assetIndex)).to.be.false;
         });
@@ -292,7 +294,7 @@ describe('collateral deactivation functionality', function () {
     let weth: FaucetToken;
     let wbtc: FaucetToken;
     let wethPriceFeed: SimplePriceFeed;
-    let wethIndex: number;
+    let wethIndex: bigint;
     let alice: SignerWithAddress;
     let bob: SignerWithAddress;
     let charles: SignerWithAddress;
@@ -310,27 +312,27 @@ describe('collateral deactivation functionality', function () {
         },
       });
       comet = protocol.cometWithExtendedAssetList;
-      cometExt = comet.attach(comet.address) as CometExt;
+      cometExt = CometExt__factory.connect(await comet.getAddress(), comet.runner);
       usdc = protocol.tokens.USDC as FaucetToken;
       weth = protocol.tokens.WETH as FaucetToken;
       wbtc = protocol.tokens.WBTC as FaucetToken;
       wethPriceFeed = protocol.priceFeeds.WETH;
-      wethIndex = (await comet.getAssetInfoByAddress(weth.address)).offset;
+      wethIndex = (await comet.getAssetInfoByAddress(await weth.getAddress())).offset;
       [alice, bob, charles] = protocol.users;
       governor = protocol.governor;
       pauseGuardian = protocol.pauseGuardian;
 
       await usdc.allocateTo(alice.address, 10_000n * USDC_SCALE);
-      await usdc.connect(alice).approve(comet.address, ethers.constants.MaxUint256);
-      await comet.connect(alice).supply(usdc.address, 10_000n * USDC_SCALE);
+      await usdc.connect(alice).approve(await comet.getAddress(), MaxUint256);
+      await comet.connect(alice).supply(await usdc.getAddress(), 10_000n * USDC_SCALE);
 
       for (const user of [bob, charles]) {
         await weth.allocateTo(user.address, exp(2, 18));
         await wbtc.allocateTo(user.address, exp(1, 8));
         await usdc.allocateTo(user.address, 2n * BORROW_AMOUNT);
-        await weth.connect(user).approve(comet.address, ethers.constants.MaxUint256);
-        await wbtc.connect(user).approve(comet.address, ethers.constants.MaxUint256);
-        await usdc.connect(user).approve(comet.address, ethers.constants.MaxUint256);
+        await weth.connect(user).approve(await comet.getAddress(), MaxUint256);
+        await wbtc.connect(user).approve(await comet.getAddress(), MaxUint256);
+        await usdc.connect(user).approve(await comet.getAddress(), MaxUint256);
       }
 
       fixture = await takeSnapshot();
@@ -344,31 +346,31 @@ describe('collateral deactivation functionality', function () {
       before(async function () {
         await fixture.restore();
         // bob borrows 1,000 against 1 WETH ($2,400 borrowing power), then WETH is deactivated
-        await comet.connect(bob).supply(weth.address, exp(1, 18));
-        await comet.connect(bob).withdraw(usdc.address, BORROW_AMOUNT);
+        await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+        await comet.connect(bob).withdraw(await usdc.getAddress(), BORROW_AMOUNT);
         await cometExt.connect(pauseGuardian).deactivateCollateral(wethIndex);
       });
 
       it('borrowing more reverts with TokenIsDeactivated', async function () {
-        await expect(comet.connect(bob).withdraw(usdc.address, USDC_SCALE))
-          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(weth.address);
+        await expect(comet.connect(bob).withdraw(await usdc.getAddress(), USDC_SCALE))
+          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(await weth.getAddress());
       });
 
       it('withdrawing the deactivated WETH while borrowing reverts with TokenIsDeactivated', async function () {
-        await expect(comet.connect(bob).withdraw(weth.address, exp(0.1, 18)))
-          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(weth.address);
+        await expect(comet.connect(bob).withdraw(await weth.getAddress(), exp(0.1, 18)))
+          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(await weth.getAddress());
       });
 
       it('repaying is allowed and clears the borrow', async function () {
-        await comet.connect(bob).supply(usdc.address, ethers.constants.MaxUint256);
+        await comet.connect(bob).supply(await usdc.getAddress(), MaxUint256);
         expect(await comet.borrowBalanceOf(bob.address)).to.equal(0);
       });
 
       it('with no borrow, all of the deactivated WETH can be withdrawn', async function () {
-        const walletBefore = (await weth.balanceOf(bob.address)).toBigInt();
-        await comet.connect(bob).withdraw(weth.address, exp(1, 18));
+        const walletBefore = (await weth.balanceOf(bob.address));
+        await comet.connect(bob).withdraw(await weth.getAddress(), exp(1, 18));
         expect(await weth.balanceOf(bob.address)).to.equal(walletBefore + exp(1, 18));
-        expect(await comet.collateralBalanceOf(bob.address, weth.address)).to.equal(0);
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(0);
         expect((await comet.userBasic(bob.address)).assetsIn).to.equal(0);
       });
     });
@@ -377,41 +379,41 @@ describe('collateral deactivation functionality', function () {
       before(async function () {
         await fixture.restore();
         // bob borrows 1,000 against 1 WETH and 0.01 WBTC ($287 of borrowing power on its own)
-        await comet.connect(bob).supply(weth.address, exp(1, 18));
-        await comet.connect(bob).supply(wbtc.address, exp(0.01, 8));
-        await comet.connect(bob).withdraw(usdc.address, BORROW_AMOUNT);
+        await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+        await comet.connect(bob).supply(await wbtc.getAddress(), exp(0.01, 8));
+        await comet.connect(bob).withdraw(await usdc.getAddress(), BORROW_AMOUNT);
         await cometExt.connect(pauseGuardian).deactivateCollateral(wethIndex);
       });
 
       it('withdrawing all of the WETH reverts with NotCollateralized: WBTC alone does not cover the borrow', async function () {
-        await expect(comet.connect(bob).withdraw(weth.address, exp(1, 18)))
+        await expect(comet.connect(bob).withdraw(await weth.getAddress(), exp(1, 18)))
           .to.be.revertedWithCustomError(comet, 'NotCollateralized');
       });
 
       it('withdrawing part of the WETH reverts with TokenIsDeactivated', async function () {
-        await expect(comet.connect(bob).withdraw(weth.address, exp(0.5, 18)))
-          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(weth.address);
+        await expect(comet.connect(bob).withdraw(await weth.getAddress(), exp(0.5, 18)))
+          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(await weth.getAddress());
       });
 
       it('withdrawing the active WBTC reverts with TokenIsDeactivated', async function () {
-        await expect(comet.connect(bob).withdraw(wbtc.address, exp(0.001, 8)))
-          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(weth.address);
+        await expect(comet.connect(bob).withdraw(await wbtc.getAddress(), exp(0.001, 8)))
+          .to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(await weth.getAddress());
       });
 
       it('a partial repay is allowed', async function () {
-        await comet.connect(bob).supply(usdc.address, 800n * USDC_SCALE);
+        await comet.connect(bob).supply(await usdc.getAddress(), 800n * USDC_SCALE);
         // about 200 left, below the $287 that WBTC backs
         expect(await comet.borrowBalanceOf(bob.address)).to.be.closeTo(200n * USDC_SCALE, USDC_SCALE);
       });
 
       it('then all of the WETH can be withdrawn, and the borrow stays backed by WBTC', async function () {
-        await comet.connect(bob).withdraw(weth.address, exp(1, 18));
-        expect(await comet.collateralBalanceOf(bob.address, weth.address)).to.equal(0);
+        await comet.connect(bob).withdraw(await weth.getAddress(), exp(1, 18));
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(0);
         expect(await comet.isBorrowCollateralized(bob.address)).to.be.true;
       });
 
       it('with the deactivated WETH gone, bob can borrow again', async function () {
-        await comet.connect(bob).withdraw(usdc.address, 50n * USDC_SCALE);
+        await comet.connect(bob).withdraw(await usdc.getAddress(), 50n * USDC_SCALE);
         expect(await comet.borrowBalanceOf(bob.address)).to.be.closeTo(250n * USDC_SCALE, USDC_SCALE);
       });
     });
@@ -419,9 +421,9 @@ describe('collateral deactivation functionality', function () {
     describe('stuck borrower can still be liquidated', function () {
       before(async function () {
         await fixture.restore();
-        await comet.connect(bob).supply(weth.address, exp(1, 18));
-        await comet.connect(bob).supply(wbtc.address, exp(0.01, 8));
-        await comet.connect(bob).withdraw(usdc.address, BORROW_AMOUNT);
+        await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+        await comet.connect(bob).supply(await wbtc.getAddress(), exp(0.01, 8));
+        await comet.connect(bob).withdraw(await usdc.getAddress(), BORROW_AMOUNT);
         await cometExt.connect(pauseGuardian).deactivateCollateral(wethIndex);
         // WETH to $500: liquidation value 1 × 500 × 0.85 + 0.01 × 41,000 × 0.75 = 732.5 < 1,000
         await wethPriceFeed.setRoundData(0, exp(500, 8), 0, 0, 0);
@@ -433,8 +435,8 @@ describe('collateral deactivation functionality', function () {
 
       it('absorb seizes the deactivated WETH and the WBTC and clears the debt', async function () {
         await comet.connect(charles).absorb(charles.address, [bob.address]);
-        expect(await comet.collateralBalanceOf(bob.address, weth.address)).to.equal(0);
-        expect(await comet.collateralBalanceOf(bob.address, wbtc.address)).to.equal(0);
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(0);
+        expect(await comet.collateralBalanceOf(bob.address, await wbtc.getAddress())).to.equal(0);
         expect(await comet.borrowBalanceOf(bob.address)).to.equal(0);
         expect((await comet.userBasic(bob.address)).assetsIn).to.equal(0);
       });
@@ -462,8 +464,8 @@ describe('collateral deactivation functionality', function () {
       });
 
       it('so WETH can be supplied again', async function () {
-        await comet.connect(bob).supply(weth.address, exp(1, 18));
-        expect(await comet.collateralBalanceOf(bob.address, weth.address)).to.equal(exp(1, 18));
+        await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(exp(1, 18));
       });
     });
   });

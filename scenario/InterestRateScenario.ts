@@ -1,69 +1,52 @@
-import { CometContext, scenario } from './context/CometContext';
+import type { CometContext } from './context/CometContext';
+import { scenario } from './context/CometContext';
 import { expect } from 'chai';
+import { ZeroAddress } from 'ethers';
+import { getHardhatEthers } from '../plugins/deployment_manager/hardhat3/runtime';
 import { annualize, defactor, exp, factorScale } from '../test/helpers';
-import { BigNumber } from 'ethers';
 import { FuzzType } from './constraints/Fuzzing';
 import { supportUtilizationLimit, isFreshMarket } from './utils';
 import { getConfigForScenario } from './utils/scenarioHelper';
 import { setNextBlockTimestamp } from './utils/hreUtils';
 
-function calculateInterestRateSupply(
-  utilization: BigNumber,
-  kink: BigNumber,
-  interestRateBase: BigNumber,
-  interestRateSlopeLow: BigNumber,
-  interestRateSlopeHigh: BigNumber,
-  totalSupplyBase: BigNumber
-): BigNumber {
-  const factorScale = BigNumber.from(exp(1, 18));
-
-  if (totalSupplyBase.isZero()) return BigNumber.from(0);
-  
-  if (utilization.lte(kink)) {
-    const interestRateWithoutBase = interestRateSlopeLow.mul(utilization).div(factorScale);
-    return interestRateBase.add(interestRateWithoutBase);
-  } else {
-    const rateSlopeLow = interestRateSlopeLow.mul(kink).div(factorScale);
-    const rateSlopeHigh = interestRateSlopeHigh.mul(utilization.sub(kink)).div(factorScale);
-    return interestRateBase.add(rateSlopeLow).add(rateSlopeHigh);
-  }
+function expectApproximately(actual: number, expected: number, delta: number) {
+  // Hardhat's approximately matcher only accepts integers; rates are fractional.
+  expect(Math.abs(actual - expected) <= delta, `expected ${actual} to be within ${delta} of ${expected}`).to.be.true;
 }
 
-function calculateInterestRateBorrow(
-  utilization: BigNumber,
-  kink: BigNumber,
-  interestRateBase: BigNumber,
-  interestRateSlopeLow: BigNumber,
-  interestRateSlopeHigh: BigNumber,
-  totalBorrowBase?: BigNumber,
-): BigNumber {
-  const factorScale = BigNumber.from(exp(1, 18));
-  
-  if(totalBorrowBase.isZero()) return BigNumber.from(0);
-  
-  if (utilization.lte(kink)) {
-    const interestRateWithoutBase = interestRateSlopeLow.mul(utilization).div(factorScale);
-    return interestRateBase.add(interestRateWithoutBase);
+function calculateInterestRate(
+  utilization: bigint,
+  kink: bigint,
+  interestRateBase: bigint,
+  interestRateSlopeLow: bigint,
+  interestRateSlopeHigh: bigint,
+  totalPrincipal: bigint
+): bigint {
+  if (totalPrincipal === 0n) return 0n;
+
+  if (utilization <= kink) {
+    const interestRateWithoutBase = interestRateSlopeLow * utilization / factorScale;
+    return interestRateBase + interestRateWithoutBase;
   } else {
-    const rateSlopeLow = interestRateSlopeLow.mul(kink).div(factorScale);
-    const rateSlopeHigh = interestRateSlopeHigh.mul(utilization.sub(kink)).div(factorScale);
-    return interestRateBase.add(rateSlopeLow).add(rateSlopeHigh);
+    const rateSlopeLow = interestRateSlopeLow * kink / factorScale;
+    const rateSlopeHigh = interestRateSlopeHigh * (utilization - kink) / factorScale;
+    return interestRateBase + rateSlopeLow + rateSlopeHigh;
   }
 }
 
 function calculateUtilization(
-  totalSupplyBase: BigNumber,
-  totalBorrowBase: BigNumber,
-  baseSupplyIndex: BigNumber,
-  baseBorrowIndex: BigNumber,
-  factorScale = BigNumber.from(exp(1, 18))
-): BigNumber {
-  if (totalSupplyBase.isZero()) {
-    return BigNumber.from(0);
+  totalSupplyBase: bigint,
+  totalBorrowBase: bigint,
+  baseSupplyIndex: bigint,
+  baseBorrowIndex: bigint,
+  factorScale = exp(1, 18)
+): bigint {
+  if (totalSupplyBase === 0n) {
+    return 0n;
   } else {
-    const totalSupply = totalSupplyBase.mul(baseSupplyIndex).div(factorScale);
-    const totalBorrow = totalBorrowBase.mul(baseBorrowIndex).div(factorScale);
-    return totalBorrow.mul(factorScale).div(totalSupply);
+    const totalSupply = totalSupplyBase * baseSupplyIndex / factorScale;
+    const totalBorrow = totalBorrowBase * baseBorrowIndex / factorScale;
+    return totalBorrow * factorScale / totalSupply;
   }
 }
 
@@ -71,7 +54,7 @@ scenario(
   'Comet#interestRate > rates using on-chain configuration constants',
   {},
   async ({ comet }) => {
-    let { totalSupplyBase, totalBorrowBase, baseSupplyIndex, baseBorrowIndex } = await comet.totalsBasic();
+    const { totalSupplyBase, totalBorrowBase, baseSupplyIndex, baseBorrowIndex } = await comet.totalsBasic();
     const supplyKink = await comet.supplyKink();
     const supplyPerSecondInterestRateBase = await comet.supplyPerSecondInterestRateBase();
     const supplyPerSecondInterestRateSlopeLow = await comet.supplyPerSecondInterestRateSlopeLow();
@@ -84,10 +67,9 @@ scenario(
     const actualUtilization = await comet.getUtilization();
     const expectedUtilization = calculateUtilization(totalSupplyBase, totalBorrowBase, baseSupplyIndex, baseBorrowIndex);
 
-    expect(defactor(actualUtilization)).to.be.approximately(defactor(expectedUtilization), 0.00001);
-    totalSupplyBase = (await comet.totalsBasic()).totalSupplyBase;
+    expectApproximately(defactor(actualUtilization), defactor(expectedUtilization), 0.00001);
     expect(await comet.getSupplyRate(actualUtilization)).to.equal(
-      calculateInterestRateSupply(
+      calculateInterestRate(
         actualUtilization,
         supplyKink,
         supplyPerSecondInterestRateBase,
@@ -96,9 +78,8 @@ scenario(
         totalSupplyBase
       )
     );
-    totalBorrowBase = (await comet.totalsBasic()).totalBorrowBase;
     expect(await comet.getBorrowRate(actualUtilization)).to.equal(
-      calculateInterestRateBorrow(
+      calculateInterestRate(
         actualUtilization,
         borrowKink,
         borrowPerSecondInterestRateBase,
@@ -127,9 +108,9 @@ scenario(
   },
   async ({ comet }) => {
     const utilization = await comet.getUtilization();
-    expect(defactor(utilization)).to.be.approximately(0.5, 0.00001);
-    expect(annualize(await comet.getSupplyRate(utilization))).to.be.approximately(0.02, 0.001);
-    expect(annualize(await comet.getBorrowRate(utilization))).to.be.approximately(0.035, 0.001);
+    expectApproximately(defactor(utilization), 0.5, 0.00001);
+    expectApproximately(annualize(await comet.getSupplyRate(utilization)), 0.02, 0.001);
+    expectApproximately(annualize(await comet.getBorrowRate(utilization)), 0.035, 0.001);
   }
 );
 
@@ -150,9 +131,9 @@ scenario(
   },
   async ({ comet }) => {
     const utilization = await comet.getUtilization();
-    expect(defactor(utilization)).to.be.approximately(0.85, 0.00001);
-    expect(annualize(await comet.getSupplyRate(utilization))).to.be.approximately(0.052, 0.001);
-    expect(annualize(await comet.getBorrowRate(utilization))).to.be.approximately(0.065, 0.001);
+    expectApproximately(defactor(utilization), 0.85, 0.00001);
+    expectApproximately(annualize(await comet.getSupplyRate(utilization)), 0.052, 0.001);
+    expectApproximately(annualize(await comet.getBorrowRate(utilization)), 0.065, 0.001);
   }
 );
 
@@ -166,7 +147,7 @@ scenario(
     }
   },
   async ({ comet }) => {
-    let { totalSupplyBase, totalBorrowBase, baseSupplyIndex, baseBorrowIndex } = await comet.totalsBasic();
+    const { totalSupplyBase, totalBorrowBase, baseSupplyIndex, baseBorrowIndex } = await comet.totalsBasic();
     const supplyKink = await comet.supplyKink();
     const supplyPerSecondInterestRateBase = await comet.supplyPerSecondInterestRateBase();
     const supplyPerSecondInterestRateSlopeLow = await comet.supplyPerSecondInterestRateSlopeLow();
@@ -180,10 +161,9 @@ scenario(
     const actualUtilization = await comet.getUtilization();
     const expectedUtilization = calculateUtilization(totalSupplyBase, totalBorrowBase, baseSupplyIndex, baseBorrowIndex);
 
-    expect(defactor(actualUtilization)).to.be.approximately(defactor(expectedUtilization), 0.00001);
-    totalSupplyBase = (await comet.totalsBasic()).totalSupplyBase;
+    expectApproximately(defactor(actualUtilization), defactor(expectedUtilization), 0.00001);
     expect(await comet.getSupplyRate(actualUtilization)).to.equal(
-      calculateInterestRateSupply(
+      calculateInterestRate(
         actualUtilization,
         supplyKink,
         supplyPerSecondInterestRateBase,
@@ -192,9 +172,8 @@ scenario(
         totalSupplyBase
       )
     );
-    totalBorrowBase = (await comet.totalsBasic()).totalBorrowBase;
     expect(await comet.getBorrowRate(actualUtilization)).to.equal(
-      calculateInterestRateBorrow(
+      calculateInterestRate(
         actualUtilization,
         borrowKink,
         borrowPerSecondInterestRateBase,
@@ -213,7 +192,7 @@ scenario.skip(
   { utilization: 0.5 },
   async ({ comet }) => {
     const utilization = await comet.getUtilization();
-    expect(defactor(utilization)).to.be.approximately(0.5, 0.00001);
+    expectApproximately(defactor(utilization), 0.5, 0.00001);
   }
 );
 
@@ -228,12 +207,12 @@ scenario(
     const collateralAsset = context.getAssetByAddress(asset);
     const baseToken = context.getAssetByAddress(await comet.baseToken());
 
-    const baseScale = (await comet.baseScale()).toBigInt();
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-    const collateralScale = scale.toBigInt();
-    const collateralPrice = (await comet.getPrice(priceFeed)).toBigInt();
-    const baseBorrowMin = (await comet.baseBorrowMin()).toBigInt();
+    const baseScale = (await comet.baseScale());
+    const baseIndexScale = (await comet.baseIndexScale());
+    const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed()));
+    const collateralScale = scale;
+    const collateralPrice = (await comet.getPrice(priceFeed));
+    const baseBorrowMin = (await comet.baseBorrowMin());
 
     expect(await comet.getUtilization()).to.equal(0n);
 
@@ -241,23 +220,23 @@ scenario(
     // which withdraw checks before utilization
     const supplyAmount = baseBorrowMin > baseScale ? baseBorrowMin : baseScale;
     await context.sourceTokens(supplyAmount, baseToken.address, betty.address);
-    await baseToken.approve(betty, comet.address);
+    await baseToken.approve(betty, await comet.getAddress());
     await betty.supplyAsset({ asset: baseToken.address, amount: supplyAmount });
 
     // A 3x borrow targets 300% utilization. The utilization check reverts before any base leaves Comet,
     // so the protocol does not need liquidity for the borrow.
-    const borrowAmount = 3n * (await comet.totalSupply()).toBigInt();
+    const borrowAmount = 3n * (await comet.totalSupply());
 
     // The borrow principal is rounded up, so the debt can exceed the borrowed amount by up to
     // baseBorrowIndex / baseIndexScale wei. Every step rounds up so the collateral always covers the debt,
     // which keeps the borrow clear of NotCollateralized as well.
-    const maxDebt = borrowAmount + (await comet.totalsBasic()).baseBorrowIndex.toBigInt() / baseIndexScale + 1n;
+    const maxDebt = borrowAmount + (await comet.totalsBasic()).baseBorrowIndex / baseIndexScale + 1n;
     const debtValue = (maxDebt * basePrice + baseScale - 1n) / baseScale;
-    const collateralValue = (debtValue * factorScale + borrowCollateralFactor.toBigInt() - 1n) / borrowCollateralFactor.toBigInt();
+    const collateralValue = (debtValue * factorScale + borrowCollateralFactor - 1n) / borrowCollateralFactor;
     const collateralAmount = (collateralValue * collateralScale + collateralPrice - 1n) / collateralPrice;
 
     await context.sourceTokens(collateralAmount, collateralAsset.address, albert.address);
-    await collateralAsset.approve(albert, comet.address);
+    await collateralAsset.approve(albert, await comet.getAddress());
     await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: collateralAmount });
 
     await expect(
@@ -289,32 +268,32 @@ scenario(
     },
   },
   async ({ comet }, context: CometContext) => {
-    const ethers = context.world.deploymentManager.hre.ethers;
+    const ethers = await getHardhatEthers(context.world.deploymentManager.hre);
 
     // Get initial state
     const initialTotals = await comet.totalsBasic();
     const initialSupplyIndex = initialTotals.baseSupplyIndex;
 
     // Verify there are no supplies (totalSupplyBase == 0)
-    expect(initialTotals.totalSupplyBase.toBigInt()).to.equal(0n);
+    expect(initialTotals.totalSupplyBase).to.equal(0n);
 
     // Verify supply rate is 0 when there are no supplies
     const supplyRate = await comet.getSupplyRate(0);
-    expect(supplyRate.toBigInt()).to.equal(0n);
+    expect(supplyRate).to.equal(0n);
 
     // Skip some time (1 hour)
     await ethers.provider.send('evm_increaseTime', [3600]);
     await ethers.provider.send('evm_mine', []);
 
     // Trigger accrue by calling accrueAccount
-    await comet.accrueAccount(ethers.constants.AddressZero);
+    await comet.accrueAccount(ZeroAddress);
 
     // Get state after time skip
     const finalTotals = await comet.totalsBasic();
     const finalSupplyIndex = finalTotals.baseSupplyIndex;
 
     // Verify baseSupplyIndex has not changed
-    expect(finalSupplyIndex.toBigInt()).to.equal(initialSupplyIndex.toBigInt());
+    expect(finalSupplyIndex).to.equal(initialSupplyIndex);
 
     // Verify lastAccrualTime was updated (accrual happened but index didn't change)
     expect(finalTotals.lastAccrualTime).to.be.greaterThan(initialTotals.lastAccrualTime);
@@ -343,24 +322,24 @@ scenario(
     },
   },
   async ({ comet }, context: CometContext) => {
-    const ethers = context.world.deploymentManager.hre.ethers;
+    const ethers = await getHardhatEthers(context.world.deploymentManager.hre);
     const { albert } = context.actors;
 
     const baseTokenAddress = await comet.baseToken();
     const baseToken = context.getAssetByAddress(baseTokenAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = (await comet.baseScale());
     const totalsBeforeSupply = await comet.totalsBasic();
 
     // Supply some base tokens to the market
     const supplyAmount = BigInt(getConfigForScenario(context).supplyBase) * baseScale;
     await context.sourceTokens(supplyAmount, baseToken.address, albert.address);
-    await baseToken.approve(albert, comet.address);
+    await baseToken.approve(albert, await comet.getAddress());
     await albert.safeSupplyAsset({ asset: baseToken.address, amount: supplyAmount });
 
     // Verify supply was successful
     const totalsAfterSupply = await comet.totalsBasic();
-    expect(totalsAfterSupply.totalSupplyBase.toBigInt()).to.equal(totalsBeforeSupply.totalSupplyBase.toBigInt() + supplyAmount);
-    
+    expect(totalsAfterSupply.totalSupplyBase).to.equal(totalsBeforeSupply.totalSupplyBase + supplyAmount);
+
     // Get supply index before time skip
     const prevSupplyIndex = totalsAfterSupply.baseSupplyIndex;
 
@@ -369,17 +348,17 @@ scenario(
     await ethers.provider.send('evm_mine', []);
 
     // Trigger accrue
-    await comet.accrueAccount(ethers.constants.AddressZero);
+    await comet.accrueAccount(ZeroAddress);
 
     // Get state after time skip
     const finalTotals = await comet.totalsBasic();
     const finalSupplyIndex = finalTotals.baseSupplyIndex;
 
     // Verify baseSupplyIndex has not changed because there are no reserves to fund the interest
-    expect(finalSupplyIndex.toBigInt()).to.equal(prevSupplyIndex.toBigInt());
+    expect(finalSupplyIndex).to.equal(prevSupplyIndex);
 
     // Verify utilization is 0 (no borrows)
-    expect((await comet.getUtilization()).toBigInt()).to.equal(0n);
+    expect((await comet.getUtilization())).to.equal(0n);
   }
 );
 
@@ -405,26 +384,26 @@ scenario(
     },
   },
   async ({ comet }, context: CometContext) => {
-    const ethers = context.world.deploymentManager.hre.ethers;
+    const ethers = await getHardhatEthers(context.world.deploymentManager.hre);
     const { albert } = context.actors;
 
     const baseTokenAddress = await comet.baseToken();
     const baseToken = context.getAssetByAddress(baseTokenAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = (await comet.baseScale());
 
     // Supply some base tokens to the market
     const supplyAmount = BigInt(getConfigForScenario(context).supplyBase) * baseScale;
     await context.sourceTokens(supplyAmount, baseToken.address, albert.address);
-    await baseToken.approve(albert, comet.address);
+    await baseToken.approve(albert, await comet.getAddress());
     await albert.supplyAsset({ asset: baseToken.address, amount: supplyAmount });
 
     // Add reserves to the market (send tokens directly to comet without supplying)
     const reservesAmount = BigInt(getConfigForScenario(context).reservesBase) * baseScale;
-    await context.sourceTokens(reservesAmount, baseToken.address, comet.address);
+    await context.sourceTokens(reservesAmount, baseToken.address, await comet.getAddress());
 
     // Verify reserves are positive
     const reserves = await comet.getReserves();
-    expect(reserves.toBigInt()).to.be.greaterThan(0n);
+    expect(reserves).to.be.greaterThan(0n);
 
     // Get state before time skip
     const totalsBeforeAccrue = await comet.totalsBasic();
@@ -433,14 +412,14 @@ scenario(
 
     // Verify supply rate is positive (base rate applies since utilization is 0 but reserves exist)
     const supplyRate = await comet.getSupplyRate(0);
-    expect(supplyRate.toBigInt()).to.be.greaterThan(0n);
+    expect(supplyRate).to.be.greaterThan(0n);
 
     // Skip some time (1 hour)
     await ethers.provider.send('evm_increaseTime', [3600]);
     await ethers.provider.send('evm_mine', []);
 
     // Trigger accrue
-    await comet.accrueAccount(ethers.constants.AddressZero);
+    await comet.accrueAccount(ZeroAddress);
 
     // Get state after time skip
     const finalTotals = await comet.totalsBasic();
@@ -449,16 +428,14 @@ scenario(
 
     // Calculate expected supply index growth
     // accruedIndex = prevIndex + prevIndex * supplyRate * timeElapsed / 1e18
-    const expectedAccruedIndex = prevSupplyIndex.add(
-      prevSupplyIndex.mul(supplyRate).mul(timeElapsed).div(exp(1, 18))
-    );
+    const expectedAccruedIndex = prevSupplyIndex + prevSupplyIndex * supplyRate * timeElapsed / factorScale;
 
     // Verify baseSupplyIndex has grown
     expect(finalSupplyIndex).to.be.greaterThan(prevSupplyIndex);
     expect(finalSupplyIndex).to.equal(expectedAccruedIndex);
 
     // Verify utilization is still 0 (no borrows)
-    expect((await comet.getUtilization()).toBigInt()).to.equal(0n);
+    expect((await comet.getUtilization())).to.equal(0n);
   }
 );
 
@@ -485,38 +462,38 @@ scenario(
     },
   },
   async ({ comet }, context: CometContext) => {
-    const ethers = context.world.deploymentManager.hre.ethers;
+    const ethers = await getHardhatEthers(context.world.deploymentManager.hre);
     const { albert, betty } = context.actors;
 
     const baseTokenAddress = await comet.baseToken();
     const baseToken = context.getAssetByAddress(baseTokenAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = (await comet.baseScale());
 
     // Supply base tokens to the market
     const supplyAmount = BigInt(getConfigForScenario(context).supplyBase) * baseScale;
     await context.sourceTokens(supplyAmount, baseToken.address, albert.address);
-    await baseToken.approve(albert, comet.address);
+    await baseToken.approve(albert, await comet.getAddress());
     await albert.supplyAsset({ asset: baseToken.address, amount: supplyAmount });
 
     // Another user also supplies
     await context.sourceTokens(supplyAmount, baseToken.address, betty.address);
-    await baseToken.approve(betty, comet.address);
+    await baseToken.approve(betty, await comet.getAddress());
     await betty.supplyAsset({ asset: baseToken.address, amount: supplyAmount });
 
     // Add reserves to the market
     const initialReserves = BigInt(getConfigForScenario(context).reservesBase) * baseScale;
-    await context.sourceTokens(initialReserves, baseToken.address, comet.address);
+    await context.sourceTokens(initialReserves, baseToken.address, await comet.getAddress());
 
     // Lenders, no borrows and unspent reserves: the market pays the base supply rate
     expect(await comet.getUtilization()).to.equal(0n);
-    const supplyRate = (await comet.getSupplyRate(0)).toBigInt();
+    const supplyRate = (await comet.getSupplyRate(0));
     expect(supplyRate).to.equal(await comet.supplyPerSecondInterestRateBase());
 
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseIndexScale = (await comet.baseIndexScale());
     const totalsBefore = await comet.totalsBasic();
-    const indexBefore = totalsBefore.baseSupplyIndex.toBigInt();
-    const principal = totalsBefore.totalSupplyBase.toBigInt();
-    const cometBalance = await baseToken.balanceOf(comet.address);
+    const indexBefore = totalsBefore.baseSupplyIndex;
+    const principal = totalsBefore.totalSupplyBase;
+    const cometBalance = await baseToken.balanceOf(await comet.getAddress());
 
     const accruedIndex = (elapsed: bigint) => indexBefore + indexBefore * supplyRate * elapsed / factorScale;
     const presentSupply = (index: bigint) => principal * index / baseIndexScale;
@@ -528,8 +505,8 @@ scenario(
     const timeToExhaust = ((exhaustionIndex - indexBefore) * factorScale + indexBefore * supplyRate - 1n) / (indexBefore * supplyRate);
     expect(presentSupply(accruedIndex(timeToExhaust - 1n))).to.be.lessThan(cometBalance);
 
-    await setNextBlockTimestamp(context.world.deploymentManager, totalsBefore.lastAccrualTime + Number(timeToExhaust));
-    await comet.accrueAccount(ethers.constants.AddressZero);
+    await setNextBlockTimestamp(context.world.deploymentManager, Number(totalsBefore.lastAccrualTime + timeToExhaust));
+    await comet.accrueAccount(ZeroAddress);
 
     const totalsAtExhaustion = await comet.totalsBasic();
     const elapsed = BigInt(totalsAtExhaustion.lastAccrualTime - totalsBefore.lastAccrualTime);
@@ -548,7 +525,7 @@ scenario(
 
     await ethers.provider.send('evm_increaseTime', [3600]); // 1 hour
     await ethers.provider.send('evm_mine', []);
-    await comet.accrueAccount(ethers.constants.AddressZero);
+    await comet.accrueAccount(ZeroAddress);
 
     const finalTotals = await comet.totalsBasic();
     expect(finalTotals.lastAccrualTime).to.be.greaterThan(totalsAtExhaustion.lastAccrualTime);

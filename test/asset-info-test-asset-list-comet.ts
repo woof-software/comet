@@ -1,6 +1,21 @@
-import { AssetList, AssetList__factory, AssetListFactory, AssetListFactory__factory, FaucetToken, FaucetToken__factory, SimplePriceFeed, SimplePriceFeed__factory } from 'build/types';
-import { expect, exp, makeConfigurator, ONE, makeProtocol, ethers, takeSnapshot, SnapshotRestorer } from './helpers';
-import { AssetInfoStructOutput } from 'build/types/AssetList';
+import {
+  AssetList__factory,
+  AssetListFactory__factory,
+  CometHarnessExtendedAssetList__factory,
+  CometHarnessInterfaceExtendedAssetList__factory,
+  Configurator__factory,
+  FaucetToken__factory,
+  SimplePriceFeed__factory,
+} from '../build/types';
+import type { AssetList, AssetListFactory } from '../build/types';
+import { ethers, expect, exp, makeConfigurator, makeProtocol, ONE, takeSnapshot, wait } from './helpers';
+import type { SnapshotRestorer } from './helpers';
+
+type AssetInfo = Awaited<ReturnType<AssetList['getAssetInfo']>>;
+
+const cometErrors = {
+  interface: CometHarnessExtendedAssetList__factory.createInterface(),
+};
 
 describe('asset info', function () {
   it('initializes protocol', async () => {
@@ -18,17 +33,17 @@ describe('asset info', function () {
     expect(cometNumAssets).to.be.equal(3);
 
     const assetInfo00 = await comet.getAssetInfo(0);
-    expect(assetInfo00.asset).to.be.equal(tokens['ASSET1'].address);
+    expect(assetInfo00.asset).to.be.equal(await tokens['ASSET1'].getAddress());
     expect(assetInfo00.borrowCollateralFactor).to.equal(ONE - exp(1, 14));
     expect(assetInfo00.liquidateCollateralFactor).to.equal(ONE);
 
     const assetInfo01 = await comet.getAssetInfo(1);
-    expect(assetInfo01.asset).to.be.equal(tokens['ASSET2'].address);
+    expect(assetInfo01.asset).to.be.equal(await tokens['ASSET2'].getAddress());
     expect(assetInfo01.borrowCollateralFactor).to.equal(ONE - exp(1, 14));
     expect(assetInfo01.liquidateCollateralFactor).to.equal(ONE);
 
     const assetInfo02 = await comet.getAssetInfo(2);
-    expect(assetInfo02.asset).to.be.equal(tokens['ASSET3'].address);
+    expect(assetInfo02.asset).to.be.equal(await tokens['ASSET3'].getAddress());
     expect(assetInfo02.borrowCollateralFactor).to.equal(ONE - exp(1, 14));
     expect(assetInfo02.liquidateCollateralFactor).to.equal(ONE);
   });
@@ -66,12 +81,42 @@ describe('asset info', function () {
         },
         reward: 'ASSET1',
       })
-    ).to.be.revertedWith("custom error 'TooManyAssets()'");
+    ).to.be.revertedWithCustomError(cometErrors, 'TooManyAssets');
   });
 
   it('reverts if index is greater than numAssets', async () => {
     const { cometWithExtendedAssetList } = await makeConfigurator();
-    await expect(cometWithExtendedAssetList.getAssetInfo(3)).to.be.revertedWith("custom error 'BadAsset()'");
+    await expect(cometWithExtendedAssetList.getAssetInfo(3)).to.be.revertedWithCustomError(
+      cometWithExtendedAssetList,
+      'BadAsset'
+    );
+  });
+
+  it('reverts if collateral factors are out of range', async () => {
+    await expect(makeConfigurator({
+      assets: {
+        USDC: {},
+        ASSET1: {borrowCF: exp(0.9, 18), liquidateCF: exp(0.9, 18)},
+        ASSET2: {},
+      },
+    })).to.be.revertedWithCustomError(cometErrors, 'BorrowCFTooLarge');
+
+    // check descaled factors
+    await expect(makeConfigurator({
+      assets: {
+        USDC: {},
+        ASSET1: {borrowCF: exp(0.9, 18), liquidateCF: exp(0.9, 18) + 1n},
+        ASSET2: {},
+      },
+    })).to.be.revertedWithCustomError(cometErrors, 'BorrowCFTooLarge');
+
+    await expect(makeConfigurator({
+      assets: {
+        USDC: {},
+        ASSET1: {borrowCF: exp(0.99, 18), liquidateCF: exp(1.1, 18)},
+        ASSET2: {},
+      },
+    })).to.be.revertedWithCustomError(cometErrors, 'LiquidateCFTooLarge');
   });
 
   describe('factors validation', function () {
@@ -80,8 +125,6 @@ describe('asset info', function () {
 
     let assetList: AssetList;
     let assetListFactory: AssetListFactory;
-    let faucetToken: FaucetToken;
-    let priceFeed: SimplePriceFeed;
 
     // Base valid config; each test spreads this and overrides only the field(s) under test.
     let collateralAssetConfig: {
@@ -95,18 +138,19 @@ describe('asset info', function () {
     };
 
     before(async () => {
-      assetListFactory = await (await ethers.getContractFactory('AssetListFactory') as AssetListFactory__factory).deploy();
-      await assetListFactory.deployed();
+      const [deployer] = await ethers.getSigners();
+      assetListFactory = await new AssetListFactory__factory(deployer).deploy();
+      await assetListFactory.waitForDeployment();
 
-      faucetToken = await (await ethers.getContractFactory('FaucetToken') as FaucetToken__factory).deploy(10n ** 24n, 'Test Token', 18, 'TEST');
-      await faucetToken.deployed();
+      const faucetToken = await new FaucetToken__factory(deployer).deploy(10n ** 24n, 'Test Token', 18, 'TEST');
+      await faucetToken.waitForDeployment();
 
-      priceFeed = await (await ethers.getContractFactory('SimplePriceFeed') as SimplePriceFeed__factory).deploy(exp(1, 8), 8);
-      await priceFeed.deployed();
+      const priceFeed = await new SimplePriceFeed__factory(deployer).deploy(exp(1, 8), 8);
+      await priceFeed.waitForDeployment();
 
       collateralAssetConfig = {
-        asset: faucetToken.address,
-        priceFeed: priceFeed.address,
+        asset: await faucetToken.getAddress(),
+        priceFeed: await priceFeed.getAddress(),
         decimals: 18,
         borrowCollateralFactor: exp(0.75, 18),
         liquidateCollateralFactor: exp(0.8, 18),
@@ -114,17 +158,17 @@ describe('asset info', function () {
         supplyCap: 10n ** 24n,
       };
 
-      assetList = await (await ethers.getContractFactory('AssetList') as AssetList__factory).deploy([collateralAssetConfig]);
-      await assetList.deployed();
+      assetList = await new AssetList__factory(deployer).deploy([collateralAssetConfig]);
+      await assetList.waitForDeployment();
     });
 
     describe('happy cases', function () {
       it('borrowCF > 0, liquidateCF > 0 and borrowCF < liquidateCF', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig }])).to.not.revert(ethers);
       });
 
       it('borrowCF = 0, liquidateCF = 0', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, borrowCollateralFactor: 0n, liquidateCollateralFactor: 0n }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, borrowCollateralFactor: 0n, liquidateCollateralFactor: 0n }])).to.not.revert(ethers);
       });
 
       it('borrowCF > liquidationFactor and borrowCF < liquidateCF', async () => {
@@ -133,7 +177,7 @@ describe('asset info', function () {
           borrowCollateralFactor: exp(0.95, 18),
           liquidateCollateralFactor: exp(0.98, 18),
           liquidationFactor: exp(0.9, 18),
-        }])).to.not.be.reverted;
+        }])).to.not.revert(ethers);
       });
 
       it('borrowCF < liquidateCF and liquidateCF > liquidationFactor', async () => {
@@ -142,7 +186,7 @@ describe('asset info', function () {
           borrowCollateralFactor: exp(0.7, 18),
           liquidateCollateralFactor: exp(0.95, 18),
           liquidationFactor: exp(0.9, 18),
-        }])).to.not.be.reverted;
+        }])).to.not.revert(ethers);
       });
 
       it('borrowCF < liquidateCF < liquidationFactor', async () => {
@@ -151,31 +195,31 @@ describe('asset info', function () {
           borrowCollateralFactor: exp(0.7, 18),
           liquidateCollateralFactor: exp(0.8, 18),
           liquidationFactor: exp(0.95, 18),
-        }])).to.not.be.reverted;
+        }])).to.not.revert(ethers);
       });
 
       it('borrowCF = 0 and liquidateCF > 0', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, borrowCollateralFactor: 0n }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, borrowCollateralFactor: 0n }])).to.not.revert(ethers);
       });
 
       it('borrowCF = 0, liquidationFactor = 0, liquidateCF > 0', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, borrowCollateralFactor: 0n, liquidationFactor: 0n }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, borrowCollateralFactor: 0n, liquidationFactor: 0n }])).to.not.revert(ethers);
       });
 
       it('liquidateCF < MAX_COLLATERAL_FACTOR', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidateCollateralFactor: ONE - DESCALE }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidateCollateralFactor: ONE - DESCALE }])).to.not.revert(ethers);
       });
 
       it('liquidateCF = MAX_COLLATERAL_FACTOR', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidateCollateralFactor: ONE }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidateCollateralFactor: ONE }])).to.not.revert(ethers);
       });
 
       it('liquidationFactor < MAX_COLLATERAL_FACTOR', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidationFactor: ONE - DESCALE }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidationFactor: ONE - DESCALE }])).to.not.revert(ethers);
       });
 
       it('liquidationFactor = MAX_COLLATERAL_FACTOR', async () => {
-        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidationFactor: ONE }])).to.not.be.reverted;
+        await expect(assetListFactory.createAssetList([{ ...collateralAssetConfig, liquidationFactor: ONE }])).to.not.revert(ethers);
       });
     });
 
@@ -210,18 +254,18 @@ describe('asset info', function () {
      * When every factor is a positive integer smaller than DESCALE (1e14), truncation zeroes them
      * all out after packing. The post-descale BorrowCFTooLarge guard is conditioned on
      * packedBorrowCF != 0, so it short-circuits. Only the raw pre-descale checks apply.
-     * State is verified by attaching to the address returned via callStatic.
+     * State is verified by attaching to the address returned via staticCall.
      */
     describe('all factors > 0 and below DESCALE — pack to zero', function () {
       describe('happy cases', function () {
         describe('minimum valid values: borrowCF = 1, liquidateCF = 2, liquidationFactor = 1', function () {
-          let assetInfo: AssetInfoStructOutput;
+          let assetInfo: AssetInfo;
 
           before(async () => {
             const config = [{ ...collateralAssetConfig, borrowCollateralFactor: 1n, liquidateCollateralFactor: 2n, liquidationFactor: 1n }];
-            const address = await assetListFactory.callStatic.createAssetList(config);
-            await assetListFactory.createAssetList(config);
-            const deployedAssetList = await ethers.getContractAt('AssetList', address);
+            const address = await assetListFactory.createAssetList.staticCall(config);
+            await wait(assetListFactory.createAssetList(config));
+            const deployedAssetList = AssetList__factory.connect(address, assetListFactory.runner);
             assetInfo = await deployedAssetList.getAssetInfo(0);
           });
 
@@ -239,13 +283,13 @@ describe('asset info', function () {
         });
 
         describe('maximum sub-DESCALE values: borrowCF = 1, liquidateCF and liquidationFactor at DESCALE - 1', function () {
-          let assetInfo: AssetInfoStructOutput;
+          let assetInfo: AssetInfo;
 
           before(async () => {
             const config = [{ ...collateralAssetConfig, borrowCollateralFactor: 1n, liquidateCollateralFactor: DESCALE - 1n, liquidationFactor: DESCALE - 1n }];
-            const address = await assetListFactory.callStatic.createAssetList(config);
-            await assetListFactory.createAssetList(config);
-            const deployedAssetList = await ethers.getContractAt('AssetList', address);
+            const address = await assetListFactory.createAssetList.staticCall(config);
+            await wait(assetListFactory.createAssetList(config));
+            const deployedAssetList = AssetList__factory.connect(address, assetListFactory.runner);
             assetInfo = await deployedAssetList.getAssetInfo(0);
           });
 
@@ -263,13 +307,13 @@ describe('asset info', function () {
         });
 
         describe('borrowCF just below liquidateCF: both at adjacent sub-DESCALE positions', function () {
-          let assetInfo: AssetInfoStructOutput;
+          let assetInfo: AssetInfo;
 
           before(async () => {
             const config = [{ ...collateralAssetConfig, borrowCollateralFactor: DESCALE - 2n, liquidateCollateralFactor: DESCALE - 1n, liquidationFactor: 1n }];
-            const address = await assetListFactory.callStatic.createAssetList(config);
-            await assetListFactory.createAssetList(config);
-            const deployedAssetList = await ethers.getContractAt('AssetList', address);
+            const address = await assetListFactory.createAssetList.staticCall(config);
+            await wait(assetListFactory.createAssetList(config));
+            const deployedAssetList = AssetList__factory.connect(address, assetListFactory.runner);
             assetInfo = await deployedAssetList.getAssetInfo(0);
           });
 
@@ -321,7 +365,7 @@ describe('asset info', function () {
             ...collateralAssetConfig,
             borrowCollateralFactor: exp(0.9, 18),
             liquidateCollateralFactor: exp(0.91, 18),
-          }])).to.not.be.reverted;
+          }])).to.not.revert(ethers);
         });
 
         it('gap is exactly one DESCALE unit — minimum valid separation', async () => {
@@ -330,7 +374,7 @@ describe('asset info', function () {
             ...collateralAssetConfig,
             borrowCollateralFactor: exp(0.9, 18),
             liquidateCollateralFactor: exp(0.9, 18) + DESCALE,
-          }])).to.not.be.reverted;
+          }])).to.not.revert(ethers);
         });
 
         it('borrowCF just below a bin boundary, liquidateCF at that boundary', async () => {
@@ -339,7 +383,7 @@ describe('asset info', function () {
             ...collateralAssetConfig,
             borrowCollateralFactor: exp(0.9, 18) - 1n,
             liquidateCollateralFactor: exp(0.9, 18),
-          }])).to.not.be.reverted;
+          }])).to.not.revert(ethers);
         });
 
         it('borrowCF inside a bin, liquidateCF at the start of the next bin', async () => {
@@ -348,7 +392,7 @@ describe('asset info', function () {
             ...collateralAssetConfig,
             borrowCollateralFactor: exp(0.9, 18) + 1n,
             liquidateCollateralFactor: exp(0.9, 18) + DESCALE,
-          }])).to.not.be.reverted;
+          }])).to.not.revert(ethers);
         });
 
         it('borrowCF = 0 with liquidateCF below DESCALE — descale check is skipped', async () => {
@@ -357,7 +401,7 @@ describe('asset info', function () {
             ...collateralAssetConfig,
             borrowCollateralFactor: 0n,
             liquidateCollateralFactor: 1n,
-          }])).to.not.be.reverted;
+          }])).to.not.revert(ethers);
         });
       });
 
@@ -466,21 +510,23 @@ describe('asset info', function () {
       let protocol: Awaited<ReturnType<typeof makeConfigurator>>;
       let configuratorAsProxy: Awaited<ReturnType<typeof makeConfigurator>>['configurator'];
       let cometProxyAddress: string;
+      let configuratorProxyAddress: string;
       let assetAddress: string;
       let implementationBefore: string;
       let upgradeFixture: SnapshotRestorer;
 
       before(async () => {
         protocol = await makeConfigurator({ assets: asset() });
-        configuratorAsProxy = protocol.configurator.attach(protocol.configuratorProxy.address);
-        cometProxyAddress = protocol.cometProxyWithExtendedAssetList.address;
-        assetAddress = protocol.tokens['ASSET1'].address;
+        configuratorProxyAddress = await protocol.configuratorProxy.getAddress();
+        configuratorAsProxy = Configurator__factory.connect(configuratorProxyAddress, protocol.governor);
+        cometProxyAddress = await protocol.cometProxyWithExtendedAssetList.getAddress();
+        assetAddress = await protocol.tokens.ASSET1.getAddress();
         implementationBefore = await protocol.proxyAdmin.getProxyImplementation(cometProxyAddress);
         upgradeFixture = await takeSnapshot();
       });
 
-      const upgrade = () => protocol.proxyAdmin.connect(protocol.governor).deployAndUpgradeTo(protocol.configuratorProxy.address, cometProxyAddress);
-      const cometAtProxy = () => protocol.cometWithExtendedAssetList.attach(cometProxyAddress);
+      const upgrade = () => protocol.proxyAdmin.connect(protocol.governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      const cometAtProxy = () => CometHarnessInterfaceExtendedAssetList__factory.connect(cometProxyAddress, protocol.cometWithExtendedAssetList.runner);
 
       /** The rejected upgrade left the proxy on the old implementation with the old factors. */
       async function expectUnchanged() {
@@ -527,7 +573,7 @@ describe('asset info', function () {
         await upgradeFixture.restore();
         await configuratorAsProxy.connect(protocol.governor).updateAssetBorrowCollateralFactor(cometProxyAddress, assetAddress, 0n);
 
-        await expect(upgrade()).to.not.be.reverted;
+        await expect(upgrade()).to.not.revert(ethers);
         expect(await protocol.proxyAdmin.getProxyImplementation(cometProxyAddress)).to.not.equal(implementationBefore);
         const info = await cometAtProxy().getAssetInfoByAddress(assetAddress);
         expect(info.borrowCollateralFactor).to.equal(0);

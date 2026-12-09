@@ -1,7 +1,8 @@
-import { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed} from 'build/types';
-import { expect, exp, makeProtocol, ethers, DEFAULT_PRICEFEED_DECIMALS, SnapshotRestorer, takeSnapshot, factorScale, MAX_SUPPORTED_UTILIZATION } from './helpers';
-import { BigNumber } from 'ethers';
-import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
+import type { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from '../build/types';
+import { expect, exp, makeProtocol, ethers, DEFAULT_PRICEFEED_DECIMALS, takeSnapshot, factorScale, MAX_SUPPORTED_UTILIZATION, setTotalsBasic } from './helpers';
+import { getNumber, ZeroAddress } from 'ethers';
+import type { SnapshotRestorer } from './helpers';
+import type { HardhatEthersSigner as SignerWithAddress } from '@nomicfoundation/hardhat-ethers/types';
 
 describe('interest calculation', function () {
   let baseToken: FaucetToken;
@@ -11,8 +12,8 @@ describe('interest calculation', function () {
   let comet: CometHarnessInterfaceExtendedAssetList;
   let lastUpdatedTime: number;
 
-  let baseSupplyRate: BigNumber, supplyLowSlope: BigNumber, supplyHighSlope: BigNumber, supplyKink: BigNumber;
-  let baseBorrowRate: BigNumber, borrowLowSlope: BigNumber, borrowHighSlope: BigNumber, borrowKink: BigNumber;
+  let baseSupplyRate: bigint, supplyLowSlope: bigint, supplyHighSlope: bigint, supplyKink: bigint;
+  let baseBorrowRate: bigint, borrowLowSlope: bigint, borrowHighSlope: bigint, borrowKink: bigint;
 
   let alice: SignerWithAddress;
   let bob: SignerWithAddress;
@@ -54,7 +55,7 @@ describe('interest calculation', function () {
     comet = protocol.cometWithExtendedAssetList;
     baseToken = protocol.tokens['USDC'] as FaucetToken;
 
-    lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+    lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
     baseSupplyRate = await comet.supplyPerSecondInterestRateBase();
     supplyLowSlope = await comet.supplyPerSecondInterestRateSlopeLow();
@@ -87,31 +88,17 @@ describe('interest calculation', function () {
   /// create market -> supply -> supply collateral -> borrow -> borrow more to higher utilization ->
   /// -> supply to decrease utilization
   describe('regular logic', function () {
-    const SUPPLY_AMOUNT: BigNumber = BigNumber.from(exp(10000, baseDecimals)); // 10k$
-    const SUPPLY_AMOUNT_UNDER_KINK: BigNumber = BigNumber.from(
-      exp(10000, baseDecimals)
-    ); // 10k$
-    const COLLATERAL_VALUE: BigNumber = BigNumber.from(
-      exp(90000, baseDecimals)
-    ); // 90k$
-    let COLLATERAL_AMOUNT: BigNumber; // will be calculated from the price at later testcase
-    const BORROW_AMOUNT: BigNumber = BigNumber.from(exp(2000, baseDecimals)); // 2k$
-    const BORROW_AMOUNT_OVER_KINK: BigNumber = BigNumber.from(
-      exp(6100, baseDecimals)
-    ); // 6.1k$
-    const BORROW_AMOUNT_OVERUTILIZATION: BigNumber = BigNumber.from(
-      exp(2100, baseDecimals)
-    ); // 2.1k$
-    const BORROW_AMOUNT_EXCEEDS_LIMIT: BigNumber = BigNumber.from(
-      exp(10000, baseDecimals)
-    ); // 10k$
+    const SUPPLY_AMOUNT: bigint = exp(10000, baseDecimals); // 10k$
+    const SUPPLY_AMOUNT_UNDER_KINK: bigint = exp(10000, baseDecimals); // 10k$
+    const COLLATERAL_VALUE: bigint = exp(90000, baseDecimals); // 90k$
+    let COLLATERAL_AMOUNT: bigint; // will be calculated from the price at later testcase
+    const BORROW_AMOUNT: bigint = exp(2000, baseDecimals); // 2k$
+    const BORROW_AMOUNT_OVER_KINK: bigint = exp(6100, baseDecimals); // 6.1k$
+    const BORROW_AMOUNT_OVERUTILIZATION: bigint = exp(2100, baseDecimals); // 2.1k$
+    const BORROW_AMOUNT_EXCEEDS_LIMIT: bigint = exp(10000, baseDecimals); // 10k$
 
-    const WITHDRAW_AMOUNT_EXCEEDS_LIMIT: BigNumber = BigNumber.from(
-      exp(16000, baseDecimals)
-    ); // 16k$
-    const WITHDRAW_AMOUNT_EXTRA: BigNumber = BigNumber.from(
-      exp(2000, baseDecimals)
-    ); // 2k$
+    const WITHDRAW_AMOUNT_EXCEEDS_LIMIT: bigint = exp(16000, baseDecimals); // 16k$
+    const WITHDRAW_AMOUNT_EXTRA: bigint = exp(2000, baseDecimals); // 2k$
 
     const AVERAGE_WAIT_TIME = 3600; // 1 hr
 
@@ -149,10 +136,9 @@ describe('interest calculation', function () {
       });
 
       it('perform accrue to update state of the market (accrue action in test)', async () => {
-        await comet.accrueAccount(ethers.constants.AddressZero);
+        await comet.accrueAccount(ZeroAddress);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -173,9 +159,9 @@ describe('interest calculation', function () {
         );
       });
     });
- 
+
     describe('supplies with no borrows and no reserves', function () {
-      let prevSupplyIndex: BigNumber;
+      let prevSupplyIndex: bigint;
       let snapshot: SnapshotRestorer;
 
       before(async function () {
@@ -189,10 +175,10 @@ describe('interest calculation', function () {
       this.afterAll(async () => await snapshot.restore());
 
       it('first supply to the market with no borrows accrues the state (user action in test)', async () => {
-        await baseToken.connect(alice).approve(comet.address, SUPPLY_AMOUNT);
-        await comet.connect(alice).supply(baseToken.address, SUPPLY_AMOUNT);
+        await baseToken.connect(alice).approve((await comet.getAddress()), SUPPLY_AMOUNT);
+        await comet.connect(alice).supply((await baseToken.getAddress()), SUPPLY_AMOUNT);
 
-        const curUpdatedTime: number = (await comet.totalsBasic()).lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal((await ethers.provider.getBlock('latest')).timestamp);
         expect(curUpdatedTime).to.be.greaterThan(lastUpdatedTime);
 
@@ -229,9 +215,9 @@ describe('interest calculation', function () {
       });
 
       it('accrue after some time updates state of the market (accrue action in test)', async () => {
-        await comet.accrueAccount(ethers.constants.AddressZero);
+        await comet.accrueAccount(ZeroAddress);
 
-        const curUpdatedTime: number = (await comet.totalsBasic()).lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal((await ethers.provider.getBlock('latest')).timestamp);
         expect(curUpdatedTime).to.be.greaterThan(lastUpdatedTime);
       });
@@ -263,7 +249,7 @@ describe('interest calculation', function () {
         expect(index).to.equal(prevSupplyIndex);
 
         const principal = (await comet.userBasic(alice.address)).principal;
-        const expectedBalance = principal.mul(prevSupplyIndex).div(exp(1, 15));
+        const expectedBalance = principal * prevSupplyIndex / exp(1, 15);
 
         const balance = await comet.balanceOf(alice.address);
         // 1 wei difference is possible
@@ -273,11 +259,11 @@ describe('interest calculation', function () {
 
     describe('supplies with no borrows and reserves', function () {
       let timeElapsed: number;
-      let prevSupplyIndex: BigNumber;
+      let prevSupplyIndex: bigint;
 
       before(async function () {
         /// allocate reserves to the market
-        await baseToken.allocateTo(comet.address, exp(5000, baseDecimals));
+        await baseToken.allocateTo((await comet.getAddress()), exp(5000, baseDecimals));
 
         // wait some time
         await ethers.provider.send('evm_increaseTime', [AVERAGE_WAIT_TIME]); // 1 hr
@@ -285,11 +271,10 @@ describe('interest calculation', function () {
       });
 
       it('first supply to the market with no borrows accrues the state (user action in test)', async () => {
-        await baseToken.connect(alice).approve(comet.address, SUPPLY_AMOUNT);
-        await comet.connect(alice).supply(baseToken.address, SUPPLY_AMOUNT);
+        await baseToken.connect(alice).approve((await comet.getAddress()), SUPPLY_AMOUNT);
+        await comet.connect(alice).supply((await baseToken.getAddress()), SUPPLY_AMOUNT);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -332,10 +317,9 @@ describe('interest calculation', function () {
       });
 
       it('accrue after some time updates state of the market (accrue action in test)', async () => {
-        await comet.accrueAccount(ethers.constants.AddressZero);
+        await comet.accrueAccount(ZeroAddress);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -346,9 +330,7 @@ describe('interest calculation', function () {
       });
 
       it('supply index grows according to the base rate', async () => {
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex.mul(baseSupplyRate).mul(timeElapsed).div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * baseSupplyRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseSupplyIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -374,16 +356,14 @@ describe('interest calculation', function () {
 
       it('alice lend displayed principal (balanceOf) grows according to the base rate', async () => {
         timeElapsed = lastUpdatedTime - aliceDepositTimestamp;
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex.mul(baseSupplyRate).mul(timeElapsed).div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * baseSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
         // healthcheck than current index is re-calculated correctly
         const index = (await comet.totalsBasic()).baseSupplyIndex;
         expect(index).to.equal(accruedIndex);
 
         const principal = (await comet.userBasic(alice.address)).principal;
-        const expectedBalance = principal.mul(accruedIndex).div(exp(1, 15));
+        const expectedBalance = principal * accruedIndex / exp(1, 15);
 
         const balance = await comet.balanceOf(alice.address);
         // 1 wei difference is possible
@@ -393,17 +373,13 @@ describe('interest calculation', function () {
 
     describe('supplies and borrows (low slope)', function () {
       describe('supplies collateral', function () {
-        let prevSupplyIndex: BigNumber;
+        let prevSupplyIndex: bigint;
         let timeElapsed: number;
 
         before(async function () {
           const colPrice = (await priceFeeds['COMP'].latestRoundData())[1];
-          const colPriceInBase = colPrice
-            .mul(exp(1, baseDecimals))
-            .div(exp(1, DEFAULT_PRICEFEED_DECIMALS)); // as base is USDC its price is 1
-          COLLATERAL_AMOUNT = BigNumber.from(COLLATERAL_VALUE)
-            .mul(exp(1, 18))
-            .div(colPriceInBase);
+          const colPriceInBase = colPrice * exp(1, baseDecimals) / exp(1, DEFAULT_PRICEFEED_DECIMALS); // as base is USDC its price is 1
+          COLLATERAL_AMOUNT = COLLATERAL_VALUE * exp(1, 18) / colPriceInBase;
 
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
 
@@ -415,13 +391,12 @@ describe('interest calculation', function () {
         it('bob supplies collateral (user action in test)', async () => {
           await collaterals['COMP']
             .connect(bob)
-            .approve(comet.address, COLLATERAL_AMOUNT);
+            .approve((await comet.getAddress()), COLLATERAL_AMOUNT);
           await comet
             .connect(bob)
-            .supply(collaterals['COMP'].address, COLLATERAL_AMOUNT);
+            .supply((await collaterals['COMP'].getAddress()), COLLATERAL_AMOUNT);
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
           timeElapsed = curUpdatedTime - lastUpdatedTime;
           lastUpdatedTime = curUpdatedTime;
@@ -446,9 +421,7 @@ describe('interest calculation', function () {
         });
 
         it('supply index grows based on the base rate', async () => {
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex.mul(baseSupplyRate).mul(timeElapsed).div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * baseSupplyRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseSupplyIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -456,8 +429,8 @@ describe('interest calculation', function () {
       });
 
       describe('market gets first borrow', function () {
-        let prevSupplyIndex: BigNumber, prevBorrowIndex: BigNumber;
-        let prevUtilization: BigNumber;
+        let prevSupplyIndex: bigint, prevBorrowIndex: bigint;
+        let prevUtilization: bigint;
         let timeElapsed: number;
 
         before(async function () {
@@ -467,14 +440,13 @@ describe('interest calculation', function () {
 
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
-          prevUtilization = BigNumber.from(0);
+          prevUtilization = 0n;
         });
 
         it('first borrow from the market accrues the state (user action in test)', async () => {
-          await comet.connect(bob).withdraw(baseToken.address, BORROW_AMOUNT);
+          await comet.connect(bob).withdraw((await baseToken.getAddress()), BORROW_AMOUNT);
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
           expect(curUpdatedTime).to.equal(
             (await ethers.provider.getBlock('latest')).timestamp
           );
@@ -491,18 +463,14 @@ describe('interest calculation', function () {
         });
 
         it('supply rate grows to the low slope of the interest curve', async () => {
-          const expectedSupplyRate = baseSupplyRate.add(
-            supplyLowSlope.mul(prevUtilization).div(exp(1, 18))
-          );
+          const expectedSupplyRate = baseSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
           const curSupplyRate = await comet.getSupplyRate(prevUtilization);
 
           expect(curSupplyRate).equal(expectedSupplyRate);
         });
 
         it('borrow rate grows to the low slope of the interest curve', async () => {
-          const expectedBorrowRate = baseBorrowRate.add(
-            borrowLowSlope.mul(prevUtilization).div(exp(1, 18))
-          );
+          const expectedBorrowRate = baseBorrowRate + borrowLowSlope * prevUtilization / exp(1, 18);
           const curBorrowRate = await comet.getBorrowRate(prevUtilization);
 
           expect(curBorrowRate).equal(expectedBorrowRate);
@@ -512,16 +480,10 @@ describe('interest calculation', function () {
           const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-          const scaledBorrow = BORROW_AMOUNT.mul(curBorrowIndex).div(
-            exp(1, 15)
-          );
-          const scaledSupply = SUPPLY_AMOUNT.mul(curSupplyIndex).div(
-            exp(1, 15)
-          );
-          const expectedUtilization = scaledBorrow
-            .mul(exp(1, 18))
-            .div(scaledSupply); // 20%
-          const currentUtilization: BigNumber = await comet.getUtilization();
+          const scaledBorrow = BORROW_AMOUNT * curBorrowIndex / exp(1, 15);
+          const scaledSupply = SUPPLY_AMOUNT * curSupplyIndex / exp(1, 15);
+          const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // 20%
+          const currentUtilization: bigint = await comet.getUtilization();
 
           /// we can lose some weis of accuracy based on rounding errors
           expect(currentUtilization).to.be.approximately(
@@ -534,7 +496,7 @@ describe('interest calculation', function () {
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
           prevUtilization = await comet.getUtilization();
-          lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+          lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
           // wait some time
           await ethers.provider.send('evm_increaseTime', [AVERAGE_WAIT_TIME]); // 1 hr
@@ -542,10 +504,9 @@ describe('interest calculation', function () {
         });
 
         it('accrue after some time updates state of the market (accrue action in test)', async () => {
-          await comet.accrueAccount(ethers.constants.AddressZero);
+          await comet.accrueAccount(ZeroAddress);
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
           expect(curUpdatedTime).to.equal(
             (await ethers.provider.getBlock('latest')).timestamp
           );
@@ -556,54 +517,33 @@ describe('interest calculation', function () {
         });
 
         it('supply index grows based on the low slope of the interest curve', async () => {
-          const expectedSupplyRate = baseSupplyRate.add(
-            supplyLowSlope.mul(prevUtilization).div(exp(1, 18))
-          );
+          const expectedSupplyRate = baseSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseSupplyIndex;
 
           expect(index).to.equal(accruedIndex);
         });
 
         it('borrow index grows based on the low slope of the interest curve', async () => {
-          const expectedBorrowRate = baseBorrowRate.add(
-            borrowLowSlope.mul(prevUtilization).div(exp(1, 18))
-          );
+          const expectedBorrowRate = baseBorrowRate + borrowLowSlope * prevUtilization / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseBorrowIndex;
 
           expect(index).to.equal(accruedIndex);
         });
 
         it("alice's lend displayed principal (balanceOf) grows according to the low slope", async () => {
-          const expectedSupplyRate = baseSupplyRate.add(
-            supplyLowSlope.mul(prevUtilization).div(exp(1, 18))
-          );
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const expectedSupplyRate = baseSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
           // healthcheck than current index is re-calculated correctly
           const index = (await comet.totalsBasic()).baseSupplyIndex;
           expect(index).to.equal(accruedIndex);
 
           const principal = (await comet.userBasic(alice.address)).principal;
-          const expectedBalance = principal.mul(accruedIndex).div(exp(1, 15));
+          const expectedBalance = principal * accruedIndex / exp(1, 15);
 
           const balance = await comet.balanceOf(alice.address);
           // 1 wei difference is possible
@@ -611,25 +551,15 @@ describe('interest calculation', function () {
         });
 
         it("bob's displayed borrow (borrowBalanceOf) grows according to the low slope", async () => {
-          const expectedBorrowRate = baseBorrowRate.add(
-            borrowLowSlope.mul(prevUtilization).div(exp(1, 18))
-          );
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const expectedBorrowRate = baseBorrowRate + borrowLowSlope * prevUtilization / exp(1, 18);
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
 
           // healthcheck than current index is re-calculated correctly
           const index = (await comet.totalsBasic()).baseBorrowIndex;
           expect(index).to.equal(accruedIndex);
 
           const principal = (await comet.userBasic(bob.address)).principal;
-          const expectedBalance = principal
-            .mul(accruedIndex)
-            .div(exp(1, 15))
-            .mul(-1); /// -1 as principal < 0
+          const expectedBalance = principal * accruedIndex / exp(1, 15) * -1n; /// -1 as principal < 0
 
           const balance = await comet.borrowBalanceOf(bob.address);
           // 1 wei difference is possible
@@ -639,8 +569,8 @@ describe('interest calculation', function () {
     });
 
     describe('supplies and borrows (high slope)', function () {
-      let prevSupplyIndex: BigNumber, prevBorrowIndex: BigNumber;
-      let prevUtilization: BigNumber;
+      let prevSupplyIndex: bigint, prevBorrowIndex: bigint;
+      let prevUtilization: bigint;
       let timeElapsed: number;
 
       before(async function () {
@@ -651,16 +581,15 @@ describe('interest calculation', function () {
         prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
         prevUtilization = await comet.getUtilization();
-        lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+        lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
       });
 
       it('borrow which pushes utilization over the kink accrues the state (user action in test)', async () => {
         await comet
           .connect(bob)
-          .withdraw(baseToken.address, BORROW_AMOUNT_OVER_KINK);
+          .withdraw((await baseToken.getAddress()), BORROW_AMOUNT_OVER_KINK);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -671,32 +600,18 @@ describe('interest calculation', function () {
       });
 
       it('supply index grows based on the low slope of the interest curve (as supply state is updated after the accrual)', async () => {
-        const expectedSupplyRate = baseSupplyRate.add(
-          supplyLowSlope.mul(prevUtilization).div(exp(1, 18))
-        );
+        const expectedSupplyRate = baseSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex
-            .mul(expectedSupplyRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseSupplyIndex;
 
         expect(index).to.equal(accruedIndex);
       });
 
       it('borrow index grows based on the low slope of the interest curve (as borrow state is updated after the accrual)', async () => {
-        const expectedBorrowRate = baseBorrowRate.add(
-          borrowLowSlope.mul(prevUtilization).div(exp(1, 18))
-        );
+        const expectedBorrowRate = baseBorrowRate + borrowLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevBorrowIndex.add(
-          prevBorrowIndex
-            .mul(expectedBorrowRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseBorrowIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -706,17 +621,10 @@ describe('interest calculation', function () {
         const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-        const scaledBorrow = (await comet.userBasic(bob.address)).principal
-          .mul(curBorrowIndex)
-          .div(exp(1, 15))
-          .mul(-1); // for borrow
-        const scaledSupply = (await comet.userBasic(alice.address)).principal
-          .mul(curSupplyIndex)
-          .div(exp(1, 15));
-        const expectedUtilization = scaledBorrow
-          .mul(exp(1, 18))
-          .div(scaledSupply); // 80% +
-        const currentUtilization: BigNumber = await comet.getUtilization();
+        const scaledBorrow = (await comet.userBasic(bob.address)).principal * curBorrowIndex / exp(1, 15) * -1n; // for borrow
+        const scaledSupply = (await comet.userBasic(alice.address)).principal * curSupplyIndex / exp(1, 15);
+        const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // 80% +
+        const currentUtilization: bigint = await comet.getUtilization();
 
         /// we can lose some weis of accuracy based on rounding errors
         expect(currentUtilization).to.be.approximately(
@@ -730,12 +638,8 @@ describe('interest calculation', function () {
       it('supply rate grows to the high slope of the interest curve', async () => {
         const curUtilization = await comet.getUtilization();
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-        );
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyHighSlope.mul(curUtilization.sub(supplyKink)).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+        expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (curUtilization - supplyKink) / exp(1, 18);
 
         const curSupplyRate = await comet.getSupplyRate(curUtilization);
 
@@ -745,12 +649,8 @@ describe('interest calculation', function () {
       it('borrow rate grows to the high slope of the interest curve', async () => {
         const curUtilization = await comet.getUtilization();
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-        );
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowHighSlope.mul(curUtilization.sub(borrowKink)).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+        expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (curUtilization - borrowKink) / exp(1, 18);
 
         const curBorrowRate = await comet.getBorrowRate(curUtilization);
 
@@ -761,12 +661,11 @@ describe('interest calculation', function () {
         prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
         prevUtilization = await comet.getUtilization();
-        lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+        lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
-        await comet.accrueAccount(ethers.constants.AddressZero);
+        await comet.accrueAccount(ZeroAddress);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -778,19 +677,10 @@ describe('interest calculation', function () {
 
       it('supply index grows based on the high slope of the interest curve', async () => {
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-        );
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+        expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex
-            .mul(expectedSupplyRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseSupplyIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -798,19 +688,10 @@ describe('interest calculation', function () {
 
       it('borrow index grows based on the high slope of the interest curve', async () => {
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-        );
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+        expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-        const accruedIndex = prevBorrowIndex.add(
-          prevBorrowIndex
-            .mul(expectedBorrowRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseBorrowIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -820,17 +701,10 @@ describe('interest calculation', function () {
         const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-        const scaledBorrow = (await comet.userBasic(bob.address)).principal
-          .mul(curBorrowIndex)
-          .div(exp(1, 15))
-          .mul(-1); // for borrow
-        const scaledSupply = (await comet.userBasic(alice.address)).principal
-          .mul(curSupplyIndex)
-          .div(exp(1, 15));
-        const expectedUtilization = scaledBorrow
-          .mul(exp(1, 18))
-          .div(scaledSupply); // 80% +
-        const currentUtilization: BigNumber = await comet.getUtilization();
+        const scaledBorrow = (await comet.userBasic(bob.address)).principal * curBorrowIndex / exp(1, 15) * -1n; // for borrow
+        const scaledSupply = (await comet.userBasic(alice.address)).principal * curSupplyIndex / exp(1, 15);
+        const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // 80% +
+        const currentUtilization: bigint = await comet.getUtilization();
 
         /// we can lose some weis of accuracy based on rounding errors
         expect(currentUtilization).to.be.approximately(
@@ -841,26 +715,17 @@ describe('interest calculation', function () {
 
       it("alice's lend displayed principal (balanceOf) grows according to the high slope", async () => {
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-        );
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+        expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex
-            .mul(expectedSupplyRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
         // healthcheck than current index is re-calculated correctly
         const index = (await comet.totalsBasic()).baseSupplyIndex;
         expect(index).to.equal(accruedIndex);
 
         const principal = (await comet.userBasic(alice.address)).principal;
-        const expectedBalance = principal.mul(accruedIndex).div(exp(1, 15));
+        const expectedBalance = principal * accruedIndex / exp(1, 15);
 
         const balance = await comet.balanceOf(alice.address);
         // 1 wei difference is possible
@@ -869,29 +734,17 @@ describe('interest calculation', function () {
 
       it("bob's displayed borrow (borrowBalanceOf) grows according to the high slope", async () => {
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-        );
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+        expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-        const accruedIndex = prevBorrowIndex.add(
-          prevBorrowIndex
-            .mul(expectedBorrowRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
 
         // healthcheck than current index is re-calculated correctly
         const index = (await comet.totalsBasic()).baseBorrowIndex;
         expect(index).to.equal(accruedIndex);
 
         const principal = (await comet.userBasic(bob.address)).principal;
-        const expectedBalance = principal
-          .mul(accruedIndex)
-          .div(exp(1, 15))
-          .mul(-1); /// -1 as principal < 0
+        const expectedBalance = principal * accruedIndex / exp(1, 15) * -1n; /// -1 as principal < 0
 
         const balance = await comet.borrowBalanceOf(bob.address);
         // 1 wei difference is possible
@@ -900,8 +753,8 @@ describe('interest calculation', function () {
     });
 
     describe('over utilization', function () {
-      let prevSupplyIndex: BigNumber, prevBorrowIndex: BigNumber;
-      let prevUtilization: BigNumber;
+      let prevSupplyIndex: bigint, prevBorrowIndex: bigint;
+      let prevUtilization: bigint;
       let timeElapsed: number;
 
       describe('through transfer operation', function () {
@@ -909,8 +762,8 @@ describe('interest calculation', function () {
         const BORROW_AMOUNT_TRANSFER = exp(7000, 6);
 
         let snapshot: SnapshotRestorer;
-        let currTotalSupplyBase: BigNumber;
-        let currTotalBorrowBase: BigNumber;
+        let currTotalSupplyBase: bigint;
+        let currTotalBorrowBase: bigint;
         let expectedLastAccrualTime: number;
 
         before(async function () {
@@ -923,13 +776,13 @@ describe('interest calculation', function () {
           );
           await collaterals['COMP']
             .connect(dave)
-            .approve(comet.address, COLLATERAL_AMOUNT_TRANSFER * 3n);
+            .approve((await comet.getAddress()), COLLATERAL_AMOUNT_TRANSFER * 3n);
           await comet
             .connect(dave)
-            .supply(collaterals['COMP'].address, COLLATERAL_AMOUNT_TRANSFER);
+            .supply((await collaterals['COMP'].getAddress()), COLLATERAL_AMOUNT_TRANSFER);
 
           await baseToken.allocateTo(
-            comet.address,
+            (await comet.getAddress()),
             BORROW_AMOUNT_TRANSFER * 3n
           );
 
@@ -940,7 +793,7 @@ describe('interest calculation', function () {
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
           prevUtilization = await comet.getUtilization();
-          lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+          lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
         });
 
         it('can borrow via transfer to reach utilization > 100% (borrow from reserves) (user action in test)', async () => {
@@ -954,11 +807,10 @@ describe('interest calculation', function () {
 
           const withdrawTx = await comet
             .connect(eve)
-            .withdraw(baseToken.address, BORROW_AMOUNT_TRANSFER);
+            .withdraw((await baseToken.getAddress()), BORROW_AMOUNT_TRANSFER);
           expectedLastAccrualTime = (await ethers.provider.getBlock((await withdrawTx.wait()).blockNumber)).timestamp;
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
           expect(curUpdatedTime).to.equal(expectedLastAccrualTime);
           expect(curUpdatedTime).to.be.greaterThan(lastUpdatedTime);
 
@@ -968,19 +820,10 @@ describe('interest calculation', function () {
 
         it('supply index grows based on the high slope of the interest curve', async () => {
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseSupplyIndex;
 
           expect(index).to.be.approximately(accruedIndex, exp(1, 7));
@@ -988,19 +831,10 @@ describe('interest calculation', function () {
 
         it('borrow index grows based on the high slope of the interest curve', async () => {
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseBorrowIndex;
 
           expect(index).to.be.approximately(accruedIndex, exp(1, 7));
@@ -1017,20 +851,16 @@ describe('interest calculation', function () {
           expect(currTotalSupplyBase).to.be.greaterThan(0);
 
           // Check that utilization is not exceeded
-          const totalSupplyWithoutDst = currTotalSupplyBase.sub(BORROW_AMOUNT_TRANSFER);
-          const utilization = currTotalBorrowBase.mul(factorScale).div(totalSupplyWithoutDst);
+          const totalSupplyWithoutDst = currTotalSupplyBase - BORROW_AMOUNT_TRANSFER;
+          const utilization = currTotalBorrowBase * factorScale / totalSupplyWithoutDst;
           expect(utilization).to.be.lessThan(MAX_SUPPORTED_UTILIZATION);
         });
 
         it('supply rate grows to the high slope of the interest curve (> 100%)', async () => {
           const curUtilization = await comet.getUtilization();
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(curUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (curUtilization - supplyKink) / exp(1, 18);
 
           const curSupplyRate = await comet.getSupplyRate(curUtilization);
 
@@ -1040,12 +870,8 @@ describe('interest calculation', function () {
         it('borrow rate grows to the high slope of the interest curve (> 100%)', async () => {
           const curUtilization = await comet.getUtilization();
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(curUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (curUtilization - borrowKink) / exp(1, 18);
 
           const curBorrowRate = await comet.getBorrowRate(curUtilization);
 
@@ -1056,13 +882,12 @@ describe('interest calculation', function () {
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
           prevUtilization = await comet.getUtilization();
-          lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+          lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
-          const accrueTx = await comet.accrueAccount(ethers.constants.AddressZero);
+          const accrueTx = await comet.accrueAccount(ZeroAddress);
           expectedLastAccrualTime = (await ethers.provider.getBlock((await accrueTx.wait()).blockNumber)).timestamp;
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
           expect(curUpdatedTime).to.equal(
             expectedLastAccrualTime
           );
@@ -1074,19 +899,10 @@ describe('interest calculation', function () {
 
         it('supply index grows based on the high slope of the interest curve (> 100%)', async () => {
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseSupplyIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -1094,19 +910,10 @@ describe('interest calculation', function () {
 
         it('borrow index grows based on the high slope of the interest curve (> 100%)', async () => {
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseBorrowIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -1120,26 +927,17 @@ describe('interest calculation', function () {
 
         it("eve's lend displayed principal (balanceOf) grows according to the high slope (> 100%)", async () => {
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
           // healthcheck than current index is re-calculated correctly
           const index = (await comet.totalsBasic()).baseSupplyIndex;
           expect(index).to.equal(accruedIndex);
 
           const principal = (await comet.userBasic(eve.address)).principal;
-          const expectedBalance = principal.mul(accruedIndex).div(exp(1, 15));
+          const expectedBalance = principal * accruedIndex / exp(1, 15);
 
           const balance = await comet.balanceOf(eve.address);
           // 1 wei difference is possible
@@ -1148,29 +946,17 @@ describe('interest calculation', function () {
 
         it("bob's displayed borrow (borrowBalanceOf) grows according to the high slope (> 100%)", async () => {
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
 
           // healthcheck than current index is re-calculated correctly
           const index = (await comet.totalsBasic()).baseBorrowIndex;
           expect(index).to.equal(accruedIndex);
 
           const principal = (await comet.userBasic(bob.address)).principal;
-          const expectedBalance = principal
-            .mul(accruedIndex)
-            .div(exp(1, 15))
-            .mul(-1); /// -1 as principal < 0
+          const expectedBalance = principal * accruedIndex / exp(1, 15) * -1n; /// -1 as principal < 0
 
           const balance = await comet.borrowBalanceOf(bob.address);
           // 1 wei difference is possible
@@ -1181,8 +967,8 @@ describe('interest calculation', function () {
           // First supply collateral to cover future debt
           await comet
             .connect(dave)
-            .supply(collaterals['COMP'].address, COLLATERAL_AMOUNT_TRANSFER);
-          
+            .supply((await collaterals['COMP'].getAddress()), COLLATERAL_AMOUNT_TRANSFER);
+
           // Get totals after supply
           currTotalSupplyBase = (await comet.totalsBasic()).totalSupplyBase;
           currTotalBorrowBase = (await comet.totalsBasic()).totalBorrowBase;
@@ -1198,24 +984,24 @@ describe('interest calculation', function () {
           expect(currTotalSupplyBase).to.be.greaterThan(0);
 
           // Check that utilization is not exceeded
-          const totalSupplyWithoutDst = currTotalSupplyBase.sub(BORROW_AMOUNT_TRANSFER);
-          const utilization = currTotalBorrowBase.mul(factorScale).div(totalSupplyWithoutDst);
+          const totalSupplyWithoutDst = currTotalSupplyBase - BORROW_AMOUNT_TRANSFER;
+          const utilization = currTotalBorrowBase * factorScale / totalSupplyWithoutDst;
           expect(utilization).to.be.greaterThan(MAX_SUPPORTED_UTILIZATION);
         });
 
         it('should revert for any new user pushing utilization over 200%', async () => {
           // First supply collateral to cover future debt
           await collaterals['COMP'].allocateTo(charlie.address, COLLATERAL_AMOUNT_TRANSFER);
-          await collaterals['COMP'].connect(charlie).approve(comet.address, COLLATERAL_AMOUNT_TRANSFER);
-          await comet.connect(charlie).supply(collaterals['COMP'].address, COLLATERAL_AMOUNT_TRANSFER);
+          await collaterals['COMP'].connect(charlie).approve((await comet.getAddress()), COLLATERAL_AMOUNT_TRANSFER);
+          await comet.connect(charlie).supply((await collaterals['COMP'].getAddress()), COLLATERAL_AMOUNT_TRANSFER);
 
           // Get totals after supply
           currTotalSupplyBase = (await comet.totalsBasic()).totalSupplyBase;
           currTotalBorrowBase = (await comet.totalsBasic()).totalBorrowBase;
 
           // Check that utilization will be exceeded
-          const totalSupplyWithoutDst = currTotalSupplyBase.sub(BORROW_AMOUNT_TRANSFER);
-          const utilization = currTotalBorrowBase.mul(factorScale).div(totalSupplyWithoutDst);
+          const totalSupplyWithoutDst = currTotalSupplyBase - BORROW_AMOUNT_TRANSFER;
+          const utilization = currTotalBorrowBase * factorScale / totalSupplyWithoutDst;
           expect(utilization).to.be.greaterThan(MAX_SUPPORTED_UTILIZATION);
 
           // Then try to borrow
@@ -1234,10 +1020,10 @@ describe('interest calculation', function () {
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
           prevUtilization = await comet.getUtilization();
-          lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+          lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
           await baseToken.allocateTo(
-            comet.address,
+            (await comet.getAddress()),
             BORROW_AMOUNT_OVERUTILIZATION
           );
         });
@@ -1245,10 +1031,9 @@ describe('interest calculation', function () {
         it('can borrow to reach utilization > 100% (borrow from reserves) (user action in test)', async () => {
           await comet
             .connect(bob)
-            .withdraw(baseToken.address, BORROW_AMOUNT_OVERUTILIZATION);
+            .withdraw((await baseToken.getAddress()), BORROW_AMOUNT_OVERUTILIZATION);
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
           expect(curUpdatedTime).to.equal(
             (await ethers.provider.getBlock('latest')).timestamp
           );
@@ -1260,19 +1045,10 @@ describe('interest calculation', function () {
 
         it('supply index grows based on the high slope of the interest curve', async () => {
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseSupplyIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -1280,19 +1056,10 @@ describe('interest calculation', function () {
 
         it('borrow index grows based on the high slope of the interest curve', async () => {
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseBorrowIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -1302,17 +1069,10 @@ describe('interest calculation', function () {
           const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-          const scaledBorrow = (await comet.userBasic(bob.address)).principal
-            .mul(curBorrowIndex)
-            .div(exp(1, 15))
-            .mul(-1); // for borrow
-          const scaledSupply = (await comet.userBasic(alice.address)).principal
-            .mul(curSupplyIndex)
-            .div(exp(1, 15));
-          const expectedUtilization = scaledBorrow
-            .mul(exp(1, 18))
-            .div(scaledSupply); // 100% +
-          const currentUtilization: BigNumber = await comet.getUtilization();
+          const scaledBorrow = (await comet.userBasic(bob.address)).principal * curBorrowIndex / exp(1, 15) * -1n; // for borrow
+          const scaledSupply = (await comet.userBasic(alice.address)).principal * curSupplyIndex / exp(1, 15);
+          const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // 100% +
+          const currentUtilization: bigint = await comet.getUtilization();
 
           /// we can lose some weis of accuracy based on rounding errors
           expect(currentUtilization).to.be.approximately(
@@ -1325,12 +1085,8 @@ describe('interest calculation', function () {
         it('supply rate grows to the high slope of the interest curve (> 100%)', async () => {
           const curUtilization = await comet.getUtilization();
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(curUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (curUtilization - supplyKink) / exp(1, 18);
 
           const curSupplyRate = await comet.getSupplyRate(curUtilization);
 
@@ -1340,12 +1096,8 @@ describe('interest calculation', function () {
         it('borrow rate grows to the high slope of the interest curve (> 100%)', async () => {
           const curUtilization = await comet.getUtilization();
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(curUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (curUtilization - borrowKink) / exp(1, 18);
 
           const curBorrowRate = await comet.getBorrowRate(curUtilization);
 
@@ -1356,12 +1108,11 @@ describe('interest calculation', function () {
           prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
           prevUtilization = await comet.getUtilization();
-          lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+          lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
-          await comet.accrueAccount(ethers.constants.AddressZero);
+          await comet.accrueAccount(ZeroAddress);
 
-          const curUpdatedTime: number = (await comet.totalsBasic())
-            .lastAccrualTime;
+          const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
           expect(curUpdatedTime).to.equal(
             (await ethers.provider.getBlock('latest')).timestamp
           );
@@ -1373,19 +1124,10 @@ describe('interest calculation', function () {
 
         it('supply index grows based on the high slope of the interest curve (> 100%)', async () => {
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseSupplyIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -1393,19 +1135,10 @@ describe('interest calculation', function () {
 
         it('borrow index grows based on the high slope of the interest curve (> 100%)', async () => {
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
           const index = (await comet.totalsBasic()).baseBorrowIndex;
 
           expect(index).to.equal(accruedIndex);
@@ -1415,17 +1148,10 @@ describe('interest calculation', function () {
           const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
           const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-          const scaledBorrow = (await comet.userBasic(bob.address)).principal
-            .mul(curBorrowIndex)
-            .div(exp(1, 15))
-            .mul(-1); // for borrow
-          const scaledSupply = (await comet.userBasic(alice.address)).principal
-            .mul(curSupplyIndex)
-            .div(exp(1, 15));
-          const expectedUtilization = scaledBorrow
-            .mul(exp(1, 18))
-            .div(scaledSupply); // 100% +
-          const currentUtilization: BigNumber = await comet.getUtilization();
+          const scaledBorrow = (await comet.userBasic(bob.address)).principal * curBorrowIndex / exp(1, 15) * -1n; // for borrow
+          const scaledSupply = (await comet.userBasic(alice.address)).principal * curSupplyIndex / exp(1, 15);
+          const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // 100% +
+          const currentUtilization: bigint = await comet.getUtilization();
 
           /// we can lose some weis of accuracy based on rounding errors
           expect(currentUtilization).to.be.approximately(
@@ -1437,26 +1163,17 @@ describe('interest calculation', function () {
 
         it("alice's lend displayed principal (balanceOf) grows according to the high slope (> 100%)", async () => {
           let expectedSupplyRate = baseSupplyRate;
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-          );
-          expectedSupplyRate = expectedSupplyRate.add(
-            supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-          );
+          expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+          expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-          const accruedIndex = prevSupplyIndex.add(
-            prevSupplyIndex
-              .mul(expectedSupplyRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
           // healthcheck than current index is re-calculated correctly
           const index = (await comet.totalsBasic()).baseSupplyIndex;
           expect(index).to.equal(accruedIndex);
 
           const principal = (await comet.userBasic(alice.address)).principal;
-          const expectedBalance = principal.mul(accruedIndex).div(exp(1, 15));
+          const expectedBalance = principal * accruedIndex / exp(1, 15);
 
           const balance = await comet.balanceOf(alice.address);
           // 1 wei difference is possible
@@ -1465,29 +1182,17 @@ describe('interest calculation', function () {
 
         it("bob's displayed borrow (borrowBalanceOf) grows according to the high slope (> 100%)", async () => {
           let expectedBorrowRate = baseBorrowRate;
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-          );
-          expectedBorrowRate = expectedBorrowRate.add(
-            borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-          );
+          expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+          expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-          const accruedIndex = prevBorrowIndex.add(
-            prevBorrowIndex
-              .mul(expectedBorrowRate)
-              .mul(timeElapsed)
-              .div(exp(1, 18))
-          );
+          const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
 
           // healthcheck than current index is re-calculated correctly
           const index = (await comet.totalsBasic()).baseBorrowIndex;
           expect(index).to.equal(accruedIndex);
 
           const principal = (await comet.userBasic(bob.address)).principal;
-          const expectedBalance = principal
-            .mul(accruedIndex)
-            .div(exp(1, 15))
-            .mul(-1); /// -1 as principal < 0
+          const expectedBalance = principal * accruedIndex / exp(1, 15) * -1n; /// -1 as principal < 0
 
           const balance = await comet.borrowBalanceOf(bob.address);
           // 1 wei difference is possible
@@ -1498,29 +1203,29 @@ describe('interest calculation', function () {
           await expect(
             comet
               .connect(bob)
-              .withdraw(baseToken.address, BORROW_AMOUNT_EXCEEDS_LIMIT)
+              .withdraw((await baseToken.getAddress()), BORROW_AMOUNT_EXCEEDS_LIMIT)
           ).to.revertedWithCustomError(comet, 'ExceedsSupportedUtilization');
         });
 
         it('should revert for any new user pushing utilization over 200%', async () => {
           await collaterals['COMP']
             .connect(charlie)
-            .approve(comet.address, COLLATERAL_AMOUNT);
+            .approve((await comet.getAddress()), COLLATERAL_AMOUNT);
           await comet
             .connect(charlie)
-            .supply(collaterals['COMP'].address, COLLATERAL_AMOUNT);
+            .supply((await collaterals['COMP'].getAddress()), COLLATERAL_AMOUNT);
           await expect(
             comet
               .connect(charlie)
-              .withdraw(baseToken.address, BORROW_AMOUNT_EXCEEDS_LIMIT)
+              .withdraw((await baseToken.getAddress()), BORROW_AMOUNT_EXCEEDS_LIMIT)
           ).to.revertedWithCustomError(comet, 'ExceedsSupportedUtilization');
         });
       });
     });
 
     describe('new supply pushes utilization back under the kink', function () {
-      let prevSupplyIndex: BigNumber, prevBorrowIndex: BigNumber;
-      let prevUtilization: BigNumber;
+      let prevSupplyIndex: bigint, prevBorrowIndex: bigint;
+      let prevUtilization: bigint;
       let timeElapsed: number;
 
       before(async function () {
@@ -1531,19 +1236,18 @@ describe('interest calculation', function () {
         prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
         prevUtilization = await comet.getUtilization();
-        lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+        lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
       });
 
       it('supply to the market to decrease utilization accrues state (user action in test)', async () => {
         await baseToken
           .connect(alice)
-          .approve(comet.address, SUPPLY_AMOUNT_UNDER_KINK);
+          .approve((await comet.getAddress()), SUPPLY_AMOUNT_UNDER_KINK);
         await comet
           .connect(alice)
-          .supply(baseToken.address, SUPPLY_AMOUNT_UNDER_KINK);
+          .supply((await baseToken.getAddress()), SUPPLY_AMOUNT_UNDER_KINK);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -1555,19 +1259,10 @@ describe('interest calculation', function () {
 
       it('supply index grows based on the high slope of the interest curve (as supply state is updated after accrual)', async () => {
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(supplyKink).div(exp(1, 18))
-        );
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyHighSlope.mul(prevUtilization.sub(supplyKink)).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * supplyKink / exp(1, 18);
+        expectedSupplyRate = expectedSupplyRate + supplyHighSlope * (prevUtilization - supplyKink) / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex
-            .mul(expectedSupplyRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseSupplyIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -1575,19 +1270,10 @@ describe('interest calculation', function () {
 
       it('borrow index grows based on the high slope of the interest curve (as supply state is updated after accrual)', async () => {
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(borrowKink).div(exp(1, 18))
-        );
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowHighSlope.mul(prevUtilization.sub(borrowKink)).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * borrowKink / exp(1, 18);
+        expectedBorrowRate = expectedBorrowRate + borrowHighSlope * (prevUtilization - borrowKink) / exp(1, 18);
 
-        const accruedIndex = prevBorrowIndex.add(
-          prevBorrowIndex
-            .mul(expectedBorrowRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseBorrowIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -1597,17 +1283,10 @@ describe('interest calculation', function () {
         const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-        const scaledBorrow = (await comet.userBasic(bob.address)).principal
-          .mul(curBorrowIndex)
-          .div(exp(1, 15))
-          .mul(-1); // for borrow
-        const scaledSupply = (await comet.userBasic(alice.address)).principal
-          .mul(curSupplyIndex)
-          .div(exp(1, 15));
-        const expectedUtilization = scaledBorrow
-          .mul(exp(1, 18))
-          .div(scaledSupply); // 50% +
-        const currentUtilization: BigNumber = await comet.getUtilization();
+        const scaledBorrow = (await comet.userBasic(bob.address)).principal * curBorrowIndex / exp(1, 15) * -1n; // for borrow
+        const scaledSupply = (await comet.userBasic(alice.address)).principal * curSupplyIndex / exp(1, 15);
+        const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // 50% +
+        const currentUtilization: bigint = await comet.getUtilization();
 
         /// we can lose some weis of accuracy based on rounding errors
         expect(currentUtilization).to.be.approximately(
@@ -1621,9 +1300,7 @@ describe('interest calculation', function () {
       it('supply rate grows based on the low slope of the interest curve', async () => {
         const curUtilization = await comet.getUtilization();
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(curUtilization).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * curUtilization / exp(1, 18);
 
         const curSupplyRate = await comet.getSupplyRate(curUtilization);
 
@@ -1633,9 +1310,7 @@ describe('interest calculation', function () {
       it('borrow rate grows based on the low slope of the interest curve', async () => {
         const curUtilization = await comet.getUtilization();
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(curUtilization).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * curUtilization / exp(1, 18);
 
         const curBorrowRate = await comet.getBorrowRate(curUtilization);
 
@@ -1646,12 +1321,11 @@ describe('interest calculation', function () {
         prevSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         prevBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
         prevUtilization = await comet.getUtilization();
-        lastUpdatedTime = (await comet.totalsBasic()).lastAccrualTime;
+        lastUpdatedTime = getNumber((await comet.totalsBasic()).lastAccrualTime);
 
-        await comet.accrueAccount(ethers.constants.AddressZero);
+        await comet.accrueAccount(ZeroAddress);
 
-        const curUpdatedTime: number = (await comet.totalsBasic())
-          .lastAccrualTime;
+        const curUpdatedTime: number = getNumber((await comet.totalsBasic()).lastAccrualTime);
         expect(curUpdatedTime).to.equal(
           (await ethers.provider.getBlock('latest')).timestamp
         );
@@ -1663,16 +1337,9 @@ describe('interest calculation', function () {
 
       it('supply index grows based on the low slope of the interest curve', async () => {
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(prevUtilization).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex
-            .mul(expectedSupplyRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseSupplyIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -1680,16 +1347,9 @@ describe('interest calculation', function () {
 
       it('borrow index grows based on the low slope of the interest curve', async () => {
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(prevUtilization).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevBorrowIndex.add(
-          prevBorrowIndex
-            .mul(expectedBorrowRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
         const index = (await comet.totalsBasic()).baseBorrowIndex;
 
         expect(index).to.equal(accruedIndex);
@@ -1699,17 +1359,10 @@ describe('interest calculation', function () {
         const curSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
         const curBorrowIndex = (await comet.totalsBasic()).baseBorrowIndex;
 
-        const scaledBorrow = (await comet.userBasic(bob.address)).principal
-          .mul(curBorrowIndex)
-          .div(exp(1, 15))
-          .mul(-1); // for borrow
-        const scaledSupply = (await comet.userBasic(alice.address)).principal
-          .mul(curSupplyIndex)
-          .div(exp(1, 15));
-        const expectedUtilization = scaledBorrow
-          .mul(exp(1, 18))
-          .div(scaledSupply); // < kink
-        const currentUtilization: BigNumber = await comet.getUtilization();
+        const scaledBorrow = (await comet.userBasic(bob.address)).principal * curBorrowIndex / exp(1, 15) * -1n; // for borrow
+        const scaledSupply = (await comet.userBasic(alice.address)).principal * curSupplyIndex / exp(1, 15);
+        const expectedUtilization = scaledBorrow * exp(1, 18) / scaledSupply; // < kink
+        const currentUtilization: bigint = await comet.getUtilization();
 
         /// we can lose some weis of accuracy based on rounding errors
         expect(currentUtilization).to.be.approximately(
@@ -1722,23 +1375,16 @@ describe('interest calculation', function () {
 
       it("alice's lend displayed principal (balanceOf) grows according to the low slope", async () => {
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(
-          supplyLowSlope.mul(prevUtilization).div(exp(1, 18))
-        );
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(
-          prevSupplyIndex
-            .mul(expectedSupplyRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
         // healthcheck than current index is re-calculated correctly
         const index = (await comet.totalsBasic()).baseSupplyIndex;
         expect(index).to.equal(accruedIndex);
 
         const principal = (await comet.userBasic(alice.address)).principal;
-        const expectedBalance = principal.mul(accruedIndex).div(exp(1, 15));
+        const expectedBalance = principal * accruedIndex / exp(1, 15);
 
         const balance = await comet.balanceOf(alice.address);
         // 1 wei difference is possible
@@ -1747,26 +1393,16 @@ describe('interest calculation', function () {
 
       it("bob's displayed borrow (borrowBalanceOf) grows according to the low slope", async () => {
         let expectedBorrowRate = baseBorrowRate;
-        expectedBorrowRate = expectedBorrowRate.add(
-          borrowLowSlope.mul(prevUtilization).div(exp(1, 18))
-        );
+        expectedBorrowRate = expectedBorrowRate + borrowLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevBorrowIndex.add(
-          prevBorrowIndex
-            .mul(expectedBorrowRate)
-            .mul(timeElapsed)
-            .div(exp(1, 18))
-        );
+        const accruedIndex = prevBorrowIndex + prevBorrowIndex * expectedBorrowRate * BigInt(timeElapsed) / exp(1, 18);
 
         // healthcheck than current index is re-calculated correctly
         const index = (await comet.totalsBasic()).baseBorrowIndex;
         expect(index).to.equal(accruedIndex);
 
         const principal = (await comet.userBasic(bob.address)).principal;
-        const expectedBalance = principal
-          .mul(accruedIndex)
-          .div(exp(1, 15))
-          .mul(-1); /// -1 as principal < 0
+        const expectedBalance = principal * accruedIndex / exp(1, 15) * -1n; /// -1 as principal < 0
 
         const balance = await comet.borrowBalanceOf(bob.address);
         // 1 wei difference is possible
@@ -1777,7 +1413,7 @@ describe('interest calculation', function () {
     describe('lenders can withdraw from the market even peaking utilization', function () {
       it('withdraw by lenders does not revert if reaching >200% utilization from regular level in one step', async () => {
         await baseToken.allocateTo(
-          comet.address,
+          (await comet.getAddress()),
           WITHDRAW_AMOUNT_EXCEEDS_LIMIT
         );
 
@@ -1787,8 +1423,8 @@ describe('interest calculation', function () {
         await expect(
           comet
             .connect(alice)
-            .withdraw(baseToken.address, WITHDRAW_AMOUNT_EXCEEDS_LIMIT)
-        ).to.not.be.reverted;
+            .withdraw((await baseToken.getAddress()), WITHDRAW_AMOUNT_EXCEEDS_LIMIT)
+        ).to.not.revert(ethers);
 
         // 20k supplied, ~10.2k borrowed -> withdraw of 16k will spike utilization over 200%
         curUtilization = await comet.getUtilization();
@@ -1802,8 +1438,8 @@ describe('interest calculation', function () {
         await expect(
           comet
             .connect(alice)
-            .withdraw(baseToken.address, WITHDRAW_AMOUNT_EXTRA)
-        ).to.not.be.reverted;
+            .withdraw((await baseToken.getAddress()), WITHDRAW_AMOUNT_EXTRA)
+        ).to.not.revert(ethers);
 
         // 4k supplied, ~10.2k borrowed -> withdraw of 2k will spike utilization over 400%
         curUtilization = await comet.getUtilization();
@@ -1817,8 +1453,8 @@ describe('interest calculation', function () {
         await expect(
           comet
             .connect(alice)
-            .withdraw(baseToken.address, curBalance.sub(exp(1, baseDecimals)))
-        ).to.not.be.reverted;
+            .withdraw((await baseToken.getAddress()), curBalance - exp(1, baseDecimals))
+        ).to.not.revert(ethers);
 
         // 2k supplied, ~10.2k borrowed -> withdraw of 2k - 1$ will spike utilization over 8000%, exceeding uint64 limit
         const curUtilization = await comet.getUtilization();
@@ -1846,13 +1482,13 @@ describe('interest calculation', function () {
      */
     describe('supply interest will not exceed reserves in case of no borrows for new market', function () {
       let testComet: CometHarnessInterfaceExtendedAssetList;
-      const SUPPLY_AMOUNT: BigNumber = BigNumber.from(exp(1000000, baseDecimals)); // 1mln$
-      const BORROW_AMOUNT: BigNumber = BigNumber.from(exp(2000, baseDecimals)); // 2k$
-      const COLLATERAL_VALUE: BigNumber = BigNumber.from(exp(90000, baseDecimals)); // 90k$
-      const INITIAL_RESERVES: BigNumber = BigNumber.from(exp(5, baseDecimals)); // 5$
-      let COLLATERAL_AMOUNT: BigNumber; // will be calculated from the price at later testcase
-      let expectedTimeElapsed: BigNumber;
-      let maxSupplyIndex: BigNumber;
+      const SUPPLY_AMOUNT: bigint = exp(1000000, baseDecimals); // 1mln$
+      const BORROW_AMOUNT: bigint = exp(2000, baseDecimals); // 2k$
+      const COLLATERAL_VALUE: bigint = exp(90000, baseDecimals); // 90k$
+      const INITIAL_RESERVES: bigint = exp(5, baseDecimals); // 5$
+      let COLLATERAL_AMOUNT: bigint; // will be calculated from the price at later testcase
+      let expectedTimeElapsed: bigint;
+      let maxSupplyIndex: bigint;
 
       let baseToken: FaucetToken;
       let collateral: FaucetToken;
@@ -1864,28 +1500,28 @@ describe('interest calculation', function () {
         collateral = protocol.tokens['COMP'] as FaucetToken;
 
         await baseToken.allocateTo(alice.address, SUPPLY_AMOUNT);
-        await baseToken.connect(alice).approve(testComet.address, SUPPLY_AMOUNT);
-        await testComet.connect(alice).supply(baseToken.address, SUPPLY_AMOUNT);
+        await baseToken.connect(alice).approve((await testComet.getAddress()), SUPPLY_AMOUNT);
+        await testComet.connect(alice).supply((await baseToken.getAddress()), SUPPLY_AMOUNT);
 
         await baseToken.allocateTo(bob.address, SUPPLY_AMOUNT);
-        await baseToken.connect(bob).approve(testComet.address, SUPPLY_AMOUNT);
-        await testComet.connect(bob).supply(baseToken.address, SUPPLY_AMOUNT);
+        await baseToken.connect(bob).approve((await testComet.getAddress()), SUPPLY_AMOUNT);
+        await testComet.connect(bob).supply((await baseToken.getAddress()), SUPPLY_AMOUNT);
 
-        await baseToken.allocateTo(testComet.address, INITIAL_RESERVES);
+        await baseToken.allocateTo((await testComet.getAddress()), INITIAL_RESERVES);
 
         const colPrice = (await protocol.priceFeeds['COMP'].latestRoundData())[1];
-        const colPriceInBase = colPrice.mul(exp(1, baseDecimals)).div(exp(1, DEFAULT_PRICEFEED_DECIMALS)); // as base is USDC its price is 1
-        COLLATERAL_AMOUNT = BigNumber.from(COLLATERAL_VALUE).mul(exp(1, 18)).div(colPriceInBase);
+        const colPriceInBase = colPrice * exp(1, baseDecimals) / exp(1, DEFAULT_PRICEFEED_DECIMALS); // as base is USDC its price is 1
+        COLLATERAL_AMOUNT = COLLATERAL_VALUE * exp(1, 18) / colPriceInBase;
 
         await collateral.allocateTo(charlie.address, COLLATERAL_AMOUNT);
-        await collateral.connect(charlie).approve(testComet.address, COLLATERAL_AMOUNT);
-        await testComet.connect(charlie).supply(collateral.address, COLLATERAL_AMOUNT);
+        await collateral.connect(charlie).approve((await testComet.getAddress()), COLLATERAL_AMOUNT);
+        await testComet.connect(charlie).supply((await collateral.getAddress()), COLLATERAL_AMOUNT);
       });
 
       it('comet balance is a sum of seed reserves and 2 deposits', async () => {
-        const curBalance = await baseToken.balanceOf(testComet.address);
+        const curBalance = await baseToken.balanceOf((await testComet.getAddress()));
 
-        expect(curBalance).to.equal(INITIAL_RESERVES.add(SUPPLY_AMOUNT).add(SUPPLY_AMOUNT));
+        expect(curBalance).to.equal(INITIAL_RESERVES + SUPPLY_AMOUNT + SUPPLY_AMOUNT);
       });
 
       it('supply rate corresponds to the base rate', async () => {
@@ -1896,32 +1532,30 @@ describe('interest calculation', function () {
 
       it('get expected time elapsed on which reserves spend will happen', async () => {
         const { totalSupplyBase, baseSupplyIndex } = await testComet.totalsBasic();
-        const baseBalance = await baseToken.balanceOf(testComet.address);
+        const baseBalance = await baseToken.balanceOf((await testComet.getAddress()));
 
         // totalSupply() may grow only up to the actual token balance (deposits + seed reserves)
-        maxSupplyIndex = baseBalance.mul(exp(1, 15)).div(totalSupplyBase);
+        maxSupplyIndex = baseBalance * exp(1, 15) / totalSupplyBase;
 
         // since utilization = 0, lenders will get only baseRate of interest
         const expectedSupplyRate = baseSupplyRate;
 
         // accrued index = supply index + supply index * supply rate * time elapsed
         // => time elapsed = (accrued index - supply index) / (supply index * supply rate / factorScale)
-        expectedTimeElapsed = maxSupplyIndex
-          .sub(baseSupplyIndex)
-          .div(baseSupplyIndex.mul(expectedSupplyRate).div(exp(1, 18)));
+        expectedTimeElapsed = (maxSupplyIndex - baseSupplyIndex) / (baseSupplyIndex * expectedSupplyRate / exp(1, 18));
       });
 
       it('accrue market right after the expected time elapsed', async () => {
         // Pin the accrue block's timestamp: with evm_increaseTime, wall-clock drift during a long
         // suite run adds extra seconds of interest and pushes the overshoot past the tolerances below
         const { lastAccrualTime } = await testComet.totalsBasic();
-        await ethers.provider.send('evm_setNextBlockTimestamp', [lastAccrualTime + expectedTimeElapsed.toNumber()]);
+        await ethers.provider.send('evm_setNextBlockTimestamp', [getNumber(lastAccrualTime) + getNumber(expectedTimeElapsed)]);
 
-        await testComet.accrueAccount(ethers.constants.AddressZero);
+        await testComet.accrueAccount(ZeroAddress);
       });
 
       it('total supply does not exceed comet balance and supply rate is cut off', async () => {
-        const baseBalance = await baseToken.balanceOf(testComet.address);
+        const baseBalance = await baseToken.balanceOf((await testComet.getAddress()));
         const totalSupply = await testComet.totalSupply();
 
         // See describe-block comment: cap is rate cutoff, not index truncate; allow tiny overshoot on one long accrue.
@@ -1931,8 +1565,8 @@ describe('interest calculation', function () {
 
       it('supply index is at most the max possible index', async () => {
         const { baseSupplyIndex, totalSupplyBase } = await testComet.totalsBasic();
-        const baseBalance = await baseToken.balanceOf(testComet.address);
-        const capIndex = baseBalance.mul(exp(1, 15)).div(totalSupplyBase);
+        const baseBalance = await baseToken.balanceOf((await testComet.getAddress()));
+        const capIndex = baseBalance * exp(1, 15) / totalSupplyBase;
 
         // capIndex = balance * BASE_INDEX_SCALE / totalSupplyBase; same tolerance as totalSupply check above.
         expect(baseSupplyIndex).to.be.approximately(capIndex, 100_000);
@@ -1945,7 +1579,7 @@ describe('interest calculation', function () {
         await ethers.provider.send('evm_increaseTime', [60]);
         await ethers.provider.send('evm_mine', []);
 
-        await testComet.accrueAccount(ethers.constants.AddressZero);
+        await testComet.accrueAccount(ZeroAddress);
 
         const curIndex = (await testComet.totalsBasic()).baseSupplyIndex;
 
@@ -1953,7 +1587,7 @@ describe('interest calculation', function () {
       });
 
       it('charlie borrows some asset and activates the supply rate again', async () => {
-        await testComet.connect(charlie).withdraw(baseToken.address, BORROW_AMOUNT);
+        await testComet.connect(charlie).withdraw((await baseToken.getAddress()), BORROW_AMOUNT);
 
         const curUtilization = await testComet.getUtilization();
         expect(curUtilization).to.be.greaterThan(0);
@@ -1963,7 +1597,7 @@ describe('interest calculation', function () {
         const curUtilization = await testComet.getUtilization();
 
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(supplyLowSlope.mul(curUtilization).div(exp(1, 18)));
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * curUtilization / exp(1, 18);
 
         expect(await testComet.getSupplyRate(curUtilization)).to.equal(expectedSupplyRate);
       });
@@ -1971,19 +1605,19 @@ describe('interest calculation', function () {
       it('accrue market increases index as expected', async () => {
         const prevSupplyIndex = (await testComet.totalsBasic()).baseSupplyIndex;
         const prevUtilization = await testComet.getUtilization();
-        const lastAccrualTime = (await testComet.totalsBasic()).lastAccrualTime;
+        const lastAccrualTime = getNumber((await testComet.totalsBasic()).lastAccrualTime);
 
         await ethers.provider.send('evm_increaseTime', [60]);
         await ethers.provider.send('evm_mine', []);
 
-        await testComet.accrueAccount(ethers.constants.AddressZero);
+        await testComet.accrueAccount(ZeroAddress);
 
-        const timeElapsed = (await testComet.totalsBasic()).lastAccrualTime - lastAccrualTime;
+        const timeElapsed = getNumber((await testComet.totalsBasic()).lastAccrualTime) - lastAccrualTime;
 
         let expectedSupplyRate = baseSupplyRate;
-        expectedSupplyRate = expectedSupplyRate.add(supplyLowSlope.mul(prevUtilization).div(exp(1, 18)));
+        expectedSupplyRate = expectedSupplyRate + supplyLowSlope * prevUtilization / exp(1, 18);
 
-        const accruedIndex = prevSupplyIndex.add(prevSupplyIndex.mul(expectedSupplyRate).mul(timeElapsed).div(exp(1, 18)));
+        const accruedIndex = prevSupplyIndex + prevSupplyIndex * expectedSupplyRate * BigInt(timeElapsed) / exp(1, 18);
 
         // healthcheck than current index is re-calculated correctly
         const index = (await testComet.totalsBasic()).baseSupplyIndex;
@@ -1994,7 +1628,7 @@ describe('interest calculation', function () {
     describe('utilization cannot be inflated for empty market', function () {
       let testComet: CometHarnessInterfaceExtendedAssetList;
       let baseToken: FaucetToken;
-      let colPriceInBase: BigNumber;
+      let colPriceInBase: bigint;
       let collateral: FaucetToken;
 
       before(async function () {
@@ -2006,9 +1640,7 @@ describe('interest calculation', function () {
         const colPrice = (
           await protocol.priceFeeds['COMP'].latestRoundData()
         )[1];
-        colPriceInBase = colPrice
-          .mul(exp(1, baseDecimals))
-          .div(exp(1, DEFAULT_PRICEFEED_DECIMALS)); // as base is USDC its price is 1
+        colPriceInBase = colPrice * exp(1, baseDecimals) / exp(1, DEFAULT_PRICEFEED_DECIMALS); // as base is USDC its price is 1
 
         await baseToken.allocateTo(alice.address, exp(1e10, baseDecimals));
         await collateral.allocateTo(bob.address, exp(1e10, 18));
@@ -2021,31 +1653,29 @@ describe('interest calculation', function () {
       it('alice supplies small amount', async () => {
         await baseToken
           .connect(alice)
-          .approve(testComet.address, exp(1, baseDecimals));
+          .approve((await testComet.getAddress()), exp(1, baseDecimals));
         await testComet
           .connect(alice)
-          .supply(baseToken.address, exp(1, baseDecimals));
+          .supply((await baseToken.getAddress()), exp(1, baseDecimals));
 
         expect(await testComet.getUtilization()).to.equal(0);
       });
 
       it('bob supplies collateral worth of 10k$', async () => {
-        const amount = BigNumber.from(exp(10001, baseDecimals))
-          .mul(exp(1, 18))
-          .div(colPriceInBase);
+        const amount = exp(10001, baseDecimals) * exp(1, 18) / colPriceInBase;
 
-        await collateral.connect(bob).approve(testComet.address, amount);
-        await testComet.connect(bob).supply(collateral.address, amount);
+        await collateral.connect(bob).approve((await testComet.getAddress()), amount);
+        await testComet.connect(bob).supply((await collateral.getAddress()), amount);
 
         expect(await testComet.getUtilization()).to.equal(0);
       });
 
       it('bob borrow of base asset at max will revert due to the utilization spike', async () => {
         // default collateral factor is set as 80%
-        const amount = BigNumber.from(exp(8000, baseDecimals));
+        const amount = exp(8000, baseDecimals);
 
         await expect(
-          testComet.connect(bob).withdraw(baseToken.address, amount)
+          testComet.connect(bob).withdraw((await baseToken.getAddress()), amount)
         ).to.revertedWithCustomError(testComet, 'ExceedsSupportedUtilization');
       });
     });
@@ -2054,7 +1684,7 @@ describe('interest calculation', function () {
       let testComet: CometHarnessInterfaceExtendedAssetList;
       let baseToken: FaucetToken;
       let collateral: FaucetToken;
-      let colPriceInBase: BigNumber;
+      let colPriceInBase: bigint;
 
       before(async function () {
         const protocol = await makeProtocol({
@@ -2079,9 +1709,7 @@ describe('interest calculation', function () {
         const colPrice = (
           await protocol.priceFeeds['COMP'].latestRoundData()
         )[1];
-        colPriceInBase = colPrice
-          .mul(exp(1, baseDecimals))
-          .div(exp(1, DEFAULT_PRICEFEED_DECIMALS)); // as base is USDC its price is 1
+        colPriceInBase = colPrice * exp(1, baseDecimals) / exp(1, DEFAULT_PRICEFEED_DECIMALS); // as base is USDC its price is 1
 
         await baseToken.allocateTo(other.address, exp(1e10, baseDecimals));
         await collateral.allocateTo(alice.address, exp(1e10, 18));
@@ -2095,24 +1723,22 @@ describe('interest calculation', function () {
       it('lender supplies base asset worth of 10k$', async () => {
         await baseToken
           .connect(other)
-          .approve(testComet.address, exp(10000, baseDecimals));
+          .approve((await testComet.getAddress()), exp(10000, baseDecimals));
         await testComet
           .connect(other)
-          .supply(baseToken.address, exp(10000, baseDecimals));
+          .supply((await baseToken.getAddress()), exp(10000, baseDecimals));
 
         expect(await testComet.getUtilization()).to.equal(0);
       });
 
       it('alice and bob supply collateral ~3.5k$ each', async () => {
-        const amount = BigNumber.from(exp(3500, baseDecimals))
-          .mul(exp(1, 18))
-          .div(colPriceInBase);
+        const amount = exp(3500, baseDecimals) * exp(1, 18) / colPriceInBase;
 
-        await collateral.connect(alice).approve(testComet.address, amount);
-        await testComet.connect(alice).supply(collateral.address, amount);
+        await collateral.connect(alice).approve((await testComet.getAddress()), amount);
+        await testComet.connect(alice).supply((await collateral.getAddress()), amount);
 
-        await collateral.connect(bob).approve(testComet.address, amount);
-        await testComet.connect(bob).supply(collateral.address, amount);
+        await collateral.connect(bob).approve((await testComet.getAddress()), amount);
+        await testComet.connect(bob).supply((await collateral.getAddress()), amount);
 
         expect(await testComet.getUtilization()).to.equal(0);
       });
@@ -2122,35 +1748,33 @@ describe('interest calculation', function () {
         const bobBalanceBefore = await baseToken.balanceOf(bob.address);
 
         // collateral factor is set as 80%
-        const amount = BigNumber.from(exp(3500, baseDecimals)).mul(80).div(100);
-        await testComet.connect(alice).withdraw(baseToken.address, amount);
+        const amount = exp(3500, baseDecimals) * 80n / 100n;
+        await testComet.connect(alice).withdraw((await baseToken.getAddress()), amount);
         const aliceBalanceAfter = await baseToken.balanceOf(alice.address);
 
-        expect(aliceBalanceAfter.sub(aliceBalanceBefore)).to.equal(amount);
+        expect(aliceBalanceAfter - aliceBalanceBefore).to.equal(amount);
 
-        await testComet.connect(bob).withdraw(baseToken.address, amount);
+        await testComet.connect(bob).withdraw((await baseToken.getAddress()), amount);
         const bobBalanceAfter = await baseToken.balanceOf(bob.address);
 
-        expect(bobBalanceAfter.sub(bobBalanceBefore)).to.equal(amount);
+        expect(bobBalanceAfter - bobBalanceBefore).to.equal(amount);
       });
 
       it('utilization is expected to be 56% (5.6k borrow vs 10k supply)', async () => {
-        const currentUtilization: BigNumber = await testComet.getUtilization();
+        const currentUtilization: bigint = await testComet.getUtilization();
         /// utilization is scaled by 1e18, so 56% -> 56e16
         expect(currentUtilization).to.be.approximately(exp(56e16), exp(1, 12));
       });
 
       it('charlie deposits 100k$ worth of collateral', async () => {
-        const amount = BigNumber.from(exp(101000, baseDecimals))
-          .mul(exp(1, 18))
-          .div(colPriceInBase);
+        const amount = exp(101000, baseDecimals) * exp(1, 18) / colPriceInBase;
 
         await collateral.allocateTo(charlie.address, amount);
-        await collateral.connect(charlie).approve(testComet.address, amount);
-        await testComet.connect(charlie).supply(collateral.address, amount);
+        await collateral.connect(charlie).approve((await testComet.getAddress()), amount);
+        await testComet.connect(charlie).supply((await collateral.getAddress()), amount);
 
         /// utilization is unchanged
-        const currentUtilization: BigNumber = await testComet.getUtilization();
+        const currentUtilization: bigint = await testComet.getUtilization();
         /// utilization is scaled by 1e18, so 56% -> 56e16
         expect(currentUtilization).to.be.approximately(exp(56e16), exp(1, 12));
       });
@@ -2158,7 +1782,7 @@ describe('interest calculation', function () {
       it('increase time to bring alice and bob to 1% from liquidation', async () => {
         await ethers.provider.send('evm_increaseTime', [3600 * 24 * 360]);
         await ethers.provider.send('evm_mine', []);
-        await testComet.accrueAccount(ethers.constants.AddressZero);
+        await testComet.accrueAccount(ZeroAddress);
 
         expect(await testComet.isLiquidatable(bob.address)).to.be.false;
         expect(await testComet.isLiquidatable(alice.address)).to.be.false;
@@ -2166,9 +1790,9 @@ describe('interest calculation', function () {
 
       it('charlie cannot spike utilization over 200% to force liquidation of users in shortened time', async () => {
         // default collateral factor is set as 80%
-        const amount2 = BigNumber.from(exp(80000, baseDecimals));
+        const amount2 = exp(80000, baseDecimals);
         await expect(
-          testComet.connect(charlie).withdraw(baseToken.address, amount2)
+          testComet.connect(charlie).withdraw((await baseToken.getAddress()), amount2)
         ).to.revertedWithCustomError(testComet, 'ExceedsSupportedUtilization');
 
         expect(await testComet.isLiquidatable(bob.address)).to.be.false;
@@ -2201,7 +1825,11 @@ describe('interest calculation', function () {
    * Each expected value is worked out in the comment next to it.
    */
   describe('annual rates against hand-computed values', function () {
-    const SECONDS_PER_YEAR = 31_536_000;
+    const SECONDS_PER_YEAR = 31_536_000n;
+
+    function abs(value: bigint): bigint {
+      return value < 0n ? -value : value;
+    }
     // The minimum required precision between the actual and expected annual rate
     const MINIMUM_PRECISION_WEI = 1e8;
     const interestRateParams = {
@@ -2217,12 +1845,12 @@ describe('interest calculation', function () {
 
     let rateComet: CometHarnessInterfaceExtendedAssetList;
 
-    function assertAnnualRate(expectedAnnualRate: bigint, perSecondRate: BigNumber) {
-      expect(perSecondRate.mul(SECONDS_PER_YEAR).sub(expectedAnnualRate).abs()).to.be.lte(MINIMUM_PRECISION_WEI);
+    function assertAnnualRate(expectedAnnualRate: bigint, perSecondRate: bigint) {
+      expect(abs(perSecondRate * SECONDS_PER_YEAR - expectedAnnualRate)).to.be.lte(MINIMUM_PRECISION_WEI);
     }
 
-    async function setTotals(overrides: object) {
-      await rateComet.setTotalsBasic(Object.assign({}, await rateComet.totalsBasic(), overrides));
+    async function setTotals(overrides: Parameters<typeof setTotalsBasic>[1]) {
+      await setTotalsBasic(rateComet, overrides);
     }
 
     before(async () => {

@@ -1,4 +1,5 @@
-import { CometContext, scenario } from './context/CometContext';
+import type { CometContext } from './context/CometContext';
+import { scenario } from './context/CometContext';
 import { expect } from 'chai';
 import {
   expectBase,
@@ -100,11 +101,11 @@ scenario(
   },
   async ({ comet, actors }) => {
     const { albert, betty } = actors;
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseIndexScale = (await comet.baseIndexScale());
 
-    const fromUserBaseBalance = (await comet.balanceOf(albert.address)).toBigInt();
-    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+    const fromUserBaseBalance = (await comet.balanceOf(albert.address));
+    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal;
+    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal;
     const amountToTransfer = fromUserBaseBalance / 2n;
 
     const txn = await comet
@@ -112,10 +113,10 @@ scenario(
       .transfer(betty.address, amountToTransfer)
       .then((tx) => tx.wait());
 
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
 
     expectBase(
-      (await comet.balanceOf(albert.address)).toBigInt(),
+      (await comet.balanceOf(albert.address)),
       getExpectedBaseBalance(
         presentValueSupply(fromUserPrincipal, baseSupplyIndex, baseIndexScale) - amountToTransfer,
         baseIndexScale,
@@ -123,7 +124,7 @@ scenario(
       )
     );
     expectBase(
-      (await comet.balanceOf(betty.address)).toBigInt(),
+      (await comet.balanceOf(betty.address)),
       getExpectedBaseBalance(
         presentValueSupply(dstUserPrincipal, baseSupplyIndex, baseIndexScale) + amountToTransfer,
         baseIndexScale,
@@ -144,13 +145,13 @@ scenario(
   },
   async ({ comet, actors }) => {
     const { albert, betty, charles } = actors;
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseIndexScale = (await comet.baseIndexScale());
 
     await albert.allow(charles, true);
 
-    const fromUserBaseBalance = (await comet.balanceOf(albert.address)).toBigInt();
-    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+    const fromUserBaseBalance = (await comet.balanceOf(albert.address));
+    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal;
+    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal;
     const amountToTransfer = fromUserBaseBalance / 2n;
 
     const txn = await comet
@@ -158,10 +159,10 @@ scenario(
       .transferFrom(albert.address, betty.address, amountToTransfer)
       .then((tx) => tx.wait());
 
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
 
     expectBase(
-      (await comet.balanceOf(albert.address)).toBigInt(),
+      (await comet.balanceOf(albert.address)),
       getExpectedBaseBalance(
         presentValueSupply(fromUserPrincipal, baseSupplyIndex, baseIndexScale) - amountToTransfer,
         baseIndexScale,
@@ -169,7 +170,7 @@ scenario(
       )
     );
     expectBase(
-      (await comet.balanceOf(betty.address)).toBigInt(),
+      (await comet.balanceOf(betty.address)),
       getExpectedBaseBalance(
         presentValueSupply(dstUserPrincipal, baseSupplyIndex, baseIndexScale) + amountToTransfer,
         baseIndexScale,
@@ -191,11 +192,11 @@ scenario(
   async ({ comet, actors }) => {
     const { albert, betty } = actors;
     const baseAssetAddress = await comet.baseToken();
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseIndexScale = (await comet.baseIndexScale());
 
-    const fromUserBaseBalance = (await comet.balanceOf(albert.address)).toBigInt();
-    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+    const fromUserBaseBalance = (await comet.balanceOf(albert.address));
+    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal;
+    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal;
     const amountToTransfer = fromUserBaseBalance / 2n;
 
     const txn = await comet
@@ -203,10 +204,10 @@ scenario(
       .transferAsset(betty.address, baseAssetAddress, amountToTransfer)
       .then((tx) => tx.wait());
 
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
 
     expectBase(
-      (await comet.balanceOf(albert.address)).toBigInt(),
+      (await comet.balanceOf(albert.address)),
       getExpectedBaseBalance(
         presentValueSupply(fromUserPrincipal, baseSupplyIndex, baseIndexScale) - amountToTransfer,
         baseIndexScale,
@@ -214,7 +215,7 @@ scenario(
       )
     );
     expectBase(
-      (await comet.balanceOf(betty.address)).toBigInt(),
+      (await comet.balanceOf(betty.address)),
       getExpectedBaseBalance(
         presentValueSupply(dstUserPrincipal, baseSupplyIndex, baseIndexScale) + amountToTransfer,
         baseIndexScale,
@@ -236,13 +237,13 @@ scenario(
   async ({ comet, actors }) => {
     const { albert, betty, charles } = actors;
     const baseAssetAddress = await comet.baseToken();
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseIndexScale = (await comet.baseIndexScale());
 
     await albert.allow(charles, true);
 
-    const fromUserBaseBalance = (await comet.balanceOf(albert.address)).toBigInt();
-    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+    const fromUserBaseBalance = (await comet.balanceOf(albert.address));
+    const fromUserPrincipal = (await comet.userBasic(albert.address)).principal;
+    const dstUserPrincipal = (await comet.userBasic(betty.address)).principal;
     const amountToTransfer = fromUserBaseBalance / 2n;
 
     const txn = await comet
@@ -250,10 +251,10 @@ scenario(
       .transferAssetFrom(albert.address, betty.address, baseAssetAddress, amountToTransfer)
       .then((tx) => tx.wait());
 
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
 
     expectBase(
-      (await comet.balanceOf(albert.address)).toBigInt(),
+      (await comet.balanceOf(albert.address)),
       getExpectedBaseBalance(
         presentValueSupply(fromUserPrincipal, baseSupplyIndex, baseIndexScale) - amountToTransfer,
         baseIndexScale,
@@ -261,7 +262,7 @@ scenario(
       )
     );
     expectBase(
-      (await comet.balanceOf(betty.address)).toBigInt(),
+      (await comet.balanceOf(betty.address)),
       getExpectedBaseBalance(
         presentValueSupply(dstUserPrincipal, baseSupplyIndex, baseIndexScale) + amountToTransfer,
         baseIndexScale,
@@ -284,11 +285,11 @@ scenario(
     const { albert, betty } = actors;
     // Cache pre-transfer balances
     const { totalSupplyBase: oldTotalSupply, totalBorrowBase: oldTotalBorrow } = await comet.totalsBasic();
-    const oldAlbertPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-    const oldBettyPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+    const oldAlbertPrincipal = (await comet.userBasic(albert.address)).principal;
+    const oldBettyPrincipal = (await comet.userBasic(betty.address)).principal;
 
     // Albert transfers 50 units of base to Betty
-    const amountToTransfer = 50n * (await comet.baseScale()).toBigInt();
+    const amountToTransfer = 50n * (await comet.baseScale());
     const txn = await comet
       .connect(albert.signer)
       .transferAsset(betty.address, await comet.baseToken(), amountToTransfer)
@@ -296,12 +297,12 @@ scenario(
 
     // Cache post-transfer balances
     const { totalSupplyBase: newTotalSupply, totalBorrowBase: newTotalBorrow } = await comet.totalsBasic();
-    const newAlbertPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-    const newBettyPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+    const newAlbertPrincipal = (await comet.userBasic(albert.address)).principal;
+    const newBettyPrincipal = (await comet.userBasic(betty.address)).principal;
 
     // Check that global and user principals are updated by the same amount
     const changeInTotalPrincipal =
-      newTotalSupply.toBigInt() - oldTotalSupply.toBigInt() - (newTotalBorrow.toBigInt() - oldTotalBorrow.toBigInt());
+      newTotalSupply - oldTotalSupply - (newTotalBorrow - oldTotalBorrow);
     const changeInUserPrincipal = newAlbertPrincipal - oldAlbertPrincipal + newBettyPrincipal - oldBettyPrincipal;
     expect(changeInTotalPrincipal).to.be.equal(changeInUserPrincipal);
     expect([0n, -1n, -2n]).to.include(changeInTotalPrincipal); // these are the only acceptable values for transfer
@@ -320,42 +321,42 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     async ({ comet, actors }, context) => {
       const { albert, betty } = actors;
       const baseAsset = context.getAssetByAddress(await comet.baseToken());
-      const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+      const baseIndexScale = (await comet.baseIndexScale());
       const { collateralAsset, supplyAmount, borrowAmount } = await getMinimumBorrowAmounts(context, offset);
 
       // Betty borrows against the collateral in this scenario's slot
       await context.sourceTokens(supplyAmount, collateralAsset.address, betty.address);
-      await collateralAsset.approve(betty, comet.address);
+      await collateralAsset.approve(betty, await comet.getAddress());
       await betty.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
       // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseAsset.address, await comet.getAddress());
 
       expect(await comet.borrowBalanceOf(betty.address)).to.equal(0n);
       await betty.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Betty had no debt, so her borrow balance is the amount borrowed. Comet stores the debt rounded up
       // and reads it back rounded down, which can add 1 wei, so allow for that
-      expectBase((await comet.borrowBalanceOf(betty.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.borrowBalanceOf(betty.address)), borrowAmount);
 
       // Albert will end up borrowing half again the amount, so he supplies half again the collateral to back it
       await context.sourceTokens((supplyAmount * 3n) / 2n, collateralAsset.address, albert.address);
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: (supplyAmount * 3n) / 2n });
 
       // Albert supplies the same amount of base
       await context.sourceTokens(borrowAmount, baseAsset.address, albert.address);
-      await baseAsset.approve(albert, comet.address);
+      await baseAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Albert had nothing supplied, so his balance is the amount supplied. Comet stores the supply rounded down
       // and reads it back rounded down, which can lose a couple of wei, so allow for that
-      expectBase((await comet.balanceOf(albert.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.balanceOf(albert.address)), borrowAmount);
 
       // Read the principals before the transfer. The transfer accrues interest before it moves anything, so the
       // expected balances apply the indexes from after it to these principals.
-      const albertPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-      const bettyPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+      const albertPrincipal = (await comet.userBasic(albert.address)).principal;
+      const bettyPrincipal = (await comet.userBasic(betty.address)).principal;
 
       // Albert with a supply transfers two and a half times it to Betty with a debt
       const amountToTransfer = (borrowAmount * 5n) / 2n;
@@ -365,13 +366,13 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
         .then((tx) => tx.wait());
 
       const { baseSupplyIndex, baseBorrowIndex } = await comet.totalsBasic();
-      const albertSupplyAtTx = presentValueSupply(albertPrincipal, baseSupplyIndex.toBigInt(), baseIndexScale);
-      const bettyDebtAtTx = presentValueBorrow(bettyPrincipal, baseBorrowIndex.toBigInt(), baseIndexScale);
+      const albertSupplyAtTx = presentValueSupply(albertPrincipal, baseSupplyIndex, baseIndexScale);
+      const bettyDebtAtTx = presentValueBorrow(bettyPrincipal, baseBorrowIndex, baseIndexScale);
 
       // Albert's supply is used up and the rest becomes his debt; Betty's debt is paid off and the rest becomes
       // her supply. Each side goes through Comet's rounding once more, so allow a couple of wei.
-      expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), amountToTransfer - albertSupplyAtTx);
-      expectBase((await comet.balanceOf(betty.address)).toBigInt(), amountToTransfer - bettyDebtAtTx);
+      expectBase((await comet.borrowBalanceOf(albert.address)), amountToTransfer - albertSupplyAtTx);
+      expectBase((await comet.balanceOf(betty.address)), amountToTransfer - bettyDebtAtTx);
 
       return txn; // return txn to measure gas
     }
@@ -387,39 +388,39 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     async ({ comet, actors }, context) => {
       const { albert, betty } = actors;
       const baseAsset = context.getAssetByAddress(await comet.baseToken());
-      const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+      const baseIndexScale = (await comet.baseIndexScale());
       const { collateralAsset, supplyAmount, borrowAmount } = await getMinimumBorrowAmounts(context, offset);
 
       // Betty borrows against the collateral in this scenario's slot
       await context.sourceTokens(supplyAmount, collateralAsset.address, betty.address);
-      await collateralAsset.approve(betty, comet.address);
+      await collateralAsset.approve(betty, await comet.getAddress());
       await betty.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
       // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseAsset.address, await comet.getAddress());
 
       expect(await comet.borrowBalanceOf(betty.address)).to.equal(0n);
       await betty.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Betty had no debt, so her borrow balance is the amount borrowed. Comet stores the debt rounded up
       // and reads it back rounded down, which can add 1 wei, so allow for that
-      expectBase((await comet.borrowBalanceOf(betty.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.borrowBalanceOf(betty.address)), borrowAmount);
 
       // Albert supplies the same amount of base
       await context.sourceTokens(borrowAmount, baseAsset.address, albert.address);
-      await baseAsset.approve(albert, comet.address);
+      await baseAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Albert had nothing supplied, so his balance is the amount supplied. Comet stores the supply rounded down
       // and reads it back rounded down, which can lose a couple of wei, so allow for that
-      expectBase((await comet.balanceOf(albert.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.balanceOf(albert.address)), borrowAmount);
 
       await albert.allow(betty, true);
 
       // Read the principals before the transfer. The transfer accrues interest before it moves anything, so the
       // expected balances apply the indexes from after it to these principals.
-      const albertPrincipal = (await comet.userBasic(albert.address)).principal.toBigInt();
-      const bettyPrincipal = (await comet.userBasic(betty.address)).principal.toBigInt();
+      const albertPrincipal = (await comet.userBasic(albert.address)).principal;
+      const bettyPrincipal = (await comet.userBasic(betty.address)).principal;
 
       // Betty moves half of Albert's supply to herself to repay half her debt
       const amountToTransfer = borrowAmount / 2n;
@@ -429,13 +430,13 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
         .then((tx) => tx.wait());
 
       const { baseSupplyIndex, baseBorrowIndex } = await comet.totalsBasic();
-      const albertSupplyAtTx = presentValueSupply(albertPrincipal, baseSupplyIndex.toBigInt(), baseIndexScale);
-      const bettyDebtAtTx = presentValueBorrow(bettyPrincipal, baseBorrowIndex.toBigInt(), baseIndexScale);
+      const albertSupplyAtTx = presentValueSupply(albertPrincipal, baseSupplyIndex, baseIndexScale);
+      const bettyDebtAtTx = presentValueBorrow(bettyPrincipal, baseBorrowIndex, baseIndexScale);
 
       // Both balances shrink by the amount moved. Each side goes through Comet's rounding once more,
       // so allow a couple of wei.
-      expectBase((await comet.balanceOf(albert.address)).toBigInt(), albertSupplyAtTx - amountToTransfer);
-      expectBase((await comet.borrowBalanceOf(betty.address)).toBigInt(), bettyDebtAtTx - amountToTransfer);
+      expectBase((await comet.balanceOf(albert.address)), albertSupplyAtTx - amountToTransfer);
+      expectBase((await comet.borrowBalanceOf(betty.address)), bettyDebtAtTx - amountToTransfer);
 
       return txn; // return txn to measure gas
     }
@@ -455,32 +456,32 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
 
       // Betty borrows against the collateral in this scenario's slot
       await context.sourceTokens(supplyAmount, collateralAsset.address, betty.address);
-      await collateralAsset.approve(betty, comet.address);
+      await collateralAsset.approve(betty, await comet.getAddress());
       await betty.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
       // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseAsset.address, await comet.getAddress());
 
       expect(await comet.borrowBalanceOf(betty.address)).to.equal(0n);
       await betty.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Betty had no debt, so her borrow balance is the amount borrowed. Comet stores the debt rounded up
       // and reads it back rounded down, which can add 1 wei, so allow for that
-      expectBase((await comet.borrowBalanceOf(betty.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.borrowBalanceOf(betty.address)), borrowAmount);
 
       // Albert backs only a tenth of the borrow he is about to take on
       await context.sourceTokens(supplyAmount / 10n, collateralAsset.address, albert.address);
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount / 10n });
 
       // Albert supplies the same amount of base
       await context.sourceTokens(borrowAmount, baseAsset.address, albert.address);
-      await baseAsset.approve(albert, comet.address);
+      await baseAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Albert had nothing supplied, so his balance is the amount supplied. Comet stores the supply rounded down
       // and reads it back rounded down, which can lose a couple of wei, so allow for that
-      expectBase((await comet.balanceOf(albert.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.balanceOf(albert.address)), borrowAmount);
 
       // Transferring twice his supply leaves Albert with a debt his collateral cannot back
       await expect(
@@ -503,32 +504,32 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
 
       // Betty borrows against the collateral in this scenario's slot
       await context.sourceTokens(supplyAmount, collateralAsset.address, betty.address);
-      await collateralAsset.approve(betty, comet.address);
+      await collateralAsset.approve(betty, await comet.getAddress());
       await betty.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
       // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseAsset.address, await comet.getAddress());
 
       expect(await comet.borrowBalanceOf(betty.address)).to.equal(0n);
       await betty.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Betty had no debt, so her borrow balance is the amount borrowed. Comet stores the debt rounded up
       // and reads it back rounded down, which can add 1 wei, so allow for that
-      expectBase((await comet.borrowBalanceOf(betty.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.borrowBalanceOf(betty.address)), borrowAmount);
 
       // Albert backs only a tenth of the borrow he is about to take on
       await context.sourceTokens(supplyAmount / 10n, collateralAsset.address, albert.address);
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount / 10n });
 
       // Albert supplies the same amount of base
       await context.sourceTokens(borrowAmount, baseAsset.address, albert.address);
-      await baseAsset.approve(albert, comet.address);
+      await baseAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Albert had nothing supplied, so his balance is the amount supplied. Comet stores the supply rounded down
       // and reads it back rounded down, which can lose a couple of wei, so allow for that
-      expectBase((await comet.balanceOf(albert.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.balanceOf(albert.address)), borrowAmount);
 
       await albert.allow(betty, true);
 
@@ -550,10 +551,10 @@ scenario(
     const dm = world.deploymentManager;
 
     const baseToken = context.getAssetByAddress(await comet.baseToken());
-    const baseScale = (await comet.baseScale()).toBigInt();
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-    const borrowAmount = 2n * (await comet.baseBorrowMin()).toBigInt();
+    const baseScale = (await comet.baseScale());
+    const baseIndexScale = (await comet.baseIndexScale());
+    const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed()));
+    const borrowAmount = 2n * (await comet.baseBorrowMin());
 
     // Allow betty to transfer collateral on behalf of albert
     await albert.allow(betty, true);
@@ -568,17 +569,17 @@ scenario(
 
       const { asset, priceFeed, scale: scaleBN, borrowCollateralFactor } = await comet.getAssetInfo(i);
       // Nothing can be borrowed against collateral with a zero borrow collateral factor
-      if (borrowCollateralFactor.isZero()) continue;
+      if (borrowCollateralFactor === 0n) continue;
 
       const collateralAsset = context.getAssetByAddress(asset);
-      const scale = scaleBN.toBigInt();
-      const assetPrice = (await comet.getPrice(priceFeed)).toBigInt();
+      const scale = scaleBN;
+      const assetPrice = (await comet.getPrice(priceFeed));
 
       // The borrow principal is rounded up, so the debt can exceed the borrowed amount by up to
       // baseBorrowIndex / baseIndexScale wei. Every step rounds up so the collateral always covers the debt.
-      const maxDebt = borrowAmount + (await comet.totalsBasic()).baseBorrowIndex.toBigInt() / baseIndexScale + 1n;
+      const maxDebt = borrowAmount + (await comet.totalsBasic()).baseBorrowIndex / baseIndexScale + 1n;
       const debtValue = (maxDebt * basePrice + baseScale - 1n) / baseScale;
-      const collateralValue = (debtValue * factorScale + borrowCollateralFactor.toBigInt() - 1n) / borrowCollateralFactor.toBigInt();
+      const collateralValue = (debtValue * factorScale + borrowCollateralFactor - 1n) / borrowCollateralFactor;
       const collateralAmount = (collateralValue * scale + assetPrice - 1n) / assetPrice;
 
       if (!(await isTriviallySourceable(context, i, Number(collateralAmount / scale + 1n)))) continue;
@@ -587,11 +588,11 @@ scenario(
 
       // Supply just enough collateral to back the borrow
       await context.sourceTokens(collateralAmount, collateralAsset.address, albert.address);
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: collateralAmount });
 
       // Give the protocol liquidity for the borrow, then borrow against the collateral
-      await context.sourceTokens(borrowAmount, baseToken.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseToken.address, await comet.getAddress());
       await comet.connect(albert.signer).withdraw(baseToken.address, borrowAmount);
 
       const fullCollateral = await comet.collateralBalanceOf(albert.address, collateralAsset.address);
@@ -624,18 +625,18 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
 
       // Albert borrows against the collateral in this scenario's slot
       await context.sourceTokens(supplyAmount, collateralAsset.address, albert.address);
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
       // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseAsset.address, await comet.getAddress());
 
       expect(await comet.borrowBalanceOf(albert.address)).to.equal(0n);
       await albert.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Albert had no debt, so his borrow balance is the amount borrowed. Comet stores the debt rounded up
       // and reads it back rounded down, which can add 1 wei, so allow for that
-      expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.borrowBalanceOf(albert.address)), borrowAmount);
 
       // Moving out all the collateral leaves the borrow with nothing backing it
       const amountToTransfer = await albert.getCometCollateralBalance(collateralAsset.address);
@@ -660,18 +661,18 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
 
       // Albert borrows against the collateral in this scenario's slot
       await context.sourceTokens(supplyAmount, collateralAsset.address, albert.address);
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
       // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      await context.sourceTokens(borrowAmount, baseAsset.address, await comet.getAddress());
 
       expect(await comet.borrowBalanceOf(albert.address)).to.equal(0n);
       await albert.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
 
       // Albert had no debt, so his borrow balance is the amount borrowed. Comet stores the debt rounded up
       // and reads it back rounded down, which can add 1 wei, so allow for that
-      expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), borrowAmount);
+      expectBase((await comet.borrowBalanceOf(albert.address)), borrowAmount);
 
       // Moving out all the collateral leaves the borrow with nothing backing it
       const amountToTransfer = await albert.getCometCollateralBalance(collateralAsset.address);
@@ -737,7 +738,7 @@ scenario(
     const { albert, betty } = actors;
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const scale = (await comet.baseScale()).toBigInt();
+    const scale = (await comet.baseScale());
 
     await expect(
       comet.connect(betty.signer).transferAssetFrom(albert.address, betty.address, baseAsset.address, 1n * scale)
@@ -793,7 +794,7 @@ scenario(
   },
   async ({ comet, actors }) => {
     const { albert, betty } = actors;
-    const amountToTransfer = (await comet.baseBorrowMin()).toBigInt() / 2n;
+    const amountToTransfer = (await comet.baseBorrowMin()) / 2n;
 
     await expect(
       comet.connect(albert.signer).transfer(betty.address, amountToTransfer, { gasPrice: 0 })
@@ -812,7 +813,7 @@ scenario(
   async ({ comet, actors }) => {
     const { albert, betty } = actors;
     const baseAssetAddress = await comet.baseToken();
-    const amountToTransfer = (await comet.baseBorrowMin()).toBigInt() / 2n;
+    const amountToTransfer = (await comet.baseBorrowMin()) / 2n;
 
     await expect(
       comet.connect(albert.signer).transferAsset(betty.address, baseAssetAddress, amountToTransfer)
@@ -851,7 +852,7 @@ scenario(
         .transferAsset(
           betty.address,
           assetAddress,
-          BigInt(getConfigForScenario(context).transferCollateral) * scaleBN.toBigInt()
+          BigInt(getConfigForScenario(context).transferCollateral) * scaleBN
         )
     ).to.be.revertedWithCustomError(comet, 'CollateralTransferPaused');
   }
@@ -877,7 +878,7 @@ scenario(
     const { albert, betty, charles, pauseGuardian } = actors;
     const { asset, scale: scaleBN } = await comet.getAssetInfo(0);
     const collateralAsset = context.getAssetByAddress(asset);
-    const scale = scaleBN.toBigInt();
+    const scale = scaleBN;
 
     await albert.allow(betty, true);
     // Fund pause guardian account for gas fees
@@ -922,7 +923,7 @@ scenario(
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
-    const scale = (await comet.baseScale()).toBigInt();
+    const scale = (await comet.baseScale());
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -959,7 +960,7 @@ scenario(
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
     const baseAssetAddress = await comet.baseToken();
-    const scale = (await comet.baseScale()).toBigInt();
+    const scale = (await comet.baseScale());
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -997,7 +998,7 @@ scenario(
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
-    const scale = (await comet.baseScale()).toBigInt();
+    const scale = (await comet.baseScale());
 
     await albert.allow(betty, true);
     // Fund pause guardian account for gas fees
@@ -1036,7 +1037,7 @@ scenario(
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
     const baseAssetAddress = await comet.baseToken();
-    const scale = (await comet.baseScale()).toBigInt();
+    const scale = (await comet.baseScale());
 
     await albert.allow(betty, true);
     // Fund pause guardian account for gas fees
@@ -1076,7 +1077,7 @@ scenario(
   },
   async ({ comet, actors }, _context, world) => {
     const { albert, betty, pauseGuardian } = actors;
-    const baseSupplied = (await comet.balanceOf(albert.address)).toBigInt();
+    const baseSupplied = (await comet.balanceOf(albert.address));
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -1110,7 +1111,7 @@ scenario(
     const { albert, betty, pauseGuardian } = actors;
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseSupplied = (await comet.balanceOf(albert.address)).toBigInt();
+    const baseSupplied = (await comet.balanceOf(albert.address));
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -1144,7 +1145,7 @@ scenario(
     const { albert, betty, pauseGuardian } = actors;
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseSupplied = (await comet.balanceOf(albert.address)).toBigInt();
+    const baseSupplied = (await comet.balanceOf(albert.address));
 
     await albert.allow(betty, true);
 
@@ -1183,7 +1184,7 @@ scenario(
     const offset = 0;
     const { asset: assetAddress, scale: scaleBN } = await comet.getAssetInfo(offset);
     const collateralAsset = context.getAssetByAddress(assetAddress);
-    const scale = scaleBN.toBigInt();
+    const scale = scaleBN;
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -1227,7 +1228,7 @@ scenario(
     const offset = 0;
     const { asset: assetAddress, scale: scaleBN } = await comet.getAssetInfo(offset);
     const collateralAsset = context.getAssetByAddress(assetAddress);
-    const scale = scaleBN.toBigInt();
+    const scale = scaleBN;
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -1264,14 +1265,14 @@ scenario(
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
 
-    const priceScale = (await comet.priceScale()).toBigInt();
+    const priceScale = (await comet.priceScale());
 
     let checkedAssets = 0;
     for (const i of await getUsableCollateralIndices(context)) {
       const { asset: assetAddress, scale: scaleBN, priceFeed } = await comet.getAssetInfo(i);
       const collateralAsset = context.getAssetByAddress(assetAddress);
-      const scale = scaleBN.toBigInt();
-      const price = (await comet.getPrice(priceFeed)).toBigInt();
+      const scale = scaleBN;
+      const price = (await comet.getPrice(priceFeed));
 
       // Supply and transfer $100 worth of the collateral, whatever the token and its price
       const transferCollateral = (100n * priceScale * scale) / price;
@@ -1283,7 +1284,7 @@ scenario(
       await context.sourceTokens(transferCollateral, collateralAsset.address, albert.address);
 
       // Approve collateral asset
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
 
       // Supply collateral asset
       await albert.safeSupplyAsset({asset: collateralAsset.address, amount: transferCollateral});
@@ -1312,8 +1313,8 @@ scenario(
       const bettyBalanceAfter = await comet.collateralBalanceOf(betty.address, collateralAsset.address);
 
       // Assert balances after transfer
-      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore.toBigInt() - transferCollateral);
-      expect(bettyBalanceAfter).to.be.equal(bettyBalanceBefore.toBigInt() + transferCollateral);
+      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore - transferCollateral);
+      expect(bettyBalanceAfter).to.be.equal(bettyBalanceBefore + transferCollateral);
       checkedAssets++;
     }
     expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
@@ -1333,14 +1334,14 @@ scenario(
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
 
-    const priceScale = (await comet.priceScale()).toBigInt();
+    const priceScale = (await comet.priceScale());
 
     let checkedAssets = 0;
     for (const i of await getUsableCollateralIndices(context)) {
       const { asset: assetAddress, scale: scaleBN, priceFeed } = await comet.getAssetInfo(i);
       const collateralAsset = context.getAssetByAddress(assetAddress);
-      const scale = scaleBN.toBigInt();
-      const price = (await comet.getPrice(priceFeed)).toBigInt();
+      const scale = scaleBN;
+      const price = (await comet.getPrice(priceFeed));
 
       // Supply and transfer $100 worth of the collateral, whatever the token and its price
       const transferCollateral = (100n * priceScale * scale) / price;
@@ -1352,7 +1353,7 @@ scenario(
       await context.sourceTokens(transferCollateral, collateralAsset.address, albert.address);
 
       // Approve collateral asset
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
 
       // Supply collateral asset
       await albert.safeSupplyAsset({asset: collateralAsset.address, amount: transferCollateral});
@@ -1388,8 +1389,8 @@ scenario(
       const bettyBalanceAfter = await comet.collateralBalanceOf(betty.address, collateralAsset.address);
 
       // Assert balances after transfer
-      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore.toBigInt() - transferCollateral);
-      expect(bettyBalanceAfter).to.be.equal(bettyBalanceBefore.toBigInt() + transferCollateral);
+      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore - transferCollateral);
+      expect(bettyBalanceAfter).to.be.equal(bettyBalanceBefore + transferCollateral);
       checkedAssets++;
     }
     expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
@@ -1406,11 +1407,11 @@ scenario('Comet#transferAsset > reverts on unregistered asset', {}, async ({ act
   // due to the order of operations, the transaction reverts with a different error
   // before the asset validity check is reached.
   // await expect(
-  //   comet.connect(albert.signer).transferAsset(betty.address, unregisteredAsset.address, collateralAmount)
+  //   comet.connect(albert.signer).transferAsset(betty.address, await unregisteredAsset.getAddress(), collateralAmount)
   // ).to.be.revertedWithCustomError(comet, 'BadAsset');
 
   await expect(
-    comet.connect(albert.signer).transferAsset(betty.address, unregisteredAsset.address, collateralAmount)
+    comet.connect(albert.signer).transferAsset(betty.address, await unregisteredAsset.getAddress(), collateralAmount)
   ).to.be.revertedWithPanic(0x11); // reverted with panic code 0x11 - arithmetic operation underflowed
 });
 
@@ -1428,13 +1429,13 @@ scenario('Comet#transferAssetFrom > reverts on unregistered asset', {}, async ({
   // await expect(
   //   comet
   //     .connect(betty.signer)
-  //     .transferAssetFrom(albert.address, betty.address, unregisteredAsset.address, collateralAmount)
+  //     .transferAssetFrom(albert.address, betty.address, await unregisteredAsset.getAddress(), collateralAmount)
   // ).to.be.revertedWithCustomError(comet, 'BadAsset');
 
   await expect(
     comet
       .connect(betty.signer)
-      .transferAssetFrom(albert.address, betty.address, unregisteredAsset.address, collateralAmount)
+      .transferAssetFrom(albert.address, betty.address, await unregisteredAsset.getAddress(), collateralAmount)
   ).to.be.revertedWithPanic(0x11); // reverted with panic code 0x11 - arithmetic operation underflowed
 });
 
@@ -1467,7 +1468,7 @@ scenario(
 
       const { asset, scale: scaleBN } = await comet.getAssetInfo(i);
       const collateralAsset = context.getAssetByAddress(asset);
-      const scale = scaleBN.toBigInt();
+      const scale = scaleBN;
       const transferAmount = BigInt(getConfigForScenario(context, i).transferCollateral) * scale;
 
       log(`TransferFrom reverts when collateral asset ${i} is deactivated`);
@@ -1476,7 +1477,7 @@ scenario(
       await context.sourceTokens(transferAmount, collateralAsset.address, albert.address);
 
       // Approve collateral asset
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
 
       // Supply collateral
       await albert.safeSupplyAsset({asset: collateralAsset.address, amount: transferAmount});
@@ -1508,8 +1509,8 @@ scenario(
       const charlesBalanceAfter = await comet.collateralBalanceOf(charles.address, collateralAsset.address);
 
       // Assert balances after transfer
-      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore.toBigInt() - transferAmount);
-      expect(charlesBalanceAfter).to.be.equal(charlesBalanceBefore.toBigInt() + transferAmount);
+      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore - transferAmount);
+      expect(charlesBalanceAfter).to.be.equal(charlesBalanceBefore + transferAmount);
       checkedAssets++;
     }
     expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
@@ -1538,7 +1539,7 @@ scenario(
 
       const { asset, scale: scaleBN } = await comet.getAssetInfo(i);
       const collateralAsset = context.getAssetByAddress(asset);
-      const scale = scaleBN.toBigInt();
+      const scale = scaleBN;
       const transferAmount = BigInt(getConfigForScenario(context, i).transferCollateral) * scale;
 
       log(`Transfer reverts when collateral asset ${i} is deactivated`);
@@ -1547,7 +1548,7 @@ scenario(
       await context.sourceTokens(transferAmount, collateralAsset.address, albert.address);
 
       // Approve collateral asset
-      await collateralAsset.approve(albert, comet.address);
+      await collateralAsset.approve(albert, await comet.getAddress());
 
       // Supply collateral
       await albert.safeSupplyAsset({asset: collateralAsset.address, amount: transferAmount});
@@ -1575,8 +1576,8 @@ scenario(
       const bettyBalanceAfter = await comet.collateralBalanceOf(betty.address, collateralAsset.address);
 
       // Assert balances after transfer
-      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore.toBigInt() - transferAmount);
-      expect(bettyBalanceAfter).to.be.equal(bettyBalanceBefore.toBigInt() + transferAmount);
+      expect(albertBalanceAfter).to.be.equal(albertBalanceBefore - transferAmount);
+      expect(bettyBalanceAfter).to.be.equal(bettyBalanceBefore + transferAmount);
       checkedAssets++;
     }
     expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);

@@ -1,7 +1,9 @@
-import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
-import { ethers, exp, expect, makeProtocol, MAX_ASSETS, takeSnapshot, SnapshotRestorer } from './helpers';
-import { CometExt, CometHarnessInterfaceExtendedAssetList, FaucetToken } from 'build/types';
-import { ContractTransaction } from 'ethers';
+import { ethers, exp, expect, makeProtocol, MAX_ASSETS, takeSnapshot } from './helpers';
+import { CometExt__factory } from '../build/types';
+import type { CometExt, CometHarnessInterfaceExtendedAssetList, FaucetToken } from '../build/types';
+import type { SnapshotRestorer, SignerWithAddress } from './helpers';
+import type { ContractTransactionResponse } from 'ethers';
+import { MaxUint256 } from 'ethers';
 
 /**
  * Context: Written after the USDM incident (a Chainlink price feed removal). The protocol added
@@ -75,7 +77,7 @@ describe('extended pause functionality', function () {
   before(async function () {
     const protocol = await makeProtocol({ assets: { USDC: {}, ASSET1: {} } });
     comet = protocol.cometWithExtendedAssetList;
-    cometExt = comet.attach(comet.address) as CometExt;
+    cometExt = CometExt__factory.connect(await comet.getAddress(), comet.runner);
     baseToken = protocol.tokens[protocol.base] as FaucetToken;
     governor = protocol.governor;
     pauseGuardian = protocol.pauseGuardian;
@@ -89,7 +91,7 @@ describe('extended pause functionality', function () {
       assets: { USDC: {}, ...collaterals },
     });
     cometWithMaxAssets = protocolWithMaxAssets.cometWithExtendedAssetList;
-    cometExtWithMaxAssets = cometWithMaxAssets.attach(cometWithMaxAssets.address) as CometExt;
+    cometExtWithMaxAssets = CometExt__factory.connect(await cometWithMaxAssets.getAddress(), cometWithMaxAssets.runner);
 
     // Original state: both protocols deployed, nothing paused. Flows that need it call `fixture.restore()`.
     fixture = await takeSnapshot();
@@ -102,13 +104,13 @@ describe('extended pause functionality', function () {
   describe('withdraw pause functions', function () {
     describe('pauseLendersWithdraw', function () {
       describe('happy cases', function () {
-        let pauseLendersWithdrawTx: ContractTransaction;
+        let pauseLendersWithdrawTx: ContractTransactionResponse;
 
         it('allows governor to call pauseLendersWithdraw', async function () {
           pauseLendersWithdrawTx = await cometExt
             .connect(governor)
             .pauseLendersWithdraw(true);
-          await expect(pauseLendersWithdrawTx).to.not.be.reverted;
+          await expect(pauseLendersWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits LendersWithdrawPauseAction event when pausing by governor', async function () {
@@ -136,7 +138,7 @@ describe('extended pause functionality', function () {
             .connect(pauseGuardian)
             .pauseLendersWithdraw(true);
 
-          await expect(pauseLendersWithdrawTx).to.not.be.reverted;
+          await expect(pauseLendersWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits LendersWithdrawPauseAction event when pausing by pause guardian', async function () {
@@ -225,13 +227,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseBorrowersWithdraw', function () {
       describe('happy cases', function () {
-        let pauseBorrowersWithdrawTx: ContractTransaction;
+        let pauseBorrowersWithdrawTx: ContractTransactionResponse;
 
         it('allows governor to call pauseBorrowersWithdraw', async function () {
           pauseBorrowersWithdrawTx = await cometExt
             .connect(governor)
             .pauseBorrowersWithdraw(true);
-          await expect(pauseBorrowersWithdrawTx).to.not.be.reverted;
+          await expect(pauseBorrowersWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits BorrowersWithdrawPauseAction event when pausing by governor', async function () {
@@ -258,7 +260,7 @@ describe('extended pause functionality', function () {
           pauseBorrowersWithdrawTx = await cometExt
             .connect(pauseGuardian)
             .pauseBorrowersWithdraw(true);
-          await expect(pauseBorrowersWithdrawTx).to.not.be.reverted;
+          await expect(pauseBorrowersWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits BorrowersWithdrawPauseAction event when pausing by pause guardian', async function () {
@@ -347,13 +349,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseCollateralWithdraw', function () {
       describe('happy cases', function () {
-        let pauseCollateralWithdrawTx: ContractTransaction;
+        let pauseCollateralWithdrawTx: ContractTransactionResponse;
 
         it('allows governor to call pauseCollateralWithdraw', async function () {
           pauseCollateralWithdrawTx = await cometExt
             .connect(governor)
             .pauseCollateralWithdraw(true);
-          await expect(pauseCollateralWithdrawTx).to.not.be.reverted;
+          await expect(pauseCollateralWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits CollateralWithdrawPauseAction event when pausing by governor', async function () {
@@ -382,7 +384,7 @@ describe('extended pause functionality', function () {
           pauseCollateralWithdrawTx = await cometExt
             .connect(pauseGuardian)
             .pauseCollateralWithdraw(true);
-          await expect(pauseCollateralWithdrawTx).to.not.be.reverted;
+          await expect(pauseCollateralWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits CollateralWithdrawPauseAction event when pausing by pause guardian', async function () {
@@ -471,13 +473,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseCollateralAssetWithdraw', function () {
       describe('happy cases', function () {
-        let pauseCollateralAssetWithdrawTx: ContractTransaction;
+        let pauseCollateralAssetWithdrawTx: ContractTransactionResponse;
 
         it('allows governor to call pauseCollateralAssetWithdraw', async function () {
           pauseCollateralAssetWithdrawTx = await cometExt
             .connect(governor)
             .pauseCollateralAssetWithdraw(assetIndex, true);
-          await expect(pauseCollateralAssetWithdrawTx).to.not.be.reverted;
+          await expect(pauseCollateralAssetWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits CollateralAssetWithdrawPauseAction event when pausing by governor', async function () {
@@ -510,7 +512,7 @@ describe('extended pause functionality', function () {
           pauseCollateralAssetWithdrawTx = await cometExt
             .connect(pauseGuardian)
             .pauseCollateralAssetWithdraw(assetIndex, true);
-          await expect(pauseCollateralAssetWithdrawTx).to.not.be.reverted;
+          await expect(pauseCollateralAssetWithdrawTx).to.not.revert(ethers);
         });
 
         it('emits CollateralAssetWithdrawPauseAction event when pausing by pause guardian', async function () {
@@ -655,13 +657,13 @@ describe('extended pause functionality', function () {
   describe('supply pause functions', function () {
     describe('pauseCollateralSupply', function () {
       describe('happy cases', function () {
-        let pauseCollateralSupplyTx: ContractTransaction;
+        let pauseCollateralSupplyTx: ContractTransactionResponse;
 
         it('allows governor to call pauseCollateralSupply', async function () {
           pauseCollateralSupplyTx = await cometExt
             .connect(governor)
             .pauseCollateralSupply(true);
-          await expect(pauseCollateralSupplyTx).to.not.be.reverted;
+          await expect(pauseCollateralSupplyTx).to.not.revert(ethers);
         });
 
         it('emits CollateralSupplyPauseAction event when pausing by governor', async function () {
@@ -688,7 +690,7 @@ describe('extended pause functionality', function () {
           pauseCollateralSupplyTx = await cometExt
             .connect(pauseGuardian)
             .pauseCollateralSupply(true);
-          await expect(pauseCollateralSupplyTx).to.not.be.reverted;
+          await expect(pauseCollateralSupplyTx).to.not.revert(ethers);
         });
 
         it('emits CollateralSupplyPauseAction event when pausing by pause guardian', async function () {
@@ -777,13 +779,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseBaseSupply', function () {
       describe('happy cases', function () {
-        let pauseBaseSupplyTx: ContractTransaction;
+        let pauseBaseSupplyTx: ContractTransactionResponse;
 
         it('allows governor to call pauseBaseSupply', async function () {
           pauseBaseSupplyTx = await cometExt
             .connect(governor)
             .pauseBaseSupply(true);
-          await expect(pauseBaseSupplyTx).to.not.be.reverted;
+          await expect(pauseBaseSupplyTx).to.not.revert(ethers);
         });
 
         it('emits BaseSupplyPauseAction event when pausing by governor', async function () {
@@ -810,7 +812,7 @@ describe('extended pause functionality', function () {
           pauseBaseSupplyTx = await cometExt
             .connect(pauseGuardian)
             .pauseBaseSupply(true);
-          await expect(pauseBaseSupplyTx).to.not.be.reverted;
+          await expect(pauseBaseSupplyTx).to.not.revert(ethers);
         });
 
         it('emits BaseSupplyPauseAction event when pausing by pause guardian', async function () {
@@ -897,13 +899,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseCollateralAssetSupply', function () {
       describe('happy cases', function () {
-        let pauseCollateralAssetSupplyTx: ContractTransaction;
+        let pauseCollateralAssetSupplyTx: ContractTransactionResponse;
 
         it('allows governor to call pauseCollateralAssetSupply', async function () {
           pauseCollateralAssetSupplyTx = await cometExt
             .connect(governor)
             .pauseCollateralAssetSupply(assetIndex, true);
-          await expect(pauseCollateralAssetSupplyTx).to.not.be.reverted;
+          await expect(pauseCollateralAssetSupplyTx).to.not.revert(ethers);
         });
 
         it('emits CollateralAssetSupplyPauseAction event when pausing by governor', async function () {
@@ -936,7 +938,7 @@ describe('extended pause functionality', function () {
           pauseCollateralAssetSupplyTx = await cometExt
             .connect(pauseGuardian)
             .pauseCollateralAssetSupply(assetIndex, true);
-          await expect(pauseCollateralAssetSupplyTx).to.not.be.reverted;
+          await expect(pauseCollateralAssetSupplyTx).to.not.revert(ethers);
         });
 
         it('emits CollateralAssetSupplyPauseAction event when pausing by pause guardian', async function () {
@@ -1090,13 +1092,13 @@ describe('extended pause functionality', function () {
   describe('transfer pause functions', function () {
     describe('pauseLendersTransfer', function () {
       describe('happy cases', function () {
-        let pauseLendersTransferTx: ContractTransaction;
+        let pauseLendersTransferTx: ContractTransactionResponse;
 
         it('allows governor to call pauseLendersTransfer', async function () {
           pauseLendersTransferTx = await cometExt
             .connect(governor)
             .pauseLendersTransfer(true);
-          await expect(pauseLendersTransferTx).to.not.be.reverted;
+          await expect(pauseLendersTransferTx).to.not.revert(ethers);
         });
 
         it('emits LendersTransferPauseAction event when pausing by governor', async function () {
@@ -1123,7 +1125,7 @@ describe('extended pause functionality', function () {
           pauseLendersTransferTx = await cometExt
             .connect(pauseGuardian)
             .pauseLendersTransfer(true);
-          await expect(pauseLendersTransferTx).to.not.be.reverted;
+          await expect(pauseLendersTransferTx).to.not.revert(ethers);
         });
 
         it('emits LendersTransferPauseAction event when pausing by pause guardian', async function () {
@@ -1212,13 +1214,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseBorrowersTransfer', function () {
       describe('happy cases', function () {
-        let pauseBorrowersTransferTx: ContractTransaction;
+        let pauseBorrowersTransferTx: ContractTransactionResponse;
 
         it('allows governor to call pauseBorrowersTransfer', async function () {
           pauseBorrowersTransferTx = await cometExt
             .connect(governor)
             .pauseBorrowersTransfer(true);
-          await expect(pauseBorrowersTransferTx).to.not.be.reverted;
+          await expect(pauseBorrowersTransferTx).to.not.revert(ethers);
         });
 
         it('emits BorrowersTransferPauseAction event when pausing by governor', async function () {
@@ -1245,7 +1247,7 @@ describe('extended pause functionality', function () {
           pauseBorrowersTransferTx = await cometExt
             .connect(pauseGuardian)
             .pauseBorrowersTransfer(true);
-          await expect(pauseBorrowersTransferTx).to.not.be.reverted;
+          await expect(pauseBorrowersTransferTx).to.not.revert(ethers);
         });
 
         it('emits BorrowersTransferPauseAction event when pausing by pause guardian', async function () {
@@ -1334,13 +1336,13 @@ describe('extended pause functionality', function () {
 
     describe('pauseCollateralTransfer', function () {
       describe('happy cases', function () {
-        let pauseCollateralTransferTx: ContractTransaction;
+        let pauseCollateralTransferTx: ContractTransactionResponse;
 
         it('allows governor to call pauseCollateralTransfer', async function () {
           pauseCollateralTransferTx = await cometExt
             .connect(governor)
             .pauseCollateralTransfer(true);
-          await expect(pauseCollateralTransferTx).to.not.be.reverted;
+          await expect(pauseCollateralTransferTx).to.not.revert(ethers);
         });
 
         it('emits CollateralTransferPauseAction event when pausing by governor', async function () {
@@ -1369,7 +1371,7 @@ describe('extended pause functionality', function () {
           pauseCollateralTransferTx = await cometExt
             .connect(pauseGuardian)
             .pauseCollateralTransfer(true);
-          await expect(pauseCollateralTransferTx).to.not.be.reverted;
+          await expect(pauseCollateralTransferTx).to.not.revert(ethers);
         });
 
         it('emits CollateralTransferPauseAction event when pausing by pause guardian', async function () {
@@ -1458,7 +1460,7 @@ describe('extended pause functionality', function () {
 
     describe('pauseCollateralAssetTransfer', function () {
       describe('happy cases', function () {
-        let pauseCollateralAssetTransferTx: ContractTransaction;
+        let pauseCollateralAssetTransferTx: ContractTransactionResponse;
 
         // The pauseCollateralAssetSupply revert cases leave the asset deactivated; unpausing transfer needs it active
         before(async function () {
@@ -1469,7 +1471,7 @@ describe('extended pause functionality', function () {
           pauseCollateralAssetTransferTx = await cometExt
             .connect(governor)
             .pauseCollateralAssetTransfer(assetIndex, true);
-          await expect(pauseCollateralAssetTransferTx).to.not.be.reverted;
+          await expect(pauseCollateralAssetTransferTx).to.not.revert(ethers);
         });
 
         it('emits CollateralAssetTransferPauseAction event when pausing by governor', async function () {
@@ -1502,7 +1504,7 @@ describe('extended pause functionality', function () {
           pauseCollateralAssetTransferTx = await cometExt
             .connect(pauseGuardian)
             .pauseCollateralAssetTransfer(assetIndex, true);
-          await expect(pauseCollateralAssetTransferTx).to.not.be.reverted;
+          await expect(pauseCollateralAssetTransferTx).to.not.revert(ethers);
         });
 
         it('emits CollateralAssetTransferPauseAction event when pausing by pause guardian', async function () {
@@ -1660,13 +1662,13 @@ describe('extended pause functionality', function () {
   describe('flag isolation', function () {
     type GlobalFlag = {
       name: string;
-      pause: (signer: SignerWithAddress, paused: boolean) => Promise<ContractTransaction>;
+      pause: (signer: SignerWithAddress, paused: boolean) => Promise<ContractTransactionResponse>;
       isPaused: () => Promise<boolean>;
     };
 
     type AssetFlag = {
       name: string;
-      pause: (ext: CometExt, signer: SignerWithAddress, index: number, paused: boolean) => Promise<ContractTransaction>;
+      pause: (ext: CometExt, signer: SignerWithAddress, index: number, paused: boolean) => Promise<ContractTransactionResponse>;
       isPaused: (c: CometHarnessInterfaceExtendedAssetList, index: number) => Promise<boolean>;
     };
 
@@ -1821,7 +1823,7 @@ describe('extended pause functionality', function () {
         alice = users[0];
         amount = 100n * 10n ** BigInt(await baseToken.decimals());
         await baseToken.allocateTo(alice.address, amount);
-        await baseToken.connect(alice).approve(comet.address, amount);
+        await baseToken.connect(alice).approve(await comet.getAddress(), amount);
       });
 
       it('allows pause guardian to pause legacy supply and base supply', async function () {
@@ -1833,7 +1835,7 @@ describe('extended pause functionality', function () {
 
       it('reverts base supply with Paused while both are on', async function () {
         await expect(
-          comet.connect(alice).supply(baseToken.address, amount)
+          comet.connect(alice).supply(await baseToken.getAddress(), amount)
         ).to.be.revertedWithCustomError(comet, 'Paused');
       });
 
@@ -1844,7 +1846,7 @@ describe('extended pause functionality', function () {
 
       it('reverts base supply with BaseSupplyPaused while only the extended flag is on', async function () {
         await expect(
-          comet.connect(alice).supply(baseToken.address, amount)
+          comet.connect(alice).supply(await baseToken.getAddress(), amount)
         ).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
       });
 
@@ -1857,7 +1859,7 @@ describe('extended pause functionality', function () {
 
       it('reverts base supply with Paused while only the legacy flag is on', async function () {
         await expect(
-          comet.connect(alice).supply(baseToken.address, amount)
+          comet.connect(alice).supply(await baseToken.getAddress(), amount)
         ).to.be.revertedWithCustomError(comet, 'Paused');
       });
 
@@ -1868,8 +1870,8 @@ describe('extended pause functionality', function () {
 
       it('allows base supply when both are off', async function () {
         await expect(
-          comet.connect(alice).supply(baseToken.address, amount)
-        ).to.changeTokenBalances(baseToken, [alice, comet], [-amount, amount]);
+          comet.connect(alice).supply(await baseToken.getAddress(), amount)
+        ).to.changeTokenBalances(ethers, baseToken, [alice, comet], [-amount, amount]);
       });
     });
 
@@ -1882,8 +1884,8 @@ describe('extended pause functionality', function () {
         alice = users[0];
         amount = 100n * 10n ** BigInt(await baseToken.decimals());
         await baseToken.allocateTo(alice.address, amount);
-        await baseToken.connect(alice).approve(comet.address, amount);
-        await comet.connect(alice).supply(baseToken.address, amount);
+        await baseToken.connect(alice).approve(await comet.getAddress(), amount);
+        await comet.connect(alice).supply(await baseToken.getAddress(), amount);
       });
 
       it('allows pause guardian to pause legacy withdraw and lenders withdraw', async function () {
@@ -1895,7 +1897,7 @@ describe('extended pause functionality', function () {
 
       it('reverts lender withdraw with Paused while both are on', async function () {
         await expect(
-          comet.connect(alice).withdraw(baseToken.address, amount)
+          comet.connect(alice).withdraw(await baseToken.getAddress(), amount)
         ).to.be.revertedWithCustomError(comet, 'Paused');
       });
 
@@ -1906,7 +1908,7 @@ describe('extended pause functionality', function () {
 
       it('reverts lender withdraw with LendersWithdrawPaused while only the extended flag is on', async function () {
         await expect(
-          comet.connect(alice).withdraw(baseToken.address, amount)
+          comet.connect(alice).withdraw(await baseToken.getAddress(), amount)
         ).to.be.revertedWithCustomError(comet, 'LendersWithdrawPaused');
       });
 
@@ -1919,7 +1921,7 @@ describe('extended pause functionality', function () {
 
       it('reverts lender withdraw with Paused while only the legacy flag is on', async function () {
         await expect(
-          comet.connect(alice).withdraw(baseToken.address, amount)
+          comet.connect(alice).withdraw(await baseToken.getAddress(), amount)
         ).to.be.revertedWithCustomError(comet, 'Paused');
       });
 
@@ -1930,8 +1932,8 @@ describe('extended pause functionality', function () {
 
       it('allows lender withdraw when both are off', async function () {
         await expect(
-          comet.connect(alice).withdraw(baseToken.address, amount)
-        ).to.changeTokenBalances(baseToken, [alice, comet], [amount, -amount]);
+          comet.connect(alice).withdraw(await baseToken.getAddress(), amount)
+        ).to.changeTokenBalances(ethers, baseToken, [alice, comet], [amount, -amount]);
       });
     });
 
@@ -1945,8 +1947,8 @@ describe('extended pause functionality', function () {
         [alice, bob] = users;
         amount = 100n * 10n ** BigInt(await baseToken.decimals());
         await baseToken.allocateTo(alice.address, amount);
-        await baseToken.connect(alice).approve(comet.address, amount);
-        await comet.connect(alice).supply(baseToken.address, amount);
+        await baseToken.connect(alice).approve(await comet.getAddress(), amount);
+        await comet.connect(alice).supply(await baseToken.getAddress(), amount);
       });
 
       it('allows pause guardian to pause legacy transfer and lenders transfer', async function () {
@@ -2021,7 +2023,7 @@ describe('extended pause functionality', function () {
     let usdc: FaucetToken;
     let weth: FaucetToken;
     let wbtc: FaucetToken;
-    let wethIndex: number;
+    let wethIndex: bigint;
     let alice: SignerWithAddress;
     let bob: SignerWithAddress;
     let charles: SignerWithAddress;
@@ -2038,34 +2040,34 @@ describe('extended pause functionality', function () {
         },
       });
       comet = protocol.cometWithExtendedAssetList;
-      cometExt = comet.attach(comet.address) as CometExt;
+      cometExt = CometExt__factory.connect(await comet.getAddress(), comet.runner);
       usdc = protocol.tokens.USDC as FaucetToken;
       weth = protocol.tokens.WETH as FaucetToken;
       wbtc = protocol.tokens.WBTC as FaucetToken;
-      wethIndex = (await comet.getAssetInfoByAddress(weth.address)).offset;
+      wethIndex = (await comet.getAssetInfoByAddress(await weth.getAddress())).offset;
       [alice, bob, charles] = protocol.users;
       pauseGuardian = protocol.pauseGuardian;
 
       // alice lends; her supply is the cash bob borrows
       await usdc.allocateTo(alice.address, 2n * LEND_AMOUNT);
-      await usdc.connect(alice).approve(comet.address, ethers.constants.MaxUint256);
-      await comet.connect(alice).supply(usdc.address, LEND_AMOUNT);
+      await usdc.connect(alice).approve(await comet.getAddress(), MaxUint256);
+      await comet.connect(alice).supply(await usdc.getAddress(), LEND_AMOUNT);
 
       // bob borrows against 1 WETH, and has USDC in his wallet to repay with
       await weth.allocateTo(bob.address, exp(2, 18));
-      await weth.connect(bob).approve(comet.address, ethers.constants.MaxUint256);
-      await comet.connect(bob).supply(weth.address, exp(1, 18));
-      await comet.connect(bob).withdraw(usdc.address, BORROW_AMOUNT);
+      await weth.connect(bob).approve(await comet.getAddress(), MaxUint256);
+      await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+      await comet.connect(bob).withdraw(await usdc.getAddress(), BORROW_AMOUNT);
       await usdc.allocateTo(bob.address, BORROW_AMOUNT);
-      await usdc.connect(bob).approve(comet.address, ethers.constants.MaxUint256);
+      await usdc.connect(bob).approve(await comet.getAddress(), MaxUint256);
 
       // charles holds both collaterals, with no borrow
       await weth.allocateTo(charles.address, exp(2, 18));
       await wbtc.allocateTo(charles.address, exp(2, 8));
-      await weth.connect(charles).approve(comet.address, ethers.constants.MaxUint256);
-      await wbtc.connect(charles).approve(comet.address, ethers.constants.MaxUint256);
-      await comet.connect(charles).supply(weth.address, exp(1, 18));
-      await comet.connect(charles).supply(wbtc.address, exp(1, 8));
+      await weth.connect(charles).approve(await comet.getAddress(), MaxUint256);
+      await wbtc.connect(charles).approve(await comet.getAddress(), MaxUint256);
+      await comet.connect(charles).supply(await weth.getAddress(), exp(1, 18));
+      await comet.connect(charles).supply(await wbtc.getAddress(), exp(1, 8));
 
       fixture = await takeSnapshot();
     });
@@ -2083,22 +2085,22 @@ describe('extended pause functionality', function () {
       });
 
       it('bob has a borrow to repay', async function () {
-        principalBefore = (await comet.userBasic(bob.address)).principal.toBigInt();
+        principalBefore = (await comet.userBasic(bob.address)).principal;
         expect(principalBefore).to.be.lessThan(0n);
       });
 
       it('repay with supply reverts with BaseSupplyPaused', async function () {
-        await expect(comet.connect(bob).supply(usdc.address, STEP_AMOUNT))
+        await expect(comet.connect(bob).supply(await usdc.getAddress(), STEP_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
       });
 
       it('repay-all with supply(MaxUint256) reverts with BaseSupplyPaused', async function () {
-        await expect(comet.connect(bob).supply(usdc.address, ethers.constants.MaxUint256))
+        await expect(comet.connect(bob).supply(await usdc.getAddress(), MaxUint256))
           .to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
       });
 
       it('repay on bob\'s behalf with supplyTo reverts with BaseSupplyPaused', async function () {
-        await expect(comet.connect(alice).supplyTo(bob.address, usdc.address, STEP_AMOUNT))
+        await expect(comet.connect(alice).supplyTo(bob.address, await usdc.getAddress(), STEP_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
       });
 
@@ -2107,14 +2109,14 @@ describe('extended pause functionality', function () {
       });
 
       it('collateral supply still works', async function () {
-        await comet.connect(bob).supply(weth.address, exp(0.5, 18));
-        expect(await comet.collateralBalanceOf(bob.address, weth.address)).to.equal(exp(1.5, 18));
+        await comet.connect(bob).supply(await weth.getAddress(), exp(0.5, 18));
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(exp(1.5, 18));
       });
 
       it('after unpausing, the repay goes through and lowers the borrow', async function () {
         await cometExt.connect(pauseGuardian).pauseBaseSupply(false);
-        const borrowBefore = (await comet.borrowBalanceOf(bob.address)).toBigInt();
-        await comet.connect(bob).supply(usdc.address, STEP_AMOUNT);
+        const borrowBefore = (await comet.borrowBalanceOf(bob.address));
+        await comet.connect(bob).supply(await usdc.getAddress(), STEP_AMOUNT);
         // one block of interest accrues between the read and the repay
         expect(await comet.borrowBalanceOf(bob.address)).to.be.closeTo(borrowBefore - STEP_AMOUNT, 1000);
       });
@@ -2127,21 +2129,21 @@ describe('extended pause functionality', function () {
       });
 
       it('alice (lender) cannot withdraw', async function () {
-        await expect(comet.connect(alice).withdraw(usdc.address, STEP_AMOUNT))
+        await expect(comet.connect(alice).withdraw(await usdc.getAddress(), STEP_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'LendersWithdrawPaused');
       });
 
       it('bob (borrower) can still borrow more', async function () {
-        const borrowBefore = (await comet.borrowBalanceOf(bob.address)).toBigInt();
-        const walletBefore = (await usdc.balanceOf(bob.address)).toBigInt();
-        await comet.connect(bob).withdraw(usdc.address, STEP_AMOUNT);
+        const borrowBefore = (await comet.borrowBalanceOf(bob.address));
+        const walletBefore = (await usdc.balanceOf(bob.address));
+        await comet.connect(bob).withdraw(await usdc.getAddress(), STEP_AMOUNT);
         expect(await usdc.balanceOf(bob.address)).to.equal(walletBefore + STEP_AMOUNT);
         expect(await comet.borrowBalanceOf(bob.address)).to.be.gte(borrowBefore + STEP_AMOUNT);
       });
 
       it('bob can still withdraw part of his collateral', async function () {
-        await comet.connect(bob).withdraw(weth.address, exp(0.1, 18));
-        expect(await comet.collateralBalanceOf(bob.address, weth.address)).to.equal(exp(0.9, 18));
+        await comet.connect(bob).withdraw(await weth.getAddress(), exp(0.1, 18));
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(exp(0.9, 18));
       });
     });
 
@@ -2152,13 +2154,13 @@ describe('extended pause functionality', function () {
       });
 
       it('bob (borrower) cannot borrow more', async function () {
-        await expect(comet.connect(bob).withdraw(usdc.address, STEP_AMOUNT))
+        await expect(comet.connect(bob).withdraw(await usdc.getAddress(), STEP_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'BorrowersWithdrawPaused');
       });
 
       it('alice (lender) can still withdraw', async function () {
-        const walletBefore = (await usdc.balanceOf(alice.address)).toBigInt();
-        await comet.connect(alice).withdraw(usdc.address, STEP_AMOUNT);
+        const walletBefore = (await usdc.balanceOf(alice.address));
+        await comet.connect(alice).withdraw(await usdc.getAddress(), STEP_AMOUNT);
         expect(await usdc.balanceOf(alice.address)).to.equal(walletBefore + STEP_AMOUNT);
       });
     });
@@ -2175,7 +2177,7 @@ describe('extended pause functionality', function () {
       });
 
       it('bob (borrower) can still transfer base, which borrows it', async function () {
-        const borrowBefore = (await comet.borrowBalanceOf(bob.address)).toBigInt();
+        const borrowBefore = (await comet.borrowBalanceOf(bob.address));
         await comet.connect(bob).transfer(charles.address, STEP_AMOUNT);
         expect(await comet.balanceOf(charles.address)).to.be.closeTo(STEP_AMOUNT, 1);
         expect(await comet.borrowBalanceOf(bob.address)).to.be.gte(borrowBefore + STEP_AMOUNT);
@@ -2208,28 +2210,28 @@ describe('extended pause functionality', function () {
       });
 
       it('WETH supply, withdraw and transfer revert with the per-asset errors', async function () {
-        await expect(comet.connect(charles).supply(weth.address, exp(0.1, 18)))
+        await expect(comet.connect(charles).supply(await weth.getAddress(), exp(0.1, 18)))
           .to.be.revertedWithCustomError(comet, 'CollateralAssetSupplyPaused').withArgs(wethIndex);
-        await expect(comet.connect(charles).withdraw(weth.address, exp(0.1, 18)))
+        await expect(comet.connect(charles).withdraw(await weth.getAddress(), exp(0.1, 18)))
           .to.be.revertedWithCustomError(comet, 'CollateralAssetWithdrawPaused').withArgs(wethIndex);
-        await expect(comet.connect(charles).transferAsset(alice.address, weth.address, exp(0.1, 18)))
+        await expect(comet.connect(charles).transferAsset(alice.address, await weth.getAddress(), exp(0.1, 18)))
           .to.be.revertedWithCustomError(comet, 'CollateralAssetTransferPaused').withArgs(wethIndex);
       });
 
       it('WBTC supply still works', async function () {
-        await comet.connect(charles).supply(wbtc.address, exp(0.5, 8));
-        expect(await comet.collateralBalanceOf(charles.address, wbtc.address)).to.equal(exp(1.5, 8));
+        await comet.connect(charles).supply(await wbtc.getAddress(), exp(0.5, 8));
+        expect(await comet.collateralBalanceOf(charles.address, await wbtc.getAddress())).to.equal(exp(1.5, 8));
       });
 
       it('WBTC withdraw still works', async function () {
-        await comet.connect(charles).withdraw(wbtc.address, exp(0.5, 8));
-        expect(await comet.collateralBalanceOf(charles.address, wbtc.address)).to.equal(exp(1, 8));
+        await comet.connect(charles).withdraw(await wbtc.getAddress(), exp(0.5, 8));
+        expect(await comet.collateralBalanceOf(charles.address, await wbtc.getAddress())).to.equal(exp(1, 8));
       });
 
       it('WBTC transfer still works', async function () {
-        await comet.connect(charles).transferAsset(alice.address, wbtc.address, exp(0.5, 8));
-        expect(await comet.collateralBalanceOf(alice.address, wbtc.address)).to.equal(exp(0.5, 8));
-        expect(await comet.collateralBalanceOf(charles.address, wbtc.address)).to.equal(exp(0.5, 8));
+        await comet.connect(charles).transferAsset(alice.address, await wbtc.getAddress(), exp(0.5, 8));
+        expect(await comet.collateralBalanceOf(alice.address, await wbtc.getAddress())).to.equal(exp(0.5, 8));
+        expect(await comet.collateralBalanceOf(charles.address, await wbtc.getAddress())).to.equal(exp(0.5, 8));
       });
     });
   });

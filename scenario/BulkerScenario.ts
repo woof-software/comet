@@ -1,9 +1,12 @@
-import { CometContext, scenario } from './context/CometContext';
-import { constants, utils } from 'ethers';
+import type { CometContext } from './context/CometContext';
+import { scenario } from './context/CometContext';
+import { AbiCoder, MaxUint256, ZeroAddress } from 'ethers';
 import { expect } from 'chai';
 import { expectBase, isRewardSupported, isBulkerSupported, getBulkerCollateralIndex, getExpectedBaseBalance, matchesDeployment } from './utils';
 import { exp } from '../test/helpers';
 import { getBulkerCollateralAmount, getConfigForScenario } from './utils/scenarioHelper';
+
+const abiCoder = AbiCoder.defaultAbiCoder();
 
 async function hasNativeAsCollateral(ctx: CometContext): Promise<boolean> {
   const comet = await ctx.getComet();
@@ -57,13 +60,12 @@ scenario(
     const wrappedNativeToken = await bulker.wrappedNativeToken();
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
     const config = getConfigForScenario(context, collateralIndex);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
     const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
     const toTransferBase = BigInt(config.bulkerBorrowAsset) * baseScale;
@@ -71,8 +73,8 @@ scenario(
     const toWithdrawWron = exp(0.005, 18);
 
     // Approvals
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
@@ -85,11 +87,11 @@ scenario(
     // 3. Transfers 500 base to Betty
     // 4. Supplies 0.01 RON
     // 5. Withdraws 0.005 RON
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyWron]);
-    const withdrawEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawWron]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyWron]);
+    const withdrawEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawWron]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -111,14 +113,14 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyWron });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     if (await hasNativeAsCollateral(context)) expect(await comet.collateralBalanceOf(albert.address, wrappedNativeToken)).to.be.equal(toSupplyWron - toWithdrawWron);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase - toWithdrawWron);
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase - toWithdrawWron);
 
     return txn; // return txn to measure gas
   }
@@ -137,13 +139,12 @@ scenario(
     const wrappedNativeToken = await bulker.wrappedNativeToken();
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
     const config = getConfigForScenario(context, collateralIndex);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
     const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
     const toTransferBase = BigInt(config.bulkerBorrowAsset) * baseScale;
@@ -151,8 +152,8 @@ scenario(
     const toWithdrawEth = exp(0.005, 18);
 
     // Approvals
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
@@ -165,11 +166,11 @@ scenario(
     // 3. Transfers 500 base to Betty
     // 4. Supplies 0.01 ETH
     // 5. Withdraws 0.005 ETH
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyEth]);
-    const withdrawEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawEth]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyEth]);
+    const withdrawEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawEth]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -191,14 +192,14 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyEth });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     if (await hasNativeAsCollateral(context)) expect(await comet.collateralBalanceOf(albert.address, wrappedNativeToken)).to.be.equal(toSupplyEth - toWithdrawEth);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase);
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase);
 
     return txn; // return txn to measure gas
   }
@@ -218,13 +219,12 @@ scenario(
     const { albert, betty } = actors;
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
     const config = getConfigForScenario(context, collateralIndex);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
     const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
     const toTransferBase = BigInt(config.bulkerBorrowAsset) * baseScale;
@@ -232,8 +232,8 @@ scenario(
     const toWithdrawEth = exp(0.005, 18);
 
     // Approvals
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
@@ -246,11 +246,11 @@ scenario(
     // 3. Transfers 500 base to Betty
     // 4. Supplies 0.01 ETH
     // 5. Withdraws 0.005 ETH
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyNativeTokenCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyEth]);
-    const withdrawNativeTokenCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawEth]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyNativeTokenCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyEth]);
+    const withdrawNativeTokenCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawEth]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -268,13 +268,13 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyEth });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase - (toSupplyEth - toWithdrawEth));
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase - (toSupplyEth - toWithdrawEth));
 
     return txn; // return txn to measure gas
   }
@@ -292,14 +292,13 @@ scenario(
     const wrappedNativeToken = await bulker.wrappedNativeToken();
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
     const config = getConfigForScenario(context, collateralIndex);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
-    const [rewardTokenAddress] = await rewards.rewardConfig(comet.address);
+    const [rewardTokenAddress] = await rewards.rewardConfig(await comet.getAddress());
     const toSupplyBase = BigInt(config.bulkerBase) * baseScale;
     const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
@@ -308,21 +307,21 @@ scenario(
     const toWithdrawEth = exp(0.005, 18);
 
     // Approvals
-    await baseAsset.approve(albert, comet.address);
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await baseAsset.approve(albert, await comet.getAddress());
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Accrue some rewards to Albert, then transfer away Albert's supplied base
     await albert.safeSupplyAsset({ asset: baseAssetAddress, amount: toSupplyBase });
     await world.increaseTime(86400); // fast forward a day
-    await albert.transferAsset({ dst: constants.AddressZero, asset: baseAssetAddress, amount: constants.MaxUint256 }); // transfer all base away
+    await albert.transferAsset({ dst: ZeroAddress, asset: baseAssetAddress, amount: MaxUint256 }); // transfer all base away
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(0n);
     expect(await comet.balanceOf(albert.address)).to.be.equal(0n);
     const startingRewardBalance = await albert.getErc20Balance(rewardTokenAddress);
-    const rewardOwed = ((await rewards.callStatic.getRewardOwed(comet.address, albert.address)).owed).toBigInt();
+    const rewardOwed = (await rewards.getRewardOwed.staticCall(await comet.getAddress(), albert.address)).owed;
     const expectedFinalRewardBalance = collateralAssetAddress === rewardTokenAddress ?
       startingRewardBalance + rewardOwed - toSupplyCollateral :
       startingRewardBalance + rewardOwed;
@@ -334,12 +333,12 @@ scenario(
     // 4. Supplies 0.01 ETH
     // 5. Withdraws 0.005 ETH
     // 6. Claim rewards
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyEth]);
-    const withdrawEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawEth]);
-    const claimRewardCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'bool'], [comet.address, rewards.address, albert.address, true]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyEth]);
+    const withdrawEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawEth]);
+    const claimRewardCalldata = abiCoder.encode(['address', 'address', 'address', 'bool'], [await comet.getAddress(), await rewards.getAddress(), albert.address, true]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -363,15 +362,15 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyEth });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
     if (await hasNativeAsCollateral(context)) expect(await comet.collateralBalanceOf(albert.address, wrappedNativeToken)).to.be.equal(toSupplyEth - toWithdrawEth);
     expect(await albert.getErc20Balance(rewardTokenAddress)).to.be.equal(expectedFinalRewardBalance);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase);
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase);
 
     return txn; // return txn to measure gas
   }
@@ -390,14 +389,13 @@ scenario(
     const wrappedNativeToken = await bulker.wrappedNativeToken();
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
     const config = getConfigForScenario(context, collateralIndex);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
-    const [rewardTokenAddress] = await rewards.rewardConfig(comet.address);
+    const [rewardTokenAddress] = await rewards.rewardConfig(await comet.getAddress());
     const toSupplyBase = BigInt(config.bulkerBase) * baseScale;
     const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
@@ -406,21 +404,21 @@ scenario(
     const toWithdrawEth = exp(0.005, 18);
 
     // Approvals
-    await baseAsset.approve(albert, comet.address);
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await baseAsset.approve(albert, await comet.getAddress());
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Accrue some rewards to Albert, then transfer away Albert's supplied base
     await albert.safeSupplyAsset({ asset: baseAssetAddress, amount: toSupplyBase });
     await world.increaseTime(86400); // fast forward a day
-    await albert.transferAsset({ dst: constants.AddressZero, asset: baseAssetAddress, amount: constants.MaxUint256 }); // transfer all base away
+    await albert.transferAsset({ dst: ZeroAddress, asset: baseAssetAddress, amount: MaxUint256 }); // transfer all base away
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(0n);
     expect(await comet.balanceOf(albert.address)).to.be.equal(0n);
     const startingRewardBalance = await albert.getErc20Balance(rewardTokenAddress);
-    const rewardOwed = ((await rewards.callStatic.getRewardOwed(comet.address, albert.address)).owed).toBigInt();
+    const rewardOwed = (await rewards.getRewardOwed.staticCall(await comet.getAddress(), albert.address)).owed;
     const expectedFinalRewardBalance = collateralAssetAddress === rewardTokenAddress ?
       startingRewardBalance + rewardOwed - toSupplyCollateral :
       startingRewardBalance + rewardOwed;
@@ -432,12 +430,12 @@ scenario(
     // 4. Supplies 0.01 ETH
     // 5. Withdraws 0.005 ETH
     // 6. Claim rewards
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyEth]);
-    const withdrawEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawEth]);
-    const claimRewardCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'bool'], [comet.address, rewards.address, albert.address, true]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyEth]);
+    const withdrawEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawEth]);
+    const claimRewardCalldata = abiCoder.encode(['address', 'address', 'address', 'bool'], [await comet.getAddress(), await rewards.getAddress(), albert.address, true]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -461,15 +459,15 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyEth });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
     if (await hasNativeAsCollateral(context)) expect(await comet.collateralBalanceOf(albert.address, wrappedNativeToken)).to.be.equal(toSupplyEth - toWithdrawEth);
     expect(await albert.getErc20Balance(rewardTokenAddress)).to.be.equal(expectedFinalRewardBalance);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase);
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase);
 
     return txn; // return txn to measure gas
   }
@@ -488,14 +486,13 @@ scenario(
     const wrappedNativeToken = await bulker.wrappedNativeToken();
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
     const config = getConfigForScenario(context, collateralIndex);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
-    const [rewardTokenAddress] = await rewards.rewardConfig(comet.address);
+    const [rewardTokenAddress] = await rewards.rewardConfig(await comet.getAddress());
     const toSupplyBase = BigInt(config.bulkerBase) * baseScale;
     const toSupplyCollateral = BigInt(getBulkerCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = BigInt(config.bulkerBorrowBase) * baseScale;
@@ -504,21 +501,21 @@ scenario(
     const toWithdrawEth = exp(0.005, 18);
 
     // Approvals
-    await baseAsset.approve(albert, comet.address);
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await baseAsset.approve(albert, await comet.getAddress());
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Accrue some rewards to Albert, then transfer away Albert's supplied base
     await albert.safeSupplyAsset({ asset: baseAssetAddress, amount: toSupplyBase });
     await world.increaseTime(86400); // fast forward a day
-    await albert.transferAsset({ dst: constants.AddressZero, asset: baseAssetAddress, amount: constants.MaxUint256 }); // transfer all base away
+    await albert.transferAsset({ dst: ZeroAddress, asset: baseAssetAddress, amount: MaxUint256 }); // transfer all base away
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(0n);
     expect(await comet.balanceOf(albert.address)).to.be.equal(0n);
     const startingRewardBalance = await albert.getErc20Balance(rewardTokenAddress);
-    const rewardOwed = ((await rewards.callStatic.getRewardOwed(comet.address, albert.address)).owed).toBigInt();
+    const rewardOwed = (await rewards.getRewardOwed.staticCall(await comet.getAddress(), albert.address)).owed;
     const expectedFinalRewardBalance = collateralAssetAddress === rewardTokenAddress ?
       startingRewardBalance + rewardOwed - toSupplyCollateral :
       startingRewardBalance + rewardOwed;
@@ -530,12 +527,12 @@ scenario(
     // 4. Supplies 0.01 ETH
     // 5. Withdraws 0.005 ETH
     // 6. Claim rewards
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyEth]);
-    const withdrawEthCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawEth]);
-    const claimRewardCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'bool'], [comet.address, rewards.address, albert.address, true]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyEth]);
+    const withdrawEthCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawEth]);
+    const claimRewardCalldata = abiCoder.encode(['address', 'address', 'address', 'bool'], [await comet.getAddress(), await rewards.getAddress(), albert.address, true]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -559,15 +556,15 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyEth });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
     if (await hasNativeAsCollateral(context)) expect(await comet.collateralBalanceOf(albert.address, wrappedNativeToken)).to.be.equal(toSupplyEth - toWithdrawEth);
     expect(await albert.getErc20Balance(rewardTokenAddress)).to.be.equal(expectedFinalRewardBalance);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase);
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase);
 
     return txn; // return txn to measure gas
   }
@@ -588,13 +585,12 @@ scenario(
     const { albert, betty } = actors;
     const baseAssetAddress = await comet.baseToken();
     const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const baseScale = (await comet.baseScale()).toBigInt();
+    const baseScale = await comet.baseScale();
     // the first asset that is neither the native token nor delisted
     const collateralIndex = await getBulkerCollateralIndex(context);
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
+    const { asset: collateralAssetAddress, scale: collateralScale } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
-    const collateralScale = scaleBN.toBigInt();
-    const [rewardTokenAddress] = await rewards.rewardConfig(comet.address);
+    const [rewardTokenAddress] = await rewards.rewardConfig(await comet.getAddress());
     const toSupplyBase = BigInt(getConfigForScenario(context).bulkerBase1) * baseScale;
     const toSupplyCollateral = BigInt(getBulkerWethCollateralAmount(context, collateralIndex)) * collateralScale;
     const toBorrowBase = 5n * baseScale;
@@ -603,21 +599,21 @@ scenario(
     const toWithdrawEth = exp(0.005, 18);
 
     // Approvals
-    await baseAsset.approve(albert, comet.address);
-    await collateralAsset.approve(albert, comet.address);
-    await albert.allow(bulker.address, true);
+    await baseAsset.approve(albert, await comet.getAddress());
+    await collateralAsset.approve(albert, await comet.getAddress());
+    await albert.allow(await bulker.getAddress(), true);
 
     // Accrue some rewards to Albert, then transfer away Albert's supplied base
     await albert.safeSupplyAsset({ asset: baseAssetAddress, amount: toSupplyBase });
     await world.increaseTime(86400); // fast forward a day
-    await albert.transferAsset({ dst: constants.AddressZero, asset: baseAssetAddress, amount: constants.MaxUint256 }); // transfer all base away
+    await albert.transferAsset({ dst: ZeroAddress, asset: baseAssetAddress, amount: MaxUint256 }); // transfer all base away
 
     // Initial expectations
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(0n);
     expect(await comet.balanceOf(albert.address)).to.be.equal(0n);
     const startingRewardBalance = await albert.getErc20Balance(rewardTokenAddress);
-    const rewardOwed = ((await rewards.callStatic.getRewardOwed(comet.address, albert.address)).owed).toBigInt();
+    const rewardOwed = (await rewards.getRewardOwed.staticCall(await comet.getAddress(), albert.address)).owed;
     const expectedFinalRewardBalance = collateralAssetAddress === rewardTokenAddress ?
       startingRewardBalance + rewardOwed - toSupplyCollateral :
       startingRewardBalance + rewardOwed;
@@ -629,12 +625,12 @@ scenario(
     // 4. Supplies 0.01 ETH
     // 5. Withdraws 0.005 ETH
     // 6. Claim rewards
-    const supplyAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, collateralAsset.address, toSupplyCollateral]);
-    const withdrawAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, albert.address, baseAsset.address, toBorrowBase]);
-    const transferAssetCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'uint'], [comet.address, betty.address, baseAsset.address, toTransferBase]);
-    const supplyNativeTokenCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toSupplyEth]);
-    const withdrawNativeTokenCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'uint'], [comet.address, albert.address, toWithdrawEth]);
-    const claimRewardCalldata = utils.defaultAbiCoder.encode(['address', 'address', 'address', 'bool'], [comet.address, rewards.address, albert.address, true]);
+    const supplyAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, collateralAsset.address, toSupplyCollateral]);
+    const withdrawAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), albert.address, baseAsset.address, toBorrowBase]);
+    const transferAssetCalldata = abiCoder.encode(['address', 'address', 'address', 'uint'], [await comet.getAddress(), betty.address, baseAsset.address, toTransferBase]);
+    const supplyNativeTokenCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toSupplyEth]);
+    const withdrawNativeTokenCalldata = abiCoder.encode(['address', 'address', 'uint'], [await comet.getAddress(), albert.address, toWithdrawEth]);
+    const claimRewardCalldata = abiCoder.encode(['address', 'address', 'address', 'bool'], [await comet.getAddress(), await rewards.getAddress(), albert.address, true]);
     const calldata = [
       supplyAssetCalldata,
       withdrawAssetCalldata,
@@ -654,15 +650,15 @@ scenario(
     const txn = await albert.invoke({ actions, calldata }, { value: toSupplyEth });
 
     // Final expectations
-    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
-    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const baseIndexScale = await comet.baseIndexScale();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex;
     const baseTransferred = getExpectedBaseBalance(toTransferBase, baseIndexScale, baseSupplyIndex);
     expect(await comet.collateralBalanceOf(albert.address, collateralAsset.address)).to.be.equal(toSupplyCollateral);
     expect(await baseAsset.balanceOf(albert.address)).to.be.equal(toBorrowBase);
     expect(await albert.getErc20Balance(rewardTokenAddress)).to.be.equal(expectedFinalRewardBalance);
-    expectBase((await comet.balanceOf(betty.address)).toBigInt(), baseTransferred);
+    expectBase(await comet.balanceOf(betty.address), baseTransferred);
     // NOTE: differs from the equivalent scenario for non-ETH markets
-    expectBase((await comet.borrowBalanceOf(albert.address)).toBigInt(), toBorrowBase + toTransferBase - (toSupplyEth - toWithdrawEth));
+    expectBase(await comet.borrowBalanceOf(albert.address), toBorrowBase + toTransferBase - (toSupplyEth - toWithdrawEth));
 
     return txn; // return txn to measure gas
   }

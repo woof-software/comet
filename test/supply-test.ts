@@ -1,10 +1,16 @@
-import { ethers, event, expect, exp, makeProtocol, portfolio, wait, fastForward, ReentryAttack, defaultAssets, ZERO_ADDRESS, takeSnapshot, SnapshotRestorer, UserCollateral, MAX_ASSETS, presentValueSupply } from './helpers';
-import { EvilToken, EvilToken__factory, NonStandardFaucetFeeToken__factory, NonStandardFaucetFeeToken, FaucetToken, CometHarnessInterfaceExtendedAssetList } from '../build/types';
-import { BigNumber, ContractTransaction } from 'ethers';
-import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
-import { TotalsCollateralStruct } from 'build/types/CometHarnessInterfaceExtendedAssetList';
+import { MaxUint256, parseUnits, ZeroAddress } from 'ethers';
 
-// Note: isolated supply functionality, withdraw and repay are tested in separate testsets
+import { EvilToken__factory, NonStandardFaucetFeeToken__factory } from '../build/types';
+import type { EvilToken, NonStandardFaucetFeeToken, CometHarnessInterfaceExtendedAssetList, FaucetToken } from '../build/types';
+import { ethers, event, expect, exp, makeProtocol, portfolio, ReentryAttack, setTotalsBasic, wait, fastForward, defaultAssets, MAX_ASSETS, presentValueSupply, takeSnapshot, gasLimit } from './helpers';
+import type { SignerWithAddress, SnapshotRestorer, UserCollateral } from './helpers';
+import type { ContractTransactionResponse } from 'ethers';
+type TotalsCollateralStruct = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['totalsCollateral']>>;
+
+function abs(value: bigint): bigint {
+  return value < 0n ? -value : value;
+}
+
 describe('supply', function () {
   // Constants
   const baseTokenDecimals = 6;
@@ -32,14 +38,14 @@ describe('supply', function () {
   // Constants
   const collateralTokenSupplyAmount = BigInt(8e8);
   // Storage
-  let deactivatedCollateralIndex: number;
+  let deactivatedCollateralIndex: bigint;
   let totalsCollateralBefore: TotalsCollateralStruct;
   let bobUserCollateralBefore: UserCollateral;
   let aliceUserCollateralBefore: UserCollateral;
   // Tokens
   let collateralToken: FaucetToken;
-  let deactivateCollateralTx: ContractTransaction;
-  let activateCollateralTx: ContractTransaction;
+  let deactivateCollateralTx: ContractTransactionResponse;
+  let activateCollateralTx: ContractTransactionResponse;
 
   let snapshot: SnapshotRestorer;
 
@@ -57,7 +63,7 @@ describe('supply', function () {
     comet = protocol.cometWithExtendedAssetList;
     baseToken = protocol.tokens[protocol.base];
     collaterals = Object.fromEntries(
-      Object.entries(protocol.tokens).filter(([_symbol, token]) => token.address !== baseToken.address)
+      Object.entries(protocol.tokens).filter(([symbol]) => symbol !== protocol.base)
     );
     pauseGuardian = protocol.pauseGuardian;
     unsupportedToken = protocol.unsupportedToken;
@@ -88,11 +94,11 @@ describe('supply', function () {
 
     collateralToken = collaterals['COMP'] as FaucetToken;
 
-    const collateralAssetInfo = await comet.getAssetInfoByAddress(collateralToken.address);
+    const collateralAssetInfo = await comet.getAssetInfoByAddress(await collateralToken.getAddress());
     deactivatedCollateralIndex = collateralAssetInfo.offset;
-    totalsCollateralBefore = await comet.totalsCollateral(collateralToken.address);
-    bobUserCollateralBefore = await comet.userCollateral(bob.address, collateralToken.address);
-    aliceUserCollateralBefore = await comet.userCollateral(alice.address, collateralToken.address);
+    totalsCollateralBefore = await comet.totalsCollateral(await collateralToken.getAddress());
+    bobUserCollateralBefore = await comet.userCollateral(bob.address, await collateralToken.getAddress());
+    aliceUserCollateralBefore = await comet.userCollateral(alice.address, await collateralToken.getAddress());
 
     snapshot = await takeSnapshot();
   });
@@ -108,7 +114,7 @@ describe('supply', function () {
       });
 
       it('the comet holds only the seed reserves', async () => {
-        expect(await baseToken.balanceOf(comet.address)).to.equal(SEED_RESERVES);
+        expect(await baseToken.balanceOf(await comet.getAddress())).to.equal(SEED_RESERVES);
         expect(await comet.getReserves()).to.equal(SEED_RESERVES);
       });
 
@@ -120,7 +126,7 @@ describe('supply', function () {
 
       it('no collateral tokens on the comet', async () => {
         for (const collateral of Object.values(collaterals)) {
-          expect(await collateral.balanceOf(comet.address)).to.equal(0);
+          expect(await collateral.balanceOf(await comet.getAddress())).to.equal(0);
         }
       });
 
@@ -150,8 +156,8 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pause(true, false, false, false, false);
         expect(await comet.isSupplyPaused()).to.be.true;
 
-        await baseToken.connect(alice).approve(comet.address, 1);
-        await expect(comet.connect(alice).supply(baseToken.address, 1)).to.be.revertedWithCustomError(comet, 'Paused');
+        await baseToken.connect(alice).approve(await comet.getAddress(), 1);
+        await expect(comet.connect(alice).supply(await baseToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'Paused');
         await comet.connect(pauseGuardian).pause(false, false, false, false, false);
       });
 
@@ -159,31 +165,31 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pauseBaseSupply(true);
         expect(await comet.isBaseSupplyPaused()).to.be.true;
 
-        await expect(comet.connect(alice).supply(baseToken.address, 1)).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
+        await expect(comet.connect(alice).supply(await baseToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
         await comet.connect(pauseGuardian).pauseBaseSupply(false);
       });
 
       it('reverts for not enough base asset balance', async () => {
         const balanceBefore = await baseToken.balanceOf(alice.address);
 
-        await baseToken.connect(alice).approve(comet.address, balanceBefore.add(1));
-        await expect(comet.connect(alice).supply(baseToken.address, balanceBefore.add(1))).to.be.reverted;
-        await baseToken.connect(alice).approve(comet.address, 0);
+        await baseToken.connect(alice).approve(await comet.getAddress(), (balanceBefore + 1n));
+        await expect(comet.connect(alice).supply(await baseToken.getAddress(), (balanceBefore + 1n))).to.revert(ethers);
+        await baseToken.connect(alice).approve(await comet.getAddress(), 0);
       });
 
       it('reverts if the asset is neither collateral nor base', async () => {
         await unsupportedToken.allocateTo(alice.address, exp(1, 18));
 
-        await unsupportedToken.connect(alice).approve(comet.address, exp(1, 18));
-        await expect(comet.connect(alice).supply(unsupportedToken.address, 1)).to.be.revertedWithCustomError(comet, 'BadAsset');
+        await unsupportedToken.connect(alice).approve(await comet.getAddress(), exp(1, 18));
+        await expect(comet.connect(alice).supply(await unsupportedToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'BadAsset');
       });
     });
 
     describe('supply base asset into empty pool', function () {
       const BASE_AMOUNT: bigint = exp(5e9, baseTokenDecimals);
-      let aliceBalanceBefore: BigNumber;
-      let aliceBalanceAfter: BigNumber;
-      let supplyTx: ContractTransaction;
+      let aliceBalanceBefore: bigint;
+      let aliceBalanceAfter: bigint;
+      let supplyTx: ContractTransactionResponse;
 
       it('wait and accrue state', async () => {
         // wait with empty comet for a while
@@ -199,13 +205,13 @@ describe('supply', function () {
       it('supply base asset into empty pool is successful', async () => {
         aliceBalanceBefore = await baseToken.balanceOf(alice.address);
 
-        await baseToken.connect(alice).approve(comet.address, BASE_AMOUNT);
-        supplyTx = await comet.connect(alice).supply(baseToken.address, BASE_AMOUNT);
-        await expect(supplyTx).to.not.be.reverted;
+        await baseToken.connect(alice).approve(await comet.getAddress(), BASE_AMOUNT);
+        supplyTx = await comet.connect(alice).supply(await baseToken.getAddress(), BASE_AMOUNT);
+        await expect(supplyTx).to.not.revert(ethers);
 
         aliceBalanceAfter = await baseToken.balanceOf(alice.address);
       });
-      
+
       it('emits Supply event when supplies base asset into empty pool', async () => {
         await expect(supplyTx)
           .emit(comet, 'Supply')
@@ -217,15 +223,15 @@ describe('supply', function () {
 
         await expect(supplyTx)
           .emit(comet, 'Transfer')
-          .withArgs(ZERO_ADDRESS, alice.address, principalFromBase);
+          .withArgs(ZeroAddress, alice.address, principalFromBase);
       });
 
       it('should supply the exact balance as passed as a parameter', async () => {
-        expect(aliceBalanceBefore.sub(aliceBalanceAfter)).to.equal(BASE_AMOUNT);
+        expect((aliceBalanceBefore - aliceBalanceAfter)).to.equal(BASE_AMOUNT);
       });
 
       it("comet's token balance is increased", async () => {
-        expect(await baseToken.balanceOf(comet.address)).to.equal(SEED_RESERVES + BASE_AMOUNT);
+        expect(await baseToken.balanceOf(await comet.getAddress())).to.equal(SEED_RESERVES + BASE_AMOUNT);
       });
 
       it("user's stored principal is increased", async () => {
@@ -259,25 +265,25 @@ describe('supply', function () {
 
     describe('supply base asset: happy path', function () {
       const SUPPLIED_AMOUNT_ALICE: bigint = exp(2e9, baseTokenDecimals);
-      let aliceBalanceBefore: BigNumber;
-      let cometBalanceBefore: BigNumber;
-      let aliceDisplayBalanceBefore: BigNumber;
-      let alicePrincipalBefore: BigNumber;
-      let cometSupplyIndexBefore: BigNumber;
-      let cometSupplyRateBefore: BigNumber;
-      let cometUpdatedTimeBefore: number;
+      let aliceBalanceBefore: bigint;
+      let cometBalanceBefore: bigint;
+      let aliceDisplayBalanceBefore: bigint;
+      let alicePrincipalBefore: bigint;
+      let cometSupplyIndexBefore: bigint;
+      let cometSupplyRateBefore: bigint;
+      let cometUpdatedTimeBefore: bigint;
 
       const SUPPLIED_AMOUNT_BOB: bigint = exp(1e9, baseTokenDecimals);
-      let bobBalanceBefore: BigNumber;
+      let bobBalanceBefore: bigint;
 
       // one deposit per user; the event and accrual steps all check that same tx
-      let lastAccrualBeforeDeposit: number;
+      let lastAccrualBeforeDeposit: bigint;
       let depositStateBefore: Awaited<ReturnType<typeof getSupplyStateBefore>>;
-      let depositTx: ContractTransaction;
+      let depositTx: ContractTransactionResponse;
 
       before(async function () {
         aliceBalanceBefore = await baseToken.balanceOf(alice.address);
-        cometBalanceBefore = await baseToken.balanceOf(comet.address);
+        cometBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
         aliceDisplayBalanceBefore = await comet.balanceOf(alice.address);
         alicePrincipalBefore = (await comet.userBasic(alice.address)).principal;
         cometSupplyIndexBefore = (await comet.totalsBasic()).baseSupplyIndex;
@@ -295,7 +301,7 @@ describe('supply', function () {
         expect(await comet.getUtilization()).to.equal(0);
 
         // the seed reserves keep lenders' value below the balance, so the cut-off is not reached
-        expect(presentValueSupply(baseSupplyIndex, totalSupplyBase)).to.be.lessThan(await baseToken.balanceOf(comet.address));
+        expect(presentValueSupply(baseSupplyIndex, totalSupplyBase)).to.be.lessThan(await baseToken.balanceOf(await comet.getAddress()));
       });
 
       it('initial state: supply rate = base rate (no borrows, lenders are paid from the reserves)', async () => {
@@ -309,10 +315,10 @@ describe('supply', function () {
       });
 
       it('alice makes a 2nd deposit', async () => {
-        await baseToken.connect(alice).approve(comet.address, SUPPLIED_AMOUNT_ALICE);
+        await baseToken.connect(alice).approve(await comet.getAddress(), SUPPLIED_AMOUNT_ALICE);
         lastAccrualBeforeDeposit = (await comet.totalsBasic()).lastAccrualTime;
         depositStateBefore = await getSupplyStateBefore(comet, alice.address);
-        depositTx = await comet.connect(alice).supply(baseToken.address, SUPPLIED_AMOUNT_ALICE);
+        depositTx = await comet.connect(alice).supply(await baseToken.getAddress(), SUPPLIED_AMOUNT_ALICE);
       });
 
       it('2nd deposit from alice: emits Supply event for existing supply', async () => {
@@ -324,11 +330,11 @@ describe('supply', function () {
       it('2nd deposit from alice: emits Transfer event for existing supply', async () => {
         await expect(depositTx)
           .to.emit(comet, 'Transfer')
-          .withArgs(ZERO_ADDRESS, alice.address, await getSupplyTransferAmount(depositStateBefore, SUPPLIED_AMOUNT_ALICE, depositTx));
+          .withArgs(ZeroAddress, alice.address, await getSupplyTransferAmount(depositStateBefore, SUPPLIED_AMOUNT_ALICE, depositTx));
       });
 
       it('2nd deposit from alice: accrues the state', async () => {
-        const depositTime = (await ethers.provider.getBlock((await depositTx.wait()).blockNumber)).timestamp;
+        const depositTime = BigInt((await ethers.provider.getBlock((await depositTx.wait()).blockNumber)).timestamp);
         expect((await comet.totalsBasic()).lastAccrualTime).to.be.greaterThan(lastAccrualBeforeDeposit);
         expect((await comet.totalsBasic()).lastAccrualTime).to.equal(depositTime);
       });
@@ -336,51 +342,51 @@ describe('supply', function () {
       it('supplies from alice the exact balance as in parameter', async () => {
         const aliceBalanceAfter = await baseToken.balanceOf(alice.address);
 
-        expect(aliceBalanceBefore.sub(aliceBalanceAfter)).to.equal(SUPPLIED_AMOUNT_ALICE);
+        expect((aliceBalanceBefore - aliceBalanceAfter)).to.equal(SUPPLIED_AMOUNT_ALICE);
       });
 
       it('Comet token balance grows', async () => {
-        const cometBalanceAfter = await baseToken.balanceOf(comet.address);
+        const cometBalanceAfter = await baseToken.balanceOf(await comet.getAddress());
 
-        expect(cometBalanceAfter.sub(cometBalanceBefore)).to.equal(SUPPLIED_AMOUNT_ALICE);
+        expect((cometBalanceAfter - cometBalanceBefore)).to.equal(SUPPLIED_AMOUNT_ALICE);
       });
 
       it("alice's principal grows", async () => {
-        const curTime = (await ethers.provider.getBlock('latest')).timestamp;
+        const curTime = BigInt((await ethers.provider.getBlock('latest')).timestamp);
         const timeElapsed = curTime - cometUpdatedTimeBefore;
-        const accruedIndex = cometSupplyIndexBefore.add(cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timeElapsed).div(exp(1, 18)));
+        const accruedIndex = (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * timeElapsed) / exp(1, 18)));
 
         // health check that the current index is re-calculated correctly, and that it really moved
         const index = (await comet.totalsBasic()).baseSupplyIndex;
         expect(index).to.be.greaterThan(cometSupplyIndexBefore);
         expect(index).to.equal(accruedIndex);
 
-        const oldBalance = alicePrincipalBefore.mul(accruedIndex).div(1e15);
-        const newPrincipal = oldBalance.add(SUPPLIED_AMOUNT_ALICE).mul(1e15).div(accruedIndex);
+        const oldBalance = ((alicePrincipalBefore * accruedIndex) / 1000000000000000n);
+        const newPrincipal = (((oldBalance + SUPPLIED_AMOUNT_ALICE) * 1000000000000000n) / accruedIndex);
 
         expect((await comet.userBasic(alice.address)).principal).to.be.greaterThan(alicePrincipalBefore);
         expect((await comet.userBasic(alice.address)).principal).to.equal(newPrincipal);
       });
 
       it("alice's displayed balance grows", async () => {
-        const curTime = (await ethers.provider.getBlock('latest')).timestamp;
+        const curTime = BigInt((await ethers.provider.getBlock('latest')).timestamp);
         const timeElapsed = curTime - cometUpdatedTimeBefore;
-        const accruedIndex = cometSupplyIndexBefore.add(cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timeElapsed).div(exp(1, 18)));
+        const accruedIndex = (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * timeElapsed) / exp(1, 18)));
 
         // health check that the current index is re-calculated correctly, and that it really moved
         const index = (await comet.totalsBasic()).baseSupplyIndex;
         expect(index).to.be.greaterThan(cometSupplyIndexBefore);
         expect(index).to.equal(accruedIndex);
 
-        const oldBalance = alicePrincipalBefore.mul(cometSupplyIndexBefore).div(exp(1, 15));
-        const newBalanceNaive = oldBalance.add(SUPPLIED_AMOUNT_ALICE);
+        const oldBalance = ((alicePrincipalBefore * cometSupplyIndexBefore) / exp(1, 15));
+        const newBalanceNaive = (oldBalance + SUPPLIED_AMOUNT_ALICE);
 
         const newPrincipal = (await comet.userBasic(alice.address)).principal;
-        const newBalanceFromPrincipal = newPrincipal.mul(accruedIndex).div(exp(1, 15));
+        const newBalanceFromPrincipal = ((newPrincipal * accruedIndex) / exp(1, 15));
 
         const newBalance = await comet.balanceOf(alice.address);
         expect(newBalance).to.be.greaterThanOrEqual(newBalanceNaive);
-        expect(newBalance.sub(aliceDisplayBalanceBefore)).to.be.greaterThanOrEqual(SUPPLIED_AMOUNT_ALICE);
+        expect((newBalance - aliceDisplayBalanceBefore)).to.be.greaterThanOrEqual(SUPPLIED_AMOUNT_ALICE);
         expect(newBalance).to.equal(newBalanceFromPrincipal);
       });
 
@@ -398,7 +404,7 @@ describe('supply', function () {
 
       it('wait for new state for bob and update global variables', async () => {
         bobBalanceBefore = await baseToken.balanceOf(bob.address);
-        cometBalanceBefore = await baseToken.balanceOf(comet.address);
+        cometBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
         /// no deposits from bob yet
         expect((await comet.userBasic(bob.address)).principal).to.equal(0);
 
@@ -412,10 +418,10 @@ describe('supply', function () {
       });
 
       it('bob (new user) deposits', async () => {
-        await baseToken.connect(bob).approve(comet.address, SUPPLIED_AMOUNT_BOB);
+        await baseToken.connect(bob).approve(await comet.getAddress(), SUPPLIED_AMOUNT_BOB);
         lastAccrualBeforeDeposit = (await comet.totalsBasic()).lastAccrualTime;
         depositStateBefore = await getSupplyStateBefore(comet, bob.address);
-        depositTx = await comet.connect(bob).supply(baseToken.address, SUPPLIED_AMOUNT_BOB);
+        depositTx = await comet.connect(bob).supply(await baseToken.getAddress(), SUPPLIED_AMOUNT_BOB);
       });
 
       it('deposit from bob (new user): emits Supply event for existing supply', async () => {
@@ -427,11 +433,11 @@ describe('supply', function () {
       it('deposit from bob (new user): emits Transfer event for existing supply', async () => {
         await expect(depositTx)
           .to.emit(comet, 'Transfer')
-          .withArgs(ZERO_ADDRESS, bob.address, await getSupplyTransferAmount(depositStateBefore, SUPPLIED_AMOUNT_BOB, depositTx));
+          .withArgs(ZeroAddress, bob.address, await getSupplyTransferAmount(depositStateBefore, SUPPLIED_AMOUNT_BOB, depositTx));
       });
 
       it('deposit from bob (new user): accrues the state', async () => {
-        const depositTime = (await ethers.provider.getBlock((await depositTx.wait()).blockNumber)).timestamp;
+        const depositTime = BigInt((await ethers.provider.getBlock((await depositTx.wait()).blockNumber)).timestamp);
         expect((await comet.totalsBasic()).lastAccrualTime).to.be.greaterThan(lastAccrualBeforeDeposit);
         expect((await comet.totalsBasic()).lastAccrualTime).to.equal(depositTime);
       });
@@ -439,19 +445,19 @@ describe('supply', function () {
       it('supplies from bob the exact balance as in parameter', async () => {
         const bobBalanceAfter = await baseToken.balanceOf(bob.address);
 
-        expect(bobBalanceBefore.sub(bobBalanceAfter)).to.equal(SUPPLIED_AMOUNT_BOB);
+        expect((bobBalanceBefore - bobBalanceAfter)).to.equal(SUPPLIED_AMOUNT_BOB);
       });
 
       it('Comet token balance grows', async () => {
-        const cometBalanceAfter = await baseToken.balanceOf(comet.address);
+        const cometBalanceAfter = await baseToken.balanceOf(await comet.getAddress());
 
-        expect(cometBalanceAfter.sub(cometBalanceBefore)).to.equal(SUPPLIED_AMOUNT_BOB);
+        expect((cometBalanceAfter - cometBalanceBefore)).to.equal(SUPPLIED_AMOUNT_BOB);
       });
 
       it("bob's principal grows", async () => {
-        const curTime = (await ethers.provider.getBlock('latest')).timestamp;
+        const curTime = BigInt((await ethers.provider.getBlock('latest')).timestamp);
         const timeElapsed = curTime - cometUpdatedTimeBefore;
-        const accruedIndex = cometSupplyIndexBefore.add(cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timeElapsed).div(exp(1, 18)));
+        const accruedIndex = (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * timeElapsed) / exp(1, 18)));
 
         // health check that the current index is re-calculated correctly, and that it really moved
         const index = (await comet.totalsBasic()).baseSupplyIndex;
@@ -459,17 +465,17 @@ describe('supply', function () {
         expect(index).to.equal(accruedIndex);
 
         /// old balance == 0
-        const oldBalance: BigNumber = BigNumber.from(0);
-        const newPrincipal = oldBalance.add(SUPPLIED_AMOUNT_BOB).mul(exp(1, 15)).div(accruedIndex);
+        const oldBalance = 0n;
+        const newPrincipal = (((oldBalance + SUPPLIED_AMOUNT_BOB) * exp(1, 15)) / accruedIndex);
 
         expect((await comet.userBasic(bob.address)).principal).to.be.greaterThan(0);
         expect((await comet.userBasic(bob.address)).principal).to.equal(newPrincipal);
       });
 
       it("bob's displayed balance grows", async () => {
-        const curTime = (await ethers.provider.getBlock('latest')).timestamp;
+        const curTime = BigInt((await ethers.provider.getBlock('latest')).timestamp);
         const timeElapsed = curTime - cometUpdatedTimeBefore;
-        const accruedIndex = cometSupplyIndexBefore.add(cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timeElapsed).div(exp(1, 18)));
+        const accruedIndex = (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * timeElapsed) / exp(1, 18)));
 
         // health check that the current index is re-calculated correctly, and that it really moved
         const index = (await comet.totalsBasic()).baseSupplyIndex;
@@ -479,7 +485,7 @@ describe('supply', function () {
         const newPrincipal = (await comet.userBasic(bob.address)).principal;
 
         // old balance for bob is 0
-        const newBalanceFromPrincipal = newPrincipal.mul(accruedIndex).div(exp(1, 15));
+        const newBalanceFromPrincipal = ((newPrincipal * accruedIndex) / exp(1, 15));
 
         const newBalance = await comet.balanceOf(bob.address);
         expect(newBalance).to.equal(newBalanceFromPrincipal);
@@ -490,7 +496,7 @@ describe('supply', function () {
         /// get alice's and bob's supplies together
         const alicePrincipal = (await comet.userBasic(alice.address)).principal;
         const bobPrincipal = (await comet.userBasic(bob.address)).principal;
-        const totalStoredSupply = alicePrincipal.add(bobPrincipal);
+        const totalStoredSupply = (alicePrincipal + bobPrincipal);
         expect((await comet.totalsBasic()).totalSupplyBase).to.equal(totalStoredSupply);
       });
 
@@ -503,7 +509,7 @@ describe('supply', function () {
 
         const newBalance = await comet.balanceOf(bob.address);
 
-        expect(newBalance.sub(newBalanceNaive)).to.be.approximately(0, 1);
+        expect((newBalance - newBalanceNaive)).to.be.approximately(0, 1);
       });
 
       it("Comet's displayed total supply corresponds to displayed balances from all users", async () => {
@@ -511,7 +517,7 @@ describe('supply', function () {
         /// get alice's and bob's supplies together
         const alicePresent = await comet.balanceOf(alice.address);
         const bobPresent = await comet.balanceOf(bob.address);
-        const totalPresentSupply = alicePresent.add(bobPresent);
+        const totalPresentSupply = (alicePresent + bobPresent);
 
         /// Note: because of the rounding errors accumulated (supplied amount -> principal -> present value)
         /// There is a high chance to have around 1 wei difference in the displayed market supply (totalSupply())
@@ -535,8 +541,8 @@ describe('supply', function () {
       let cutoffBase: FaucetToken | NonStandardFaucetFeeToken;
       let lender: SignerWithAddress;
 
-      async function lendersValueAndBalance(): Promise<[BigNumber, BigNumber]> {
-        return [await cutoffComet.totalSupply(), await cutoffBase.balanceOf(cutoffComet.address)];
+      async function lendersValueAndBalance(): Promise<[bigint, bigint]> {
+        return [await cutoffComet.totalSupply(), await cutoffBase.balanceOf(await cutoffComet.getAddress())];
       }
 
       before(async function () {
@@ -546,8 +552,8 @@ describe('supply', function () {
         [lender] = protocol.users;
 
         await cutoffBase.allocateTo(lender.address, LENDER_SUPPLY);
-        await cutoffBase.connect(lender).approve(cutoffComet.address, LENDER_SUPPLY);
-        await cutoffComet.connect(lender).supply(cutoffBase.address, LENDER_SUPPLY);
+        await cutoffBase.connect(lender).approve(await cutoffComet.getAddress(), LENDER_SUPPLY);
+        await cutoffComet.connect(lender).supply(await cutoffBase.getAddress(), LENDER_SUPPLY);
       });
 
       it("below the balance: no borrows, lenders' value < balance, supply rate = base rate", async () => {
@@ -564,11 +570,11 @@ describe('supply', function () {
 
         await ethers.provider.send('evm_increaseTime', [10 * DAY]);
         const accrueTx = await cutoffComet.accrueAccount(lender.address);
-        const now = (await ethers.provider.getBlock((await accrueTx.wait()).blockNumber)).timestamp;
+        const now = BigInt((await ethers.provider.getBlock((await accrueTx.wait()).blockNumber)).timestamp);
 
         const index = (await cutoffComet.totalsBasic()).baseSupplyIndex;
         expect(index).to.be.greaterThan(indexBefore);
-        expect(index).to.equal(indexBefore.add(indexBefore.mul(rate).mul(now - lastAccrualTime).div(exp(1, 18))));
+        expect(index).to.equal((indexBefore + (((indexBefore * rate) * (now - lastAccrualTime)) / exp(1, 18))));
 
         // ~274 USDC of the 1,000 USDC reserves paid to the lender so far
         const [lendersValue, balance] = await lendersValueAndBalance();
@@ -603,9 +609,7 @@ describe('supply', function () {
       it('cut off: the cut-off applies only at 0 utilization', async () => {
         // lenders' value >= balance still, but any utilization > 0 skips the cut-off branch
         const utilization = exp(0.1, 18); // 10%, below the supply kink
-        const expected = (await cutoffComet.supplyPerSecondInterestRateBase()).add(
-          (await cutoffComet.supplyPerSecondInterestRateSlopeLow()).mul(utilization).div(exp(1, 18))
-        );
+        const expected = ((await cutoffComet.supplyPerSecondInterestRateBase()) + (((await cutoffComet.supplyPerSecondInterestRateSlopeLow()) * utilization) / exp(1, 18)));
         expect(await cutoffComet.getSupplyRate(utilization)).to.be.greaterThan(0);
         expect(await cutoffComet.getSupplyRate(utilization)).to.equal(expected);
       });
@@ -623,8 +627,8 @@ describe('supply', function () {
       const PAYER_FUNDS: bigint = exp(100, baseTokenDecimals);
 
       const holdings = (account: string) => portfolio(maxProtocol, account);
-      async function overrideTotals(overrides: object) {
-        await wait(maxComet.setTotalsBasic(Object.assign({}, await maxComet.totalsBasic(), overrides)));
+      async function overrideTotals(overrides: Parameters<typeof setTotalsBasic>[1]) {
+        await setTotalsBasic(maxComet, overrides);
       }
 
       before(async function () {
@@ -635,7 +639,7 @@ describe('supply', function () {
         [borrower, payer] = maxProtocol.users;
 
         await usdc.allocateTo(payer.address, PAYER_FUNDS);
-        await usdc.connect(payer).approve(maxComet.address, PAYER_FUNDS);
+        await usdc.connect(payer).approve(await maxComet.getAddress(), PAYER_FUNDS);
 
         maxFixture = await takeSnapshot();
       });
@@ -657,8 +661,8 @@ describe('supply', function () {
 
           totalsBefore = await maxComet.totalsBasic();
           borrowerBefore = await holdings(borrower.address);
-          accruedDebt = (await maxComet.callStatic.borrowBalanceOf(borrower.address)).toBigInt();
-          supplyTx = await wait(maxComet.connect(payer).supplyTo(borrower.address, usdc.address, ethers.constants.MaxUint256));
+          accruedDebt = (await maxComet.borrowBalanceOf.staticCall(borrower.address));
+          supplyTx = await wait(maxComet.connect(payer).supplyTo(borrower.address, await usdc.getAddress(), MaxUint256));
         });
 
         it('debt accrued interest over the day', async () => {
@@ -667,8 +671,8 @@ describe('supply', function () {
         });
 
         it('emits only the pull Transfer and Supply, for the accrued debt (no mint)', async () => {
-          expect(supplyTx.receipt['events'].length).to.equal(2);
-          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: payer.address, to: maxComet.address, amount: accruedDebt } });
+          expect(supplyTx.receipt.logs.length).to.equal(2);
+          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: payer.address, to: await maxComet.getAddress(), amount: accruedDebt } });
           expect(event(supplyTx, 1)).to.deep.equal({ Supply: { from: payer.address, dst: borrower.address, amount: accruedDebt } });
         });
 
@@ -694,12 +698,12 @@ describe('supply', function () {
         before(async function () {
           await maxFixture.restore();
           totalsBefore = await maxComet.totalsBasic();
-          supplyTx = await wait(maxComet.connect(payer).supplyTo(borrower.address, usdc.address, ethers.constants.MaxUint256));
+          supplyTx = await wait(maxComet.connect(payer).supplyTo(borrower.address, await usdc.getAddress(), MaxUint256));
         });
 
         it('emits Transfer and Supply for 0', async () => {
-          expect(supplyTx.receipt['events'].length).to.equal(2);
-          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: payer.address, to: maxComet.address, amount: 0n } });
+          expect(supplyTx.receipt.logs.length).to.equal(2);
+          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: payer.address, to: await maxComet.getAddress(), amount: 0n } });
           expect(event(supplyTx, 1)).to.deep.equal({ Supply: { from: payer.address, dst: borrower.address, amount: 0n } });
         });
 
@@ -723,12 +727,12 @@ describe('supply', function () {
           await maxFixture.restore();
           await maxComet.setBasePrincipal(borrower.address, -DEBT);
           await overrideTotals({ totalBorrowBase: DEBT });
-          supplyTx = await wait(maxComet.connect(payer).supplyTo(borrower.address, usdc.address, DEBT));
+          supplyTx = await wait(maxComet.connect(payer).supplyTo(borrower.address, await usdc.getAddress(), DEBT));
         });
 
         it('emits no mint Transfer (only the pull Transfer and Supply)', async () => {
-          expect(supplyTx.receipt['events'].length).to.equal(2);
-          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: payer.address, to: maxComet.address, amount: BigInt(DEBT) } });
+          expect(supplyTx.receipt.logs.length).to.equal(2);
+          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: payer.address, to: await maxComet.getAddress(), amount: BigInt(DEBT) } });
           expect(event(supplyTx, 1)).to.deep.equal({ Supply: { from: payer.address, dst: borrower.address, amount: BigInt(DEBT) } });
         });
       });
@@ -741,12 +745,12 @@ describe('supply', function () {
           await maxFixture.restore();
           await maxComet.setBasePrincipal(borrower.address, 99999992291226);
           await overrideTotals({ totalSupplyBase: 699999944771920, baseSupplyIndex: 1000000131467072 });
-          supplyTx = await wait(maxComet.connect(borrower).supply(usdc.address, 0));
+          supplyTx = await wait(maxComet.connect(borrower).supply(await usdc.getAddress(), 0));
         });
 
         it('does not revert and emits Transfer and Supply for 0', async () => {
-          expect(supplyTx.receipt['events'].length).to.equal(2);
-          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: borrower.address, to: maxComet.address, amount: 0n } });
+          expect(supplyTx.receipt.logs.length).to.equal(2);
+          expect(event(supplyTx, 0)).to.deep.equal({ Transfer: { from: borrower.address, to: await maxComet.getAddress(), amount: 0n } });
           expect(event(supplyTx, 1)).to.deep.equal({ Supply: { from: borrower.address, dst: borrower.address, amount: 0n } });
         });
       });
@@ -755,11 +759,11 @@ describe('supply', function () {
         before(async function () {
           await maxFixture.restore();
           await maxCollateral.allocateTo(payer.address, 100e6);
-          await maxCollateral.connect(payer).approve(maxComet.address, 100e6);
+          await maxCollateral.connect(payer).approve(await maxComet.getAddress(), 100e6);
         });
 
         it('reverts with InvalidUInt128 (the safe128 cast)', async () => {
-          await expect(maxComet.connect(payer).supplyTo(borrower.address, maxCollateral.address, ethers.constants.MaxUint256))
+          await expect(maxComet.connect(payer).supplyTo(borrower.address, await maxCollateral.getAddress(), MaxUint256))
             .to.be.revertedWithCustomError(maxComet, 'InvalidUInt128');
         });
       });
@@ -767,7 +771,7 @@ describe('supply', function () {
   });
 
   describe('repay', function () {
-    const COLLATERAL_AMOUNT: bigint = exp(1, 18); // 1 COMP token 
+    const COLLATERAL_AMOUNT: bigint = exp(1, 18); // 1 COMP token
     const BORROW_AMOUNT: bigint = exp(10, baseTokenDecimals); // $10 borrow amount
     let collateral: FaucetToken;
 
@@ -785,10 +789,10 @@ describe('supply', function () {
 
     describe('setup: dave becomes a borrower', function () {
       it('dave supply collateral and withdraw base to become borrower', async () => {
-        await collateral.connect(dave).approve(comet.address, COLLATERAL_AMOUNT);
-        await comet.connect(dave).supply(collateral.address, COLLATERAL_AMOUNT);
+        await collateral.connect(dave).approve(await comet.getAddress(), COLLATERAL_AMOUNT);
+        await comet.connect(dave).supply(await collateral.getAddress(), COLLATERAL_AMOUNT);
 
-        await comet.connect(dave).withdraw(baseToken.address, BORROW_AMOUNT);
+        await comet.connect(dave).withdraw(await baseToken.getAddress(), BORROW_AMOUNT);
       });
 
       it('dave has negative principal', async () => {
@@ -804,20 +808,20 @@ describe('supply', function () {
       });
 
       it('dave has collateral registered', async () => {
-        expect((await comet.userCollateral(dave.address, collateral.address)).balance).to.be.equal(COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(dave.address, await collateral.getAddress())).balance).to.be.equal(COLLATERAL_AMOUNT);
       });
     });
 
     describe('partial repay', function () {
       const PARTIAL_REPAY_AMOUNT: bigint = exp(5, baseTokenDecimals); // $5 repay (half of borrow)
-      let davePrincipalBefore: BigNumber;
-      let daveBorrowBalanceBefore: BigNumber;
-      let daveBaseTokenBalanceBefore: BigNumber;
-      let cometBaseTokenBalanceBefore: BigNumber;
-      let totalBorrowBaseBefore: BigNumber;
-      let totalSupplyBaseBefore: BigNumber;
+      let davePrincipalBefore: bigint;
+      let daveBorrowBalanceBefore: bigint;
+      let daveBaseTokenBalanceBefore: bigint;
+      let cometBaseTokenBalanceBefore: bigint;
+      let totalBorrowBaseBefore: bigint;
+      let totalSupplyBaseBefore: bigint;
 
-      let repayTx: ContractTransaction;
+      let repayTx: ContractTransactionResponse;
 
       before(async function () {
         // Allocate base tokens to dave for repayment
@@ -830,7 +834,7 @@ describe('supply', function () {
         davePrincipalBefore = (await comet.userBasic(dave.address)).principal;
         daveBorrowBalanceBefore = await comet.borrowBalanceOf(dave.address);
         daveBaseTokenBalanceBefore = await baseToken.balanceOf(dave.address);
-        cometBaseTokenBalanceBefore = await baseToken.balanceOf(comet.address);
+        cometBaseTokenBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
         totalBorrowBaseBefore = (await comet.totalsBasic()).totalBorrowBase;
         totalSupplyBaseBefore = (await comet.totalsBasic()).totalSupplyBase;
       });
@@ -841,9 +845,9 @@ describe('supply', function () {
       });
 
       it('partial repay succeeds', async () => {
-        await baseToken.connect(dave).approve(comet.address, PARTIAL_REPAY_AMOUNT);
-        repayTx = await comet.connect(dave).supply(baseToken.address, PARTIAL_REPAY_AMOUNT);
-        await expect(repayTx).to.not.be.reverted;
+        await baseToken.connect(dave).approve(await comet.getAddress(), PARTIAL_REPAY_AMOUNT);
+        repayTx = await comet.connect(dave).supply(await baseToken.getAddress(), PARTIAL_REPAY_AMOUNT);
+        await expect(repayTx).to.not.revert(ethers);
       });
 
       it('emits Supply event when repaying', async () => {
@@ -856,12 +860,12 @@ describe('supply', function () {
 
       it('dave base token balance decreased by repay amount', async () => {
         const daveBaseTokenBalanceAfter = await baseToken.balanceOf(dave.address);
-        expect(daveBaseTokenBalanceBefore.sub(daveBaseTokenBalanceAfter)).to.equal(PARTIAL_REPAY_AMOUNT);
+        expect((daveBaseTokenBalanceBefore - daveBaseTokenBalanceAfter)).to.equal(PARTIAL_REPAY_AMOUNT);
       });
 
       it('comet base token balance increased by repay amount', async () => {
-        const cometBaseTokenBalanceAfter = await baseToken.balanceOf(comet.address);
-        expect(cometBaseTokenBalanceAfter.sub(cometBaseTokenBalanceBefore)).to.equal(PARTIAL_REPAY_AMOUNT);
+        const cometBaseTokenBalanceAfter = await baseToken.balanceOf(await comet.getAddress());
+        expect((cometBaseTokenBalanceAfter - cometBaseTokenBalanceBefore)).to.equal(PARTIAL_REPAY_AMOUNT);
       });
 
       it('dave principal is still negative (still has debt)', async () => {
@@ -872,7 +876,7 @@ describe('supply', function () {
       it('dave principal increased (less debt)', async () => {
         const davePrincipalAfter = (await comet.userBasic(dave.address)).principal;
         // Principal increased means less negative (closer to 0)
-        expect(davePrincipalAfter).to.be.approximately(davePrincipalBefore.add(PARTIAL_REPAY_AMOUNT), 40);
+        expect(davePrincipalAfter).to.be.approximately((davePrincipalBefore + PARTIAL_REPAY_AMOUNT), 40);
       });
 
       it('dave borrow balance decreased', async () => {
@@ -895,15 +899,15 @@ describe('supply', function () {
       });
 
       it('dave collateral is unchanged after repay', async () => {
-        expect((await comet.userCollateral(dave.address, collateral.address)).balance).to.be.equal(COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(dave.address, await collateral.getAddress())).balance).to.be.equal(COLLATERAL_AMOUNT);
       });
     });
 
     describe('full repay (exactly remaining debt)', function () {
-      let davePrincipalBefore: BigNumber;
-      let daveBorrowBalanceBefore: BigNumber;
-      let daveBaseTokenBalanceBefore: BigNumber;
-      let cometBaseTokenBalanceBefore: BigNumber;
+      let davePrincipalBefore: bigint;
+      let daveBorrowBalanceBefore: bigint;
+      let daveBaseTokenBalanceBefore: bigint;
+      let cometBaseTokenBalanceBefore: bigint;
 
       before(async function () {
         // Wait to accrue more interest
@@ -917,7 +921,7 @@ describe('supply', function () {
         await baseToken.allocateTo(dave.address, daveBorrowBalanceBefore);
 
         daveBaseTokenBalanceBefore = await baseToken.balanceOf(dave.address);
-        cometBaseTokenBalanceBefore = await baseToken.balanceOf(comet.address);
+        cometBaseTokenBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
       });
 
       it('dave still has debt before full repay', async () => {
@@ -926,8 +930,8 @@ describe('supply', function () {
       });
 
       it('full repay using max uint256 succeeds', async () => {
-        await baseToken.connect(dave).approve(comet.address, ethers.constants.MaxUint256);
-        await expect(comet.connect(dave).supply(baseToken.address, ethers.constants.MaxUint256)).to.not.be.reverted;
+        await baseToken.connect(dave).approve(await comet.getAddress(), MaxUint256);
+        await expect(comet.connect(dave).supply(await baseToken.getAddress(), MaxUint256)).to.not.revert(ethers);
       });
 
       it('dave principal is 0 after full repay', async () => {
@@ -944,12 +948,12 @@ describe('supply', function () {
 
       it('dave base token balance decreased by exactly the borrow balance', async () => {
         const daveBaseTokenBalanceAfter = await baseToken.balanceOf(dave.address);
-        expect(daveBaseTokenBalanceBefore.sub(daveBaseTokenBalanceAfter)).to.equal(daveBorrowBalanceBefore);
+        expect((daveBaseTokenBalanceBefore - daveBaseTokenBalanceAfter)).to.equal(daveBorrowBalanceBefore);
       });
 
       it('comet base token balance increased by borrow balance', async () => {
-        const cometBaseTokenBalanceAfter = await baseToken.balanceOf(comet.address);
-        expect(cometBaseTokenBalanceAfter.sub(cometBaseTokenBalanceBefore)).to.equal(daveBorrowBalanceBefore);
+        const cometBaseTokenBalanceAfter = await baseToken.balanceOf(await comet.getAddress());
+        expect((cometBaseTokenBalanceAfter - cometBaseTokenBalanceBefore)).to.equal(daveBorrowBalanceBefore);
       });
 
       it('total borrow base is 0 (dave was the only borrower)', async () => {
@@ -958,23 +962,23 @@ describe('supply', function () {
       });
 
       it('dave collateral is still intact', async () => {
-        expect((await comet.userCollateral(dave.address, collateral.address)).balance).to.be.equal(COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(dave.address, await collateral.getAddress())).balance).to.be.equal(COLLATERAL_AMOUNT);
       });
     });
 
     describe('over-repay (repay more than debt - becomes supplier)', function () {
       const NEW_BORROW_AMOUNT: bigint = exp(5, baseTokenDecimals); // $5 new borrow
       const OVER_REPAY_AMOUNT: bigint = exp(10, baseTokenDecimals); // $10 repay (more than $5 debt)
-      let davePrincipalBefore: BigNumber;
-      let daveBorrowBalanceBefore: BigNumber;
-      let daveBaseTokenBalanceBefore: BigNumber;
-      let totalSupplyBaseBefore: BigNumber;
+      let davePrincipalBefore: bigint;
+      let daveBorrowBalanceBefore: bigint;
+      let daveBaseTokenBalanceBefore: bigint;
+      let totalSupplyBaseBefore: bigint;
 
-      let overRepayTx: ContractTransaction;
+      let overRepayTx: ContractTransactionResponse;
 
       before(async function () {
         // Dave creates new borrow position
-        await comet.connect(dave).withdraw(baseToken.address, NEW_BORROW_AMOUNT);
+        await comet.connect(dave).withdraw(await baseToken.getAddress(), NEW_BORROW_AMOUNT);
 
         // Wait to accrue some interest
         await ethers.provider.send('evm_increaseTime', [60 * 60]); // 1 hr
@@ -999,9 +1003,9 @@ describe('supply', function () {
       });
 
       it('over-repay succeeds', async () => {
-        await baseToken.connect(dave).approve(comet.address, OVER_REPAY_AMOUNT);
-        overRepayTx = await comet.connect(dave).supply(baseToken.address, OVER_REPAY_AMOUNT);
-        await expect(overRepayTx).to.not.be.reverted;
+        await baseToken.connect(dave).approve(await comet.getAddress(), OVER_REPAY_AMOUNT);
+        overRepayTx = await comet.connect(dave).supply(await baseToken.getAddress(), OVER_REPAY_AMOUNT);
+        await expect(overRepayTx).to.not.revert(ethers);
       });
 
       it('emits both Supply and Transfer (mint) events when over-repaying', async () => {
@@ -1011,7 +1015,7 @@ describe('supply', function () {
         const mintedAmount = presentValueSupply(baseSupplyIndex, davePrincipalAfter);
 
         await expect(overRepayTx).to.emit(comet, 'Supply').withArgs(dave.address, dave.address, OVER_REPAY_AMOUNT);
-        await expect(overRepayTx).to.emit(comet, 'Transfer').withArgs(ZERO_ADDRESS, dave.address, mintedAmount);
+        await expect(overRepayTx).to.emit(comet, 'Transfer').withArgs(ZeroAddress, dave.address, mintedAmount);
       });
 
       it('dave principal is now positive (became supplier)', async () => {
@@ -1029,7 +1033,7 @@ describe('supply', function () {
 
       it('dave base token balance decreased by over-repay amount', async () => {
         const daveBaseTokenBalanceAfter = await baseToken.balanceOf(dave.address);
-        expect(daveBaseTokenBalanceBefore.sub(daveBaseTokenBalanceAfter)).to.equal(OVER_REPAY_AMOUNT);
+        expect((daveBaseTokenBalanceBefore - daveBaseTokenBalanceAfter)).to.equal(OVER_REPAY_AMOUNT);
       });
 
       it('total borrow base is 0', async () => {
@@ -1043,29 +1047,29 @@ describe('supply', function () {
       });
 
       it('dave collateral is still intact', async () => {
-        expect((await comet.userCollateral(dave.address, collateral.address)).balance).to.be.equal(COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(dave.address, await collateral.getAddress())).balance).to.be.equal(COLLATERAL_AMOUNT);
       });
     });
 
     describe('repay on behalf (supplyTo)', function () {
       const NEW_BORROW_AMOUNT: bigint = exp(5, baseTokenDecimals); // $5 new borrow
       const REPAY_ON_BEHALF_AMOUNT: bigint = exp(3, baseTokenDecimals); // $3 repay
-      let davePrincipalBefore: BigNumber;
-      let daveBorrowBalanceBefore: BigNumber;
-      let aliceBaseTokenBalanceBefore: BigNumber;
-      let daveBaseTokenBalanceBefore: BigNumber;
-      let alicePrincipalBefore: BigNumber;
-      let _totalBorrowBaseBefore: BigNumber;
+      let davePrincipalBefore: bigint;
+      let daveBorrowBalanceBefore: bigint;
+      let aliceBaseTokenBalanceBefore: bigint;
+      let daveBaseTokenBalanceBefore: bigint;
+      let alicePrincipalBefore: bigint;
+      let _totalBorrowBaseBefore: bigint;
 
       before(async function () {
         // First, dave withdraws his supply and creates new borrow
         const daveBalance = await comet.balanceOf(dave.address);
-        if (daveBalance.gt(0)) {
-          await comet.connect(dave).withdraw(baseToken.address, daveBalance);
+        if ((daveBalance > 0n)) {
+          await comet.connect(dave).withdraw(await baseToken.getAddress(), daveBalance);
         }
 
         // Dave creates new borrow position
-        await comet.connect(dave).withdraw(baseToken.address, NEW_BORROW_AMOUNT);
+        await comet.connect(dave).withdraw(await baseToken.getAddress(), NEW_BORROW_AMOUNT);
 
         // Wait to accrue some interest
         await ethers.provider.send('evm_increaseTime', [60 * 60]); // 1 hr
@@ -1084,13 +1088,13 @@ describe('supply', function () {
       });
 
       it('alice repays on behalf of dave using supplyTo', async () => {
-        await baseToken.connect(alice).approve(comet.address, REPAY_ON_BEHALF_AMOUNT);
-        await expect(comet.connect(alice).supplyTo(dave.address, baseToken.address, REPAY_ON_BEHALF_AMOUNT)).to.not.be.reverted;
+        await baseToken.connect(alice).approve(await comet.getAddress(), REPAY_ON_BEHALF_AMOUNT);
+        await expect(comet.connect(alice).supplyTo(dave.address, await baseToken.getAddress(), REPAY_ON_BEHALF_AMOUNT)).to.not.revert(ethers);
       });
 
       it('alice base token balance decreased', async () => {
         const aliceBaseTokenBalanceAfter = await baseToken.balanceOf(alice.address);
-        expect(aliceBaseTokenBalanceBefore.sub(aliceBaseTokenBalanceAfter)).to.equal(REPAY_ON_BEHALF_AMOUNT);
+        expect((aliceBaseTokenBalanceBefore - aliceBaseTokenBalanceAfter)).to.equal(REPAY_ON_BEHALF_AMOUNT);
       });
 
       it('dave base token balance unchanged', async () => {
@@ -1116,20 +1120,20 @@ describe('supply', function () {
 
     describe('repay with accrued interest', function () {
       const NEW_BORROW_AMOUNT: bigint = exp(5, baseTokenDecimals);
-      let borrowBalanceInitial: BigNumber;
-      let borrowBalanceAfterTime: BigNumber;
+      let borrowBalanceInitial: bigint;
+      let borrowBalanceAfterTime: bigint;
 
       before(async function () {
         // First, fully repay dave's existing debt
         const currentBorrowBalance = await comet.borrowBalanceOf(dave.address);
-        if (currentBorrowBalance.gt(0)) {
+        if ((currentBorrowBalance > 0n)) {
           await baseToken.allocateTo(dave.address, currentBorrowBalance);
-          await baseToken.connect(dave).approve(comet.address, currentBorrowBalance);
-          await comet.connect(dave).supply(baseToken.address, ethers.constants.MaxUint256);
+          await baseToken.connect(dave).approve(await comet.getAddress(), currentBorrowBalance);
+          await comet.connect(dave).supply(await baseToken.getAddress(), MaxUint256);
         }
 
         // Dave creates new borrow
-        await comet.connect(dave).withdraw(baseToken.address, NEW_BORROW_AMOUNT);
+        await comet.connect(dave).withdraw(await baseToken.getAddress(), NEW_BORROW_AMOUNT);
         borrowBalanceInitial = await comet.borrowBalanceOf(dave.address);
 
         // Wait significant time for interest to accrue
@@ -1144,14 +1148,14 @@ describe('supply', function () {
       });
 
       it('interest is reflected in borrow balance', async () => {
-        const interestAccrued = borrowBalanceAfterTime.sub(borrowBalanceInitial);
+        const interestAccrued = (borrowBalanceAfterTime - borrowBalanceInitial);
         expect(interestAccrued).to.be.greaterThan(0);
       });
 
       it('repaying full borrow balance (including interest) clears debt', async () => {
-        await baseToken.allocateTo(dave.address, borrowBalanceAfterTime.mul(2)); // Extra to cover any new interest
-        await baseToken.connect(dave).approve(comet.address, borrowBalanceAfterTime.mul(2));
-        await comet.connect(dave).supply(baseToken.address, ethers.constants.MaxUint256);
+        await baseToken.allocateTo(dave.address, (borrowBalanceAfterTime * 2n)); // Extra to cover any new interest
+        await baseToken.connect(dave).approve(await comet.getAddress(), (borrowBalanceAfterTime * 2n));
+        await comet.connect(dave).supply(await baseToken.getAddress(), MaxUint256);
 
         expect(await comet.borrowBalanceOf(dave.address)).to.equal(0);
         expect((await comet.userBasic(dave.address)).principal).to.equal(0);
@@ -1170,9 +1174,9 @@ describe('supply', function () {
         before(async function () {
           await edgeFixture.restore();
           // Create new borrow
-          await comet.connect(dave).withdraw(baseToken.address, exp(1, baseTokenDecimals));
+          await comet.connect(dave).withdraw(await baseToken.getAddress(), exp(1, baseTokenDecimals));
           await baseToken.allocateTo(dave.address, exp(1, baseTokenDecimals));
-          await baseToken.connect(dave).approve(comet.address, exp(1, baseTokenDecimals));
+          await baseToken.connect(dave).approve(await comet.getAddress(), exp(1, baseTokenDecimals));
 
           await comet.connect(pauseGuardian).pause(true, false, false, false, false);
         });
@@ -1182,24 +1186,24 @@ describe('supply', function () {
         });
 
         it('repay reverts with Paused', async () => {
-          await expect(comet.connect(dave).supply(baseToken.address, exp(1, baseTokenDecimals)))
+          await expect(comet.connect(dave).supply(await baseToken.getAddress(), exp(1, baseTokenDecimals)))
             .to.be.revertedWithCustomError(comet, 'Paused');
         });
       });
 
       describe('withdraw collateral after repaying all debt', function () {
-        let collateralBalance: BigNumber;
+        let collateralBalance: bigint;
 
         before(async function () {
           await edgeFixture.restore();
           // Create new borrow, then repay all of it with MaxUint
-          await comet.connect(dave).withdraw(baseToken.address, exp(1, baseTokenDecimals));
+          await comet.connect(dave).withdraw(await baseToken.getAddress(), exp(1, baseTokenDecimals));
           const borrowBalance = await comet.borrowBalanceOf(dave.address);
-          await baseToken.allocateTo(dave.address, borrowBalance.mul(2));
-          await baseToken.connect(dave).approve(comet.address, ethers.constants.MaxUint256);
-          await comet.connect(dave).supply(baseToken.address, ethers.constants.MaxUint256);
+          await baseToken.allocateTo(dave.address, (borrowBalance * 2n));
+          await baseToken.connect(dave).approve(await comet.getAddress(), MaxUint256);
+          await comet.connect(dave).supply(await baseToken.getAddress(), MaxUint256);
 
-          collateralBalance = (await comet.userCollateral(dave.address, collateral.address)).balance;
+          collateralBalance = (await comet.userCollateral(dave.address, await collateral.getAddress())).balance;
         });
 
         it('dave has no debt left', async () => {
@@ -1208,11 +1212,11 @@ describe('supply', function () {
         });
 
         it('dave withdraws all of his collateral', async () => {
-          await expect(comet.connect(dave).withdraw(collateral.address, collateralBalance)).to.not.be.reverted;
+          await expect(comet.connect(dave).withdraw(await collateral.getAddress(), collateralBalance)).to.not.revert(ethers);
         });
 
         it("dave's collateral balance is 0", async () => {
-          expect((await comet.userCollateral(dave.address, collateral.address)).balance).to.equal(0);
+          expect((await comet.userCollateral(dave.address, await collateral.getAddress())).balance).to.equal(0);
         });
       });
     });
@@ -1224,18 +1228,18 @@ describe('supply', function () {
 
     before(async function () {
       collateral = collaterals[ASSET_SYMBOL];
-      const collateralIndex = (await comet.getAssetInfoByAddress(collateral.address)).offset;
+      const collateralIndex = (await comet.getAssetInfoByAddress(await collateral.getAddress())).offset;
       const supplyCap = (await comet.getAssetInfo(collateralIndex)).supplyCap;
-      await collateral.allocateTo(alice.address, supplyCap.add(exp(1, 18)));
+      await collateral.allocateTo(alice.address, (supplyCap + exp(1, 18)));
       await collateral.allocateTo(bob.address, exp(1e10, 18));
     });
-    
+
     describe('reverts', function () {
       it('reverts if supply is paused', async () => {
         await comet.connect(pauseGuardian).pause(true, false, false, false, false);
         expect(await comet.isSupplyPaused()).to.be.true;
 
-        await expect(comet.connect(alice).supply(collateral.address, 1)).to.be.revertedWithCustomError(comet, 'Paused');
+        await expect(comet.connect(alice).supply(await collateral.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'Paused');
         await comet.connect(pauseGuardian).pause(false, false, false, false, false);
       });
 
@@ -1243,7 +1247,7 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pauseCollateralSupply(true);
         expect(await comet.isCollateralSupplyPaused()).to.be.true;
 
-        await expect(comet.connect(alice).supply(collateral.address, 1)).to.be.revertedWithCustomError(comet, 'CollateralSupplyPaused');
+        await expect(comet.connect(alice).supply(await collateral.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'CollateralSupplyPaused');
         await comet.connect(pauseGuardian).pauseCollateralSupply(false);
       });
 
@@ -1251,32 +1255,32 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pauseCollateralAssetSupply(0, true);
         expect(await comet.isCollateralAssetSupplyPaused(0)).to.be.true;
 
-        await collateral.connect(alice).approve(comet.address, 1);
-        await expect(comet.connect(alice).supply(collateral.address, 1)).to.be.revertedWithCustomError(comet, 'CollateralAssetSupplyPaused');
+        await collateral.connect(alice).approve(await comet.getAddress(), 1);
+        await expect(comet.connect(alice).supply(await collateral.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'CollateralAssetSupplyPaused');
         await comet.connect(pauseGuardian).pauseCollateralAssetSupply(0, false);
       });
 
       it('reverts for not enough collateral balance', async () => {
         const balanceBefore = await collateral.balanceOf(alice.address);
 
-        await collateral.connect(alice).approve(comet.address, balanceBefore.add(1));
-        await expect(comet.connect(alice).supply(collateral.address, balanceBefore.add(1))).to.be.reverted;
-        await collateral.connect(alice).approve(comet.address, 0);
+        await collateral.connect(alice).approve(await comet.getAddress(), (balanceBefore + 1n));
+        await expect(comet.connect(alice).supply(await collateral.getAddress(), (balanceBefore + 1n))).to.revert(ethers);
+        await collateral.connect(alice).approve(await comet.getAddress(), 0);
       });
 
       it('reverts if supplying collateral exceeds the supply cap', async () => {
-        const collateralIndex = (await comet.getAssetInfoByAddress(collateral.address)).offset;
+        const collateralIndex = (await comet.getAssetInfoByAddress(await collateral.getAddress())).offset;
         const supplyCap = (await comet.getAssetInfo(collateralIndex)).supplyCap;
 
         // health check
         expect(await collateral.balanceOf(alice.address)).is.greaterThan(supplyCap);
 
-        await collateral.connect(alice).approve(comet.address, supplyCap.add(1));
-        await expect(comet.connect(alice).supply(collateral.address, supplyCap.add(1))).to.be.revertedWithCustomError(
+        await collateral.connect(alice).approve(await comet.getAddress(), (supplyCap + 1n));
+        await expect(comet.connect(alice).supply(await collateral.getAddress(), (supplyCap + 1n))).to.be.revertedWithCustomError(
           comet,
           'SupplyCapExceeded'
         );
-        await collateral.connect(alice).approve(comet.address, 0);
+        await collateral.connect(alice).approve(await comet.getAddress(), 0);
       });
     });
 
@@ -1284,28 +1288,28 @@ describe('supply', function () {
       const ALICE_COLLATERAL_AMOUNT: bigint = exp(5, 17); //0.5 of token
       const ALICE_ANOTHER_COLLATERAL_AMOUNT: bigint = exp(1, 17);
       const SKIP_TIME: number = 60 * 60; // 1 hr
-      let aliceCollateralBalanceBefore: BigNumber;
-      let totalSupplyBefore: BigNumber;
-      let alicePrincipalBefore: BigNumber;
-      let cometUpdatedTimeBefore: number;
-      let supplyTx: ContractTransaction;
-      let cometSupplyIndexBefore: BigNumber;
-      let cometSupplyRateBefore: BigNumber;
-      let aliceDisplayBalanceBefore: BigNumber;
-      let supplyTimestamp: BigNumber;
-      let cometBorrowIndexBefore: BigNumber;
-      let trackingSupplyIndexBefore: BigNumber;
-      let trackingBorrowIndexBefore: BigNumber;
-      let aliceBaseTrackingIndexBefore: BigNumber;
-      let aliceBaseTrackingAccruedBefore: BigNumber;
-      let baseTrackingSupplySpeedVal: BigNumber;
-      let trackingIndexScaleVal: BigNumber;
-      let borrowRateBefore: BigNumber;
-      let utilizationBefore: BigNumber;
+      let aliceCollateralBalanceBefore: bigint;
+      let totalSupplyBefore: bigint;
+      let alicePrincipalBefore: bigint;
+      let cometUpdatedTimeBefore: bigint;
+      let supplyTx: ContractTransactionResponse;
+      let cometSupplyIndexBefore: bigint;
+      let cometSupplyRateBefore: bigint;
+      let aliceDisplayBalanceBefore: bigint;
+      let supplyTimestamp: bigint;
+      let cometBorrowIndexBefore: bigint;
+      let trackingSupplyIndexBefore: bigint;
+      let trackingBorrowIndexBefore: bigint;
+      let aliceBaseTrackingIndexBefore: bigint;
+      let aliceBaseTrackingAccruedBefore: bigint;
+      let baseTrackingSupplySpeedVal: bigint;
+      let trackingIndexScaleVal: bigint;
+      let borrowRateBefore: bigint;
+      let utilizationBefore: bigint;
 
       before(async function () {
         // Accrue state before supply
-        await comet.accrueAccount(ethers.constants.AddressZero);
+        await comet.accrueAccount(ZeroAddress);
 
         const totals = await comet.totalsBasic();
         aliceCollateralBalanceBefore = await collateral.balanceOf(alice.address);
@@ -1335,64 +1339,62 @@ describe('supply', function () {
       });
 
       it('should not have collateral registered for a user', async () => {
-        const collateralIndex = (await comet.getAssetInfoByAddress(collateral.address)).offset;
+        const collateralIndex = (await comet.getAssetInfoByAddress(await collateral.getAddress())).offset;
         const userData = await comet.userBasic(alice.address);
-        const offset = 1 << collateralIndex;
+        const offset = 1n << collateralIndex;
 
         expect(userData.assetsIn & offset).to.equal(0);
       });
 
       it('should not have collateral in the storage', async () => {
-        expect((await comet.totalsCollateral(collateral.address)).totalSupplyAsset).to.equal(0);
-        expect((await comet.userCollateral(alice.address, collateral.address)).balance).to.equal(0);
+        expect((await comet.totalsCollateral(await collateral.getAddress())).totalSupplyAsset).to.equal(0);
+        expect((await comet.userCollateral(alice.address, await collateral.getAddress())).balance).to.equal(0);
       });
 
       it('should not have collateral on the balance', async () => {
-        expect(await collateral.balanceOf(comet.address)).to.equal(0);
+        expect(await collateral.balanceOf(await comet.getAddress())).to.equal(0);
       });
 
       it('should allow collateral deposit', async () => {
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
-        supplyTx = await comet.connect(alice).supply(collateral.address, ALICE_COLLATERAL_AMOUNT);
-        await expect(supplyTx).to.not.be.reverted;
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        supplyTx = await comet.connect(alice).supply(await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        await expect(supplyTx).to.not.revert(ethers);
       });
 
       it('should emit event during 1st collateral deposit', async () => {
         await expect(supplyTx)
           .to.emit(comet, 'SupplyCollateral')
-          .withArgs(alice.address, alice.address, collateral.address, ALICE_COLLATERAL_AMOUNT);
+          .withArgs(alice.address, alice.address, await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
       });
 
       it("collateral is added to user's tokens", async () => {
-        const collateralIndex = (await comet.getAssetInfoByAddress(collateral.address)).offset;
+        const collateralIndex = (await comet.getAssetInfoByAddress(await collateral.getAddress())).offset;
         const userData = await comet.userBasic(alice.address);
-        const offset = 1 << collateralIndex;
+        const offset = 1n << collateralIndex;
 
         expect(userData.assetsIn & offset).to.equal(offset);
       });
 
       it('exact collateral token balance is supplied from alice', async () => {
         const aliceCollateralBalanceAfter = await collateral.balanceOf(alice.address);
-        expect(aliceCollateralBalanceBefore.sub(aliceCollateralBalanceAfter)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((aliceCollateralBalanceBefore - aliceCollateralBalanceAfter)).to.equal(ALICE_COLLATERAL_AMOUNT);
       });
 
       it("Comet's collateral token balance grows", async () => {
-        expect(await collateral.balanceOf(comet.address)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect(await collateral.balanceOf(await comet.getAddress())).to.equal(ALICE_COLLATERAL_AMOUNT);
       });
 
       it("should correctly set alice's collateral balance", async () => {
-        expect((await comet.userCollateral(alice.address, collateral.address)).balance).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(alice.address, await collateral.getAddress())).balance).to.equal(ALICE_COLLATERAL_AMOUNT);
       });
 
       it("should correctly set comet's total balance", async () => {
-        expect((await comet.totalsCollateral(collateral.address)).totalSupplyAsset).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((await comet.totalsCollateral(await collateral.getAddress())).totalSupplyAsset).to.equal(ALICE_COLLATERAL_AMOUNT);
       });
 
       it('should accrue state during collateral supply', async () => {
         const lastUpdated = (await comet.totalsBasic()).lastAccrualTime;
-        supplyTimestamp = BigNumber.from(
-          (await ethers.provider.getBlock((await supplyTx.wait()).blockNumber)).timestamp
-        );
+        supplyTimestamp = BigInt((await ethers.provider.getBlock((await supplyTx.wait()).blockNumber)).timestamp);
 
         expect(lastUpdated - cometUpdatedTimeBefore).to.be.approximately(SKIP_TIME, 5); // 5 seconds tolerance
         expect(lastUpdated).to.equal(supplyTimestamp);
@@ -1403,15 +1405,15 @@ describe('supply', function () {
       });
 
       it('should have correct display of alice principal', async () => {
-        const timeElapsed = supplyTimestamp.sub(cometUpdatedTimeBefore);
-        const accruedIndex = cometSupplyIndexBefore.add(cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timeElapsed).div(exp(1, 18)));
+        const timeElapsed = (supplyTimestamp - cometUpdatedTimeBefore);
+        const accruedIndex = (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * timeElapsed) / exp(1, 18)));
 
         // health check that the current index is re-calculated correctly, and that it really moved
         const index = (await comet.totalsBasic()).baseSupplyIndex;
         expect(index).to.be.greaterThan(cometSupplyIndexBefore);
         expect(index).to.equal(accruedIndex);
 
-        const newBalanceFromPrincipal = alicePrincipalBefore.mul(accruedIndex).div(exp(1, 15));
+        const newBalanceFromPrincipal = ((alicePrincipalBefore * accruedIndex) / exp(1, 15));
 
         // current balance
         const newBalance = await comet.balanceOf(alice.address);
@@ -1439,11 +1441,9 @@ describe('supply', function () {
         // baseScale = 1e6 for USDC; trackingSupplyIndex is independent of the interest rate
         // Example: speed=1e15, elapsed~3600, totalSupplyBase~8e15 (~8e9 USDC principal: alice ~7e9 + bob ~1e9)
         // → delta = 1e15 * 3600 * 1e6 / 8e15 = 450
-        const timeElapsed = supplyTimestamp.sub(cometUpdatedTimeBefore);
+        const timeElapsed = (supplyTimestamp - cometUpdatedTimeBefore);
         const baseScale = exp(1, 6);
-        const expectedTrackingSupplyIndex = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
+        const expectedTrackingSupplyIndex = (trackingSupplyIndexBefore + (((baseTrackingSupplySpeedVal * timeElapsed) * baseScale) / totalSupplyBefore));
         expect((await comet.totalsBasic()).trackingSupplyIndex).to.equal(expectedTrackingSupplyIndex);
       });
 
@@ -1460,10 +1460,8 @@ describe('supply', function () {
         // baseSupplyIndex += mulFactor(baseSupplyIndex, supplyRate * timeElapsed)
         //                  = baseSupplyIndex + baseSupplyIndex * supplyRate * timeElapsed / 1e18
         // supplyRate is the rate at the real utilization read in `before` (the base rate here), so the index moves
-        const timeElapsed = supplyTimestamp.sub(cometUpdatedTimeBefore);
-        const expectedBaseSupplyIndex = cometSupplyIndexBefore.add(
-          cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timeElapsed).div(exp(1, 18))
-        );
+        const timeElapsed = (supplyTimestamp - cometUpdatedTimeBefore);
+        const expectedBaseSupplyIndex = (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * timeElapsed) / exp(1, 18)));
         expect(cometSupplyRateBefore).to.be.greaterThan(0);
         expect((await comet.totalsBasic()).baseSupplyIndex).to.be.greaterThan(cometSupplyIndexBefore);
         expect((await comet.totalsBasic()).baseSupplyIndex).to.equal(expectedBaseSupplyIndex);
@@ -1473,10 +1471,8 @@ describe('supply', function () {
         // baseBorrowIndex += mulFactor(baseBorrowIndex, borrowRate * timeElapsed)
         //                  = baseBorrowIndex + baseBorrowIndex * borrowRate * timeElapsed / 1e18
         // With no borrows, getBorrowRate returns 0 and the borrow index is unchanged
-        const timeElapsed = supplyTimestamp.sub(cometUpdatedTimeBefore);
-        const expectedBaseBorrowIndex = cometBorrowIndexBefore.add(
-          cometBorrowIndexBefore.mul(borrowRateBefore).mul(timeElapsed).div(exp(1, 18))
-        );
+        const timeElapsed = (supplyTimestamp - cometUpdatedTimeBefore);
+        const expectedBaseBorrowIndex = (cometBorrowIndexBefore + (((cometBorrowIndexBefore * borrowRateBefore) * timeElapsed) / exp(1, 18)));
         expect((await comet.totalsBasic()).baseBorrowIndex).to.equal(expectedBaseBorrowIndex);
       });
 
@@ -1487,17 +1483,13 @@ describe('supply', function () {
         //   baseTrackingAccrued += principal * indexDelta / trackingIndexScale / accrualDescaleFactor
         // accrualDescaleFactor = baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6 = 1 for USDC
         // trackingIndexScale = 1e15 (default)
-        const timeElapsed = supplyTimestamp.sub(cometUpdatedTimeBefore);
+        const timeElapsed = (supplyTimestamp - cometUpdatedTimeBefore);
         const baseScale = exp(1, 6);
-        const trackingSupplyIndexNew = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBefore)
-        );
+        const trackingSupplyIndexNew = (trackingSupplyIndexBefore + (((baseTrackingSupplySpeedVal * timeElapsed) * baseScale) / totalSupplyBefore));
         // indexDelta spans from alice's last synced tracking index to the new global index
-        const indexDelta = trackingSupplyIndexNew.sub(aliceBaseTrackingIndexBefore);
+        const indexDelta = (trackingSupplyIndexNew - aliceBaseTrackingIndexBefore);
         // accrualDescaleFactor = 1 for USDC (baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6)
-        const expectedAccrued = aliceBaseTrackingAccruedBefore.add(
-          alicePrincipalBefore.mul(indexDelta).div(trackingIndexScaleVal)
-        );
+        const expectedAccrued = (aliceBaseTrackingAccruedBefore + ((alicePrincipalBefore * indexDelta) / trackingIndexScaleVal));
         expect((await comet.userBasic(alice.address)).baseTrackingAccrued).to.equal(expectedAccrued);
       });
 
@@ -1509,12 +1501,12 @@ describe('supply', function () {
       });
 
       it('should allow deposit more of the same collateral', async () => {
-        aliceCollateralBalanceBefore = (await comet.userCollateral(alice.address, collateral.address)).balance;
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
-        await comet.connect(alice).supply(collateral.address, ALICE_COLLATERAL_AMOUNT);
+        aliceCollateralBalanceBefore = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        await comet.connect(alice).supply(await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
 
-        expect((await comet.userCollateral(alice.address, collateral.address)).balance).to.equal(
-          aliceCollateralBalanceBefore.add(ALICE_COLLATERAL_AMOUNT)
+        expect((await comet.userCollateral(alice.address, await collateral.getAddress())).balance).to.equal(
+          (aliceCollateralBalanceBefore + ALICE_COLLATERAL_AMOUNT)
         );
       });
 
@@ -1522,29 +1514,29 @@ describe('supply', function () {
         await collaterals['WETH'].allocateTo(alice.address, ALICE_ANOTHER_COLLATERAL_AMOUNT); //0.1 token
 
         // health check
-        expect((await comet.userCollateral(alice.address, collaterals['WETH'].address)).balance).to.equal(0);
+        expect((await comet.userCollateral(alice.address, await collaterals['WETH'].getAddress())).balance).to.equal(0);
 
-        await collaterals['WETH'].connect(alice).approve(comet.address, ALICE_ANOTHER_COLLATERAL_AMOUNT);
-        await comet.connect(alice).supply(collaterals['WETH'].address, ALICE_ANOTHER_COLLATERAL_AMOUNT);
+        await collaterals['WETH'].connect(alice).approve(await comet.getAddress(), ALICE_ANOTHER_COLLATERAL_AMOUNT);
+        await comet.connect(alice).supply(await collaterals['WETH'].getAddress(), ALICE_ANOTHER_COLLATERAL_AMOUNT);
 
-        expect((await comet.userCollateral(alice.address, collaterals['WETH'].address)).balance).to.equal(ALICE_ANOTHER_COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(alice.address, await collaterals['WETH'].getAddress())).balance).to.equal(ALICE_ANOTHER_COLLATERAL_AMOUNT);
       });
 
       it('should have no impact on a previous collateral deposit', async () => {
-        expect((await comet.userCollateral(alice.address, collateral.address)).balance).to.equal(
-          aliceCollateralBalanceBefore.add(ALICE_COLLATERAL_AMOUNT)
+        expect((await comet.userCollateral(alice.address, await collateral.getAddress())).balance).to.equal(
+          (aliceCollateralBalanceBefore + ALICE_COLLATERAL_AMOUNT)
         );
       });
 
       it('supply of collateral from Bob should not affect Alice', async () => {
-        const aliceBalanceBefore = (await comet.userCollateral(alice.address, collateral.address)).balance;
-        const totalCollateralSupplyBefore = (await comet.totalsCollateral(collateral.address)).totalSupplyAsset;
+        const aliceBalanceBefore = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+        const totalCollateralSupplyBefore = (await comet.totalsCollateral(await collateral.getAddress())).totalSupplyAsset;
 
-        await collateral.connect(bob).approve(comet.address, ALICE_ANOTHER_COLLATERAL_AMOUNT);
-        await comet.connect(bob).supply(collateral.address, ALICE_ANOTHER_COLLATERAL_AMOUNT);
+        await collateral.connect(bob).approve(await comet.getAddress(), ALICE_ANOTHER_COLLATERAL_AMOUNT);
+        await comet.connect(bob).supply(await collateral.getAddress(), ALICE_ANOTHER_COLLATERAL_AMOUNT);
 
-        expect((await comet.userCollateral(alice.address, collateral.address)).balance).to.equal(aliceBalanceBefore);
-        expect((await comet.totalsCollateral(collateral.address)).totalSupplyAsset).to.equal(totalCollateralSupplyBefore.add(ALICE_ANOTHER_COLLATERAL_AMOUNT));
+        expect((await comet.userCollateral(alice.address, await collateral.getAddress())).balance).to.equal(aliceBalanceBefore);
+        expect((await comet.totalsCollateral(await collateral.getAddress())).totalSupplyAsset).to.equal((totalCollateralSupplyBefore + ALICE_ANOTHER_COLLATERAL_AMOUNT));
       });
     });
 
@@ -1558,24 +1550,24 @@ describe('supply', function () {
       const ALICE_BORROW_AMOUNT: bigint = exp(400, 6);
       const ALICE_COLLATERAL_SUPPLY: bigint = exp(1, 18); // 1 COMP
 
-      let baseSupplyIndexBefore: BigNumber;
-      let baseBorrowIndexBefore: BigNumber;
-      let trackingSupplyIndexBefore: BigNumber;
-      let trackingBorrowIndexBefore: BigNumber;
-      let totalSupplyBaseBefore: BigNumber;
-      let totalBorrowBaseBefore: BigNumber;
-      let lastAccrualTimeBefore: number;
-      let alicePrincipalBefore: BigNumber;
-      let aliceBaseTrackingIndexBefore: BigNumber;
-      let aliceBaseTrackingAccruedBefore: BigNumber;
-      let baseTrackingSupplySpeedVal: BigNumber;
-      let baseTrackingBorrowSpeedVal: BigNumber;
-      let trackingIndexScaleVal: BigNumber;
-      let supplyRateBefore: BigNumber;
-      let borrowRateBefore: BigNumber;
-      let utilizationBefore: BigNumber;
-      let supplyCollateralTx: ContractTransaction;
-      let supplyTimestamp: number;
+      let baseSupplyIndexBefore: bigint;
+      let baseBorrowIndexBefore: bigint;
+      let trackingSupplyIndexBefore: bigint;
+      let trackingBorrowIndexBefore: bigint;
+      let totalSupplyBaseBefore: bigint;
+      let totalBorrowBaseBefore: bigint;
+      let lastAccrualTimeBefore: bigint;
+      let alicePrincipalBefore: bigint;
+      let aliceBaseTrackingIndexBefore: bigint;
+      let aliceBaseTrackingAccruedBefore: bigint;
+      let baseTrackingSupplySpeedVal: bigint;
+      let baseTrackingBorrowSpeedVal: bigint;
+      let trackingIndexScaleVal: bigint;
+      let supplyRateBefore: bigint;
+      let borrowRateBefore: bigint;
+      let utilizationBefore: bigint;
+      let supplyCollateralTx: ContractTransactionResponse;
+      let supplyTimestamp: bigint;
 
       // As this is additional edge case block, we take snapshot to restore state after it
       let snapshot: SnapshotRestorer;
@@ -1587,7 +1579,7 @@ describe('supply', function () {
         // which makes totalBorrowBase > 0 and creates non-zero utilization and rates.
         // Her existing collateral (1 COMP + 0.1 WETH ≈ $475) covers the $400 USDC net borrow.
         const aliceDisplayBalance = await comet.balanceOf(alice.address);
-        await comet.connect(alice).withdraw(baseToken.address, aliceDisplayBalance.add(ALICE_BORROW_AMOUNT));
+        await comet.connect(alice).withdraw(await baseToken.getAddress(), (aliceDisplayBalance + ALICE_BORROW_AMOUNT));
 
         // Capture global indices and alice state right before the time advance
         const totals = await comet.totalsBasic();
@@ -1613,7 +1605,7 @@ describe('supply', function () {
         aliceBaseTrackingIndexBefore = aliceBasic.baseTrackingIndex;
         aliceBaseTrackingAccruedBefore = aliceBasic.baseTrackingAccrued;
 
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_SUPPLY);
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_SUPPLY);
       });
 
       it('health check: alice has a negative base principal (net borrower)', () => {
@@ -1635,9 +1627,9 @@ describe('supply', function () {
       });
 
       it('alice supplies COMP collateral, triggering accrueAccountInternal', async () => {
-        supplyCollateralTx = await comet.connect(alice).supply(collateral.address, ALICE_COLLATERAL_SUPPLY);
-        await expect(supplyCollateralTx).to.not.be.reverted;
-        supplyTimestamp = (await ethers.provider.getBlock((await supplyCollateralTx.wait()).blockNumber)).timestamp;
+        supplyCollateralTx = await comet.connect(alice).supply(await collateral.getAddress(), ALICE_COLLATERAL_SUPPLY);
+        await expect(supplyCollateralTx).to.not.revert(ethers);
+        supplyTimestamp = BigInt((await ethers.provider.getBlock((await supplyCollateralTx.wait()).blockNumber)).timestamp);
       });
 
       it('baseSupplyIndex grows when supply rate is non-zero', async () => {
@@ -1645,10 +1637,8 @@ describe('supply', function () {
         //                  = baseSupplyIndex + baseSupplyIndex * supplyRate * timeElapsed / 1e18
         // supplyRate > 0 because utilization > 0 (alice's 400 USDC borrow)
         // Unlike the zero-borrow case above, this index now actually grows
-        const timeElapsed = BigNumber.from(supplyTimestamp - lastAccrualTimeBefore);
-        const expectedIndex = baseSupplyIndexBefore.add(
-          baseSupplyIndexBefore.mul(supplyRateBefore).mul(timeElapsed).div(exp(1, 18))
-        );
+        const timeElapsed = BigInt((supplyTimestamp - lastAccrualTimeBefore));
+        const expectedIndex = (baseSupplyIndexBefore + (((baseSupplyIndexBefore * supplyRateBefore) * timeElapsed) / exp(1, 18)));
         expect((await comet.totalsBasic()).baseSupplyIndex).to.equal(expectedIndex);
       });
 
@@ -1656,32 +1646,26 @@ describe('supply', function () {
         // baseBorrowIndex += mulFactor(baseBorrowIndex, borrowRate * timeElapsed)
         //                  = baseBorrowIndex + baseBorrowIndex * borrowRate * timeElapsed / 1e18
         // borrowRate > 0 because totalBorrowBase > 0 and utilization > 0
-        const timeElapsed = BigNumber.from(supplyTimestamp - lastAccrualTimeBefore);
-        const expectedIndex = baseBorrowIndexBefore.add(
-          baseBorrowIndexBefore.mul(borrowRateBefore).mul(timeElapsed).div(exp(1, 18))
-        );
+        const timeElapsed = BigInt((supplyTimestamp - lastAccrualTimeBefore));
+        const expectedIndex = (baseBorrowIndexBefore + (((baseBorrowIndexBefore * borrowRateBefore) * timeElapsed) / exp(1, 18)));
         expect((await comet.totalsBasic()).baseBorrowIndex).to.equal(expectedIndex);
       });
 
       it('trackingBorrowIndex grows when totalBorrowBase exceeds baseMinForRewards', async () => {
         // trackingBorrowIndex += divBaseWei(baseTrackingBorrowSpeed * timeElapsed, totalBorrowBase)
         //                      = baseTrackingBorrowSpeed * timeElapsed * baseScale / totalBorrowBase
-        const timeElapsed = BigNumber.from(supplyTimestamp - lastAccrualTimeBefore);
+        const timeElapsed = BigInt((supplyTimestamp - lastAccrualTimeBefore));
         const baseScale = exp(1, 6);
-        const expectedIndex = trackingBorrowIndexBefore.add(
-          baseTrackingBorrowSpeedVal.mul(timeElapsed).mul(baseScale).div(totalBorrowBaseBefore)
-        );
+        const expectedIndex = (trackingBorrowIndexBefore + (((baseTrackingBorrowSpeedVal * timeElapsed) * baseScale) / totalBorrowBaseBefore));
         expect((await comet.totalsBasic()).trackingBorrowIndex).to.equal(expectedIndex);
       });
 
       it('trackingSupplyIndex also grows when totalSupplyBase exceeds baseMinForRewards', async () => {
         // trackingSupplyIndex += divBaseWei(baseTrackingSupplySpeed * timeElapsed, totalSupplyBase)
         //                      = baseTrackingSupplySpeed * timeElapsed * baseScale / totalSupplyBase
-        const timeElapsed = BigNumber.from(supplyTimestamp - lastAccrualTimeBefore);
+        const timeElapsed = BigInt((supplyTimestamp - lastAccrualTimeBefore));
         const baseScale = exp(1, 6);
-        const expectedIndex = trackingSupplyIndexBefore.add(
-          baseTrackingSupplySpeedVal.mul(timeElapsed).mul(baseScale).div(totalSupplyBaseBefore)
-        );
+        const expectedIndex = (trackingSupplyIndexBefore + (((baseTrackingSupplySpeedVal * timeElapsed) * baseScale) / totalSupplyBaseBefore));
         expect((await comet.totalsBasic()).trackingSupplyIndex).to.equal(expectedIndex);
       });
 
@@ -1692,17 +1676,13 @@ describe('supply', function () {
         // alice.baseTrackingIndex was set to trackingBorrowIndex at withdrawal time (same block as capture),
         // so indexDelta = trackingBorrowIndex_new - trackingBorrowIndexBefore
         // accrualDescaleFactor = baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6 = 1 for USDC
-        const timeElapsed = BigNumber.from(supplyTimestamp - lastAccrualTimeBefore);
+        const timeElapsed = BigInt((supplyTimestamp - lastAccrualTimeBefore));
         const baseScale = exp(1, 6);
-        const trackingBorrowIndexNew = trackingBorrowIndexBefore.add(
-          baseTrackingBorrowSpeedVal.mul(timeElapsed).mul(baseScale).div(totalBorrowBaseBefore)
-        );
+        const trackingBorrowIndexNew = (trackingBorrowIndexBefore + (((baseTrackingBorrowSpeedVal * timeElapsed) * baseScale) / totalBorrowBaseBefore));
         // indexDelta spans from alice's last synced borrow tracking index to the new global value
-        const indexDelta = trackingBorrowIndexNew.sub(aliceBaseTrackingIndexBefore);
+        const indexDelta = (trackingBorrowIndexNew - aliceBaseTrackingIndexBefore);
         // accrualDescaleFactor = 1 for USDC (baseScale / BASE_ACCRUAL_SCALE = 1e6 / 1e6)
-        const expectedAccrued = aliceBaseTrackingAccruedBefore.add(
-          alicePrincipalBefore.abs().mul(indexDelta).div(trackingIndexScaleVal)
-        );
+        const expectedAccrued = (aliceBaseTrackingAccruedBefore + ((abs(alicePrincipalBefore) * indexDelta) / trackingIndexScaleVal));
         expect((await comet.userBasic(alice.address)).baseTrackingAccrued).to.equal(expectedAccrued);
       });
 
@@ -1728,7 +1708,7 @@ describe('supply', function () {
 
       it("utilization is consistent with the comet's displayed totals", async () => {
         // cross-check against the public views instead of re-deriving it from the stored indices
-        const expectedUtilization = (await comet.totalBorrow()).mul(exp(1, 18)).div(await comet.totalSupply());
+        const expectedUtilization = (((await comet.totalBorrow()) * exp(1, 18)) / await comet.totalSupply());
         expect(await comet.getUtilization()).to.equal(expectedUtilization);
       });
 
@@ -1740,45 +1720,43 @@ describe('supply', function () {
   });
 
   describe('supply flows variations (from/to)', function () {
-    const ALICE_BASE_AMOUNT: BigNumber = ethers.utils.parseUnits('0.05', baseTokenDecimals); //0.05 of base token
-    const ALICE_COLLATERAL_AMOUNT: BigNumber = ethers.utils.parseUnits('0.2', 18); //0.2 of token
-    let cometBaseBalanceBefore: BigNumber;
-    let aliceBaseBalanceBefore: BigNumber;
-    let cometCollateralBalanceBefore: BigNumber;
-    let aliceCollateralBalanceBefore: BigNumber;
-    let aliceCollateralBefore: BigNumber;
-    let bobCollateralBefore: BigNumber;
+    const ALICE_BASE_AMOUNT: bigint = parseUnits('0.05', baseTokenDecimals); //0.05 of base token
+    const ALICE_COLLATERAL_AMOUNT: bigint = parseUnits('0.2', 18); //0.2 of token
+    let cometBaseBalanceBefore: bigint;
+    let aliceBaseBalanceBefore: bigint;
+    let cometCollateralBalanceBefore: bigint;
+    let aliceCollateralBalanceBefore: bigint;
+    let aliceCollateralBefore: bigint;
+    let bobCollateralBefore: bigint;
 
-    let alicePrincipalBefore: BigNumber;
-    let bobPrincipalBefore: BigNumber;
-    let cometSupplyIndexBefore: BigNumber;
-    let cometSupplyRateBefore: BigNumber;
-    let cometUpdatedTimeBefore: number;
+    let alicePrincipalBefore: bigint;
+    let bobPrincipalBefore: bigint;
+    let cometSupplyIndexBefore: bigint;
+    let cometSupplyRateBefore: bigint;
+    let cometUpdatedTimeBefore: bigint;
 
     let collateral: FaucetToken | NonStandardFaucetFeeToken;
 
     /** Index after accruing at the rate read in `before` from the last accrual up to `timestamp`. */
-    function accruedSupplyIndex(timestamp: number): BigNumber {
-      return cometSupplyIndexBefore.add(
-        cometSupplyIndexBefore.mul(cometSupplyRateBefore).mul(timestamp - cometUpdatedTimeBefore).div(exp(1, 18))
-      );
+    function accruedSupplyIndex(timestamp: bigint): bigint {
+      return (cometSupplyIndexBefore + (((cometSupplyIndexBefore * cometSupplyRateBefore) * (timestamp - cometUpdatedTimeBefore)) / exp(1, 18)));
     }
 
     before(async function () {
       collateral = collaterals['COMP'];
-      const collateralIndex = (await comet.getAssetInfoByAddress(collateral.address)).offset;
+      const collateralIndex = (await comet.getAssetInfoByAddress(await collateral.getAddress())).offset;
       const supplyCap = (await comet.getAssetInfo(collateralIndex)).supplyCap;
-      await collateral.allocateTo(alice.address, supplyCap.add(exp(1, 18)));
+      await collateral.allocateTo(alice.address, (supplyCap + exp(1, 18)));
       await collateral.allocateTo(bob.address, exp(1e10, 18));
 
       const totals = await comet.totalsBasic();
-      cometBaseBalanceBefore = await baseToken.balanceOf(comet.address);
+      cometBaseBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
       aliceBaseBalanceBefore = await baseToken.balanceOf(alice.address);
-      cometCollateralBalanceBefore = await collateral.balanceOf(comet.address);
+      cometCollateralBalanceBefore = await collateral.balanceOf(await comet.getAddress());
       aliceCollateralBalanceBefore = await collateral.balanceOf(alice.address);
 
-      aliceCollateralBefore = (await comet.userCollateral(alice.address, collateral.address)).balance;
-      bobCollateralBefore = (await comet.userCollateral(bob.address, collateral.address)).balance;
+      aliceCollateralBefore = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+      bobCollateralBefore = (await comet.userCollateral(bob.address, await collateral.getAddress())).balance;
 
       cometSupplyIndexBefore = totals.baseSupplyIndex;
       cometSupplyRateBefore = await comet.getSupplyRate(await comet.getUtilization());
@@ -1794,16 +1772,16 @@ describe('supply', function () {
     describe('supplyTo', function () {
       it('reverts for asset other than base or collateral', async () => {
         await unsupportedToken.allocateTo(alice.address, exp(1, 18));
-        await unsupportedToken.connect(alice).approve(comet.address, exp(1, 18));
-        await expect(comet.connect(alice).supplyTo(bob.address, unsupportedToken.address, 1)).to.be.revertedWithCustomError(comet, 'BadAsset');
+        await unsupportedToken.connect(alice).approve(await comet.getAddress(), exp(1, 18));
+        await expect(comet.connect(alice).supplyTo(bob.address, await unsupportedToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'BadAsset');
       });
 
       it('reverts when protocol paused', async () => {
         await comet.connect(pauseGuardian).pause(true, false, false, false, false);
         expect(await comet.isSupplyPaused()).to.be.true;
 
-        await baseToken.connect(alice).approve(comet.address, 1);
-        await expect(comet.connect(alice).supplyTo(bob.address, baseToken.address, 1)).to.be.revertedWithCustomError(comet, 'Paused');
+        await baseToken.connect(alice).approve(await comet.getAddress(), 1);
+        await expect(comet.connect(alice).supplyTo(bob.address, await baseToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'Paused');
         await comet.connect(pauseGuardian).pause(false, false, false, false, false);
       });
 
@@ -1811,17 +1789,17 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pauseBaseSupply(true);
         expect(await comet.isBaseSupplyPaused()).to.be.true;
 
-        await expect(comet.connect(alice).supplyTo(bob.address, baseToken.address, 1)).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
+        await expect(comet.connect(alice).supplyTo(bob.address, await baseToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
         await comet.connect(pauseGuardian).pauseBaseSupply(false);
       });
 
       it('should accrue state (same as supply())', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await comet.connect(alice).supplyTo(bob.address, baseToken.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await comet.connect(alice).supplyTo(bob.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT);
 
-        const now = (await ethers.provider.getBlock('latest')).timestamp;
+        const now = BigInt((await ethers.provider.getBlock('latest')).timestamp);
         expect((await comet.totalsBasic()).lastAccrualTime).to.equal(now);
         // the index accrued at the base rate over the skipped hour, as in supply()
         expect(cometSupplyRateBefore).to.be.greaterThan(0);
@@ -1834,16 +1812,16 @@ describe('supply', function () {
       it('should supply base asset to the dst', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await comet.connect(alice).supplyTo(bob.address, baseToken.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await comet.connect(alice).supplyTo(bob.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT);
 
         // token is transferred
-        expect(aliceBaseBalanceBefore.sub(await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
-        expect((await baseToken.balanceOf(comet.address)).sub(cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
+        expect((aliceBaseBalanceBefore - await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
+        expect(((await baseToken.balanceOf(await comet.getAddress())) - cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
 
         // alice principal is unchanged
         const alicePrincipalAfter = (await comet.userBasic(alice.address)).principal;
-        expect(alicePrincipalBefore.sub(alicePrincipalAfter)).to.equal(0);
+        expect((alicePrincipalBefore - alicePrincipalAfter)).to.equal(0);
 
         // bob's principal grows
         // correctness of principal calculation is already checked in previous testcases
@@ -1855,12 +1833,12 @@ describe('supply', function () {
       it('should supply base asset if dst == msg.sender', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await comet.connect(alice).supplyTo(alice.address, baseToken.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await comet.connect(alice).supplyTo(alice.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT);
 
         // token is transferred
-        expect(aliceBaseBalanceBefore.sub(await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
-        expect((await baseToken.balanceOf(comet.address)).sub(cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
+        expect((aliceBaseBalanceBefore - await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
+        expect(((await baseToken.balanceOf(await comet.getAddress())) - cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
 
         // alice principal grows
         // correctness of principal calculation is already checked in previous testcases
@@ -1872,20 +1850,20 @@ describe('supply', function () {
       it('should supply collateral asset to the dst', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
-        await comet.connect(alice).supplyTo(bob.address, collateral.address, ALICE_COLLATERAL_AMOUNT);
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        await comet.connect(alice).supplyTo(bob.address, await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
 
         // token is transferred
-        expect(aliceCollateralBalanceBefore.sub(await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
-        expect((await collateral.balanceOf(comet.address)).sub(cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((aliceCollateralBalanceBefore - await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect(((await collateral.balanceOf(await comet.getAddress())) - cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         // alice collateral balance is unchanged
-        const aliceCollateralAfter = (await comet.userCollateral(alice.address, collateral.address)).balance;
-        expect(aliceCollateralBefore.sub(aliceCollateralAfter)).to.equal(0);
+        const aliceCollateralAfter = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+        expect((aliceCollateralBefore - aliceCollateralAfter)).to.equal(0);
 
         // bob's collateral balance grows
-        const bobCollateralAfter = (await comet.userCollateral(bob.address, collateral.address)).balance;
-        expect(bobCollateralAfter.sub(bobCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        const bobCollateralAfter = (await comet.userCollateral(bob.address, await collateral.getAddress())).balance;
+        expect((bobCollateralAfter - bobCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         await snapshot.restore();
       });
@@ -1893,16 +1871,16 @@ describe('supply', function () {
       it('should supply collateral asset if dst == msg.sender', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
-        await comet.connect(alice).supplyTo(alice.address, collateral.address, ALICE_COLLATERAL_AMOUNT);
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        await comet.connect(alice).supplyTo(alice.address, await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
 
         // token is transferred
-        expect(aliceCollateralBalanceBefore.sub(await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
-        expect((await collateral.balanceOf(comet.address)).sub(cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((aliceCollateralBalanceBefore - await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect(((await collateral.balanceOf(await comet.getAddress())) - cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         // alice's collateral balance grows
-        const aliceCollateralAfter = (await comet.userCollateral(alice.address, collateral.address)).balance;
-        expect(aliceCollateralAfter.sub(aliceCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        const aliceCollateralAfter = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+        expect((aliceCollateralAfter - aliceCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         await snapshot.restore();
       });
@@ -1914,19 +1892,19 @@ describe('supply', function () {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
         await baseToken.allocateTo(alice.address, 1);
-        await baseToken.connect(alice).approve(comet.address, 1);
+        await baseToken.connect(alice).approve(await comet.getAddress(), 1);
 
-        await expect(comet.connect(alice).supplyFrom(alice.address, ethers.constants.AddressZero, baseToken.address, 1))
+        await expect(comet.connect(alice).supplyFrom(alice.address, ZeroAddress, await baseToken.getAddress(), 1))
           .to.emit(comet, 'Supply')
-          .withArgs(alice.address, ethers.constants.AddressZero, 1);
+          .withArgs(alice.address, ZeroAddress, 1);
 
         await snapshot.restore();
       });
- 
+
       it('reverts for asset other than base or collateral', async () => {
         await unsupportedToken.allocateTo(alice.address, exp(1, 18));
-        await unsupportedToken.connect(alice).approve(comet.address, exp(1, 18));
-        await expect(comet.connect(alice).supplyFrom(alice.address, bob.address, unsupportedToken.address, 1)).to.be.revertedWithCustomError(
+        await unsupportedToken.connect(alice).approve(await comet.getAddress(), exp(1, 18));
+        await expect(comet.connect(alice).supplyFrom(alice.address, bob.address, await unsupportedToken.getAddress(), 1)).to.be.revertedWithCustomError(
           comet,
           'BadAsset'
         );
@@ -1934,12 +1912,12 @@ describe('supply', function () {
 
       it('reverts with Unauthorized when the sender has no permission from `from` (base asset)', async () => {
         // alice approved the comet, so only the permission check can stop bob from pulling her tokens
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
         expect(await comet.isAllowed(alice.address, bob.address)).to.be.false;
         const aliceTokensBefore = await baseToken.balanceOf(alice.address);
         const bobPrincipalBeforeCall = (await comet.userBasic(bob.address)).principal;
 
-        await expect(comet.connect(bob).supplyFrom(alice.address, bob.address, baseToken.address, ALICE_BASE_AMOUNT))
+        await expect(comet.connect(bob).supplyFrom(alice.address, bob.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'Unauthorized');
 
         expect(await baseToken.balanceOf(alice.address)).to.equal(aliceTokensBefore);
@@ -1947,16 +1925,16 @@ describe('supply', function () {
       });
 
       it('reverts with Unauthorized when the sender has no permission from `from` (collateral asset)', async () => {
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
         expect(await comet.isAllowed(alice.address, bob.address)).to.be.false;
         const aliceTokensBefore = await collateral.balanceOf(alice.address);
-        const bobCollateralBeforeCall = (await comet.userCollateral(bob.address, collateral.address)).balance;
+        const bobCollateralBeforeCall = (await comet.userCollateral(bob.address, await collateral.getAddress())).balance;
 
-        await expect(comet.connect(bob).supplyFrom(alice.address, bob.address, collateral.address, ALICE_COLLATERAL_AMOUNT))
+        await expect(comet.connect(bob).supplyFrom(alice.address, bob.address, await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'Unauthorized');
 
         expect(await collateral.balanceOf(alice.address)).to.equal(aliceTokensBefore);
-        expect((await comet.userCollateral(bob.address, collateral.address)).balance).to.equal(bobCollateralBeforeCall);
+        expect((await comet.userCollateral(bob.address, await collateral.getAddress())).balance).to.equal(bobCollateralBeforeCall);
       });
 
       it('reverts with Unauthorized after the permission is revoked', async () => {
@@ -1964,14 +1942,14 @@ describe('supply', function () {
         await comet.connect(alice).allow(bob.address, false);
         expect(await comet.isAllowed(alice.address, bob.address)).to.be.false;
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await expect(comet.connect(bob).supplyFrom(alice.address, bob.address, baseToken.address, ALICE_BASE_AMOUNT))
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await expect(comet.connect(bob).supplyFrom(alice.address, bob.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'Unauthorized');
       });
 
       it('the sender cannot supply from `from` even to `from` itself without permission', async () => {
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await expect(comet.connect(bob).supplyFrom(alice.address, alice.address, baseToken.address, ALICE_BASE_AMOUNT))
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await expect(comet.connect(bob).supplyFrom(alice.address, alice.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT))
           .to.be.revertedWithCustomError(comet, 'Unauthorized');
       });
 
@@ -1979,8 +1957,8 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pause(true, false, false, false, false);
         expect(await comet.isSupplyPaused()).to.be.true;
 
-        await baseToken.connect(alice).approve(comet.address, 1);
-        await expect(comet.connect(alice).supplyFrom(alice.address, bob.address, baseToken.address, 1)).to.be.revertedWithCustomError(
+        await baseToken.connect(alice).approve(await comet.getAddress(), 1);
+        await expect(comet.connect(alice).supplyFrom(alice.address, bob.address, await baseToken.getAddress(), 1)).to.be.revertedWithCustomError(
           comet,
           'Paused'
         );
@@ -1991,17 +1969,17 @@ describe('supply', function () {
         await comet.connect(pauseGuardian).pauseBaseSupply(true);
         expect(await comet.isBaseSupplyPaused()).to.be.true;
 
-        await expect(comet.connect(alice).supplyFrom(alice.address, bob.address, baseToken.address, 1)).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
+        await expect(comet.connect(alice).supplyFrom(alice.address, bob.address, await baseToken.getAddress(), 1)).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
         await comet.connect(pauseGuardian).pauseBaseSupply(false);
       });
 
       it('should accrue state (same as supply())', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await comet.connect(alice).supplyFrom(alice.address, bob.address, baseToken.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await comet.connect(alice).supplyFrom(alice.address, bob.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT);
 
-        const now = (await ethers.provider.getBlock('latest')).timestamp;
+        const now = BigInt((await ethers.provider.getBlock('latest')).timestamp);
         expect((await comet.totalsBasic()).lastAccrualTime).to.equal(now);
         // the index accrued at the base rate over the skipped hour, as in supply()
         expect(cometSupplyRateBefore).to.be.greaterThan(0);
@@ -2014,16 +1992,16 @@ describe('supply', function () {
       it('should supply base asset to the dst', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await comet.connect(alice).supplyFrom(alice.address, bob.address, baseToken.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await comet.connect(alice).supplyFrom(alice.address, bob.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT);
 
         // token is transferred
-        expect(aliceBaseBalanceBefore.sub(await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
-        expect((await baseToken.balanceOf(comet.address)).sub(cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
+        expect((aliceBaseBalanceBefore - await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
+        expect(((await baseToken.balanceOf(await comet.getAddress())) - cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
 
         // alice principal is unchanged
         const alicePrincipalAfter = (await comet.userBasic(alice.address)).principal;
-        expect(alicePrincipalBefore.sub(alicePrincipalAfter)).to.equal(0);
+        expect((alicePrincipalBefore - alicePrincipalAfter)).to.equal(0);
 
         // bob's principal grows
         // correctness of principal calculation is already checked in previous testcases
@@ -2035,12 +2013,12 @@ describe('supply', function () {
       it('should supply base asset if dst == msg.sender', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await baseToken.connect(alice).approve(comet.address, ALICE_BASE_AMOUNT);
-        await comet.connect(alice).supplyFrom(alice.address, alice.address, baseToken.address, ALICE_BASE_AMOUNT);
+        await baseToken.connect(alice).approve(await comet.getAddress(), ALICE_BASE_AMOUNT);
+        await comet.connect(alice).supplyFrom(alice.address, alice.address, await baseToken.getAddress(), ALICE_BASE_AMOUNT);
 
         // token is transferred
-        expect(aliceBaseBalanceBefore.sub(await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
-        expect((await baseToken.balanceOf(comet.address)).sub(cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
+        expect((aliceBaseBalanceBefore - await baseToken.balanceOf(alice.address))).to.equal(ALICE_BASE_AMOUNT);
+        expect(((await baseToken.balanceOf(await comet.getAddress())) - cometBaseBalanceBefore)).to.equal(ALICE_BASE_AMOUNT);
 
         // alice principal grows
         // correctness of principal calculation is already checked in previous testcases
@@ -2052,20 +2030,20 @@ describe('supply', function () {
       it('should supply collateral asset to the dst', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
-        await comet.connect(alice).supplyFrom(alice.address, bob.address, collateral.address, ALICE_COLLATERAL_AMOUNT);
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        await comet.connect(alice).supplyFrom(alice.address, bob.address, await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
 
         // token is transferred
-        expect(aliceCollateralBalanceBefore.sub(await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
-        expect((await collateral.balanceOf(comet.address)).sub(cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((aliceCollateralBalanceBefore - await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect(((await collateral.balanceOf(await comet.getAddress())) - cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         // alice collateral balance is unchanged
-        const aliceCollateralAfter = (await comet.userCollateral(alice.address, collateral.address)).balance;
-        expect(aliceCollateralBefore.sub(aliceCollateralAfter)).to.equal(0);
+        const aliceCollateralAfter = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+        expect((aliceCollateralBefore - aliceCollateralAfter)).to.equal(0);
 
         // bob's collateral balance grows
-        const bobCollateralAfter = (await comet.userCollateral(bob.address, collateral.address)).balance;
-        expect(bobCollateralAfter.sub(bobCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        const bobCollateralAfter = (await comet.userCollateral(bob.address, await collateral.getAddress())).balance;
+        expect((bobCollateralAfter - bobCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         await snapshot.restore();
       });
@@ -2073,16 +2051,16 @@ describe('supply', function () {
       it('should supply collateral asset if dst == msg.sender', async () => {
         const snapshot: SnapshotRestorer = await takeSnapshot();
 
-        await collateral.connect(alice).approve(comet.address, ALICE_COLLATERAL_AMOUNT);
-        await comet.connect(alice).supplyFrom(alice.address, alice.address, collateral.address, ALICE_COLLATERAL_AMOUNT);
+        await collateral.connect(alice).approve(await comet.getAddress(), ALICE_COLLATERAL_AMOUNT);
+        await comet.connect(alice).supplyFrom(alice.address, alice.address, await collateral.getAddress(), ALICE_COLLATERAL_AMOUNT);
 
         // token is transferred
-        expect(aliceCollateralBalanceBefore.sub(await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
-        expect((await collateral.balanceOf(comet.address)).sub(cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect((aliceCollateralBalanceBefore - await collateral.balanceOf(alice.address))).to.equal(ALICE_COLLATERAL_AMOUNT);
+        expect(((await collateral.balanceOf(await comet.getAddress())) - cometCollateralBalanceBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         // alice's collateral balance grows
-        const aliceCollateralAfter = (await comet.userCollateral(alice.address, collateral.address)).balance;
-        expect(aliceCollateralAfter.sub(aliceCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
+        const aliceCollateralAfter = (await comet.userCollateral(alice.address, await collateral.getAddress())).balance;
+        expect((aliceCollateralAfter - aliceCollateralBefore)).to.equal(ALICE_COLLATERAL_AMOUNT);
 
         await snapshot.restore();
       });
@@ -2091,9 +2069,9 @@ describe('supply', function () {
 
   describe('supply 24 collaterals', function () {
     const SUPPLY_COLLATERAL_AMOUNT: bigint = exp(1, 18);
-    let supplyTxs: ContractTransaction[] = [];
-    let alicePrincipalBefore: BigNumber;
-    let davePrincipalBefore: BigNumber;
+    let supplyTxs: ContractTransactionResponse[] = [];
+    let alicePrincipalBefore: bigint;
+    let davePrincipalBefore: bigint;
 
     before(async () => {
       alicePrincipalBefore = (await cometWith24Collaterals.userBasic(alice.address)).principal;
@@ -2111,8 +2089,8 @@ describe('supply', function () {
       it('should revert if specific collateral supply is paused', async () => {
         for (let i = 0; i < MAX_ASSETS; i++) {
           await tokensWith24Collaterals[`ASSET${i}`].allocateTo(alice.address, SUPPLY_COLLATERAL_AMOUNT);
-          await tokensWith24Collaterals[`ASSET${i}`].connect(alice).approve(cometWith24Collaterals.address, SUPPLY_COLLATERAL_AMOUNT);
-          await expect(cometWith24Collaterals.connect(alice).supply(tokensWith24Collaterals[`ASSET${i}`].address, SUPPLY_COLLATERAL_AMOUNT)).to.be.revertedWithCustomError(cometWith24Collaterals, 'CollateralAssetSupplyPaused').withArgs(i);
+          await tokensWith24Collaterals[`ASSET${i}`].connect(alice).approve(await cometWith24Collaterals.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          await expect(cometWith24Collaterals.connect(alice).supply(await tokensWith24Collaterals[`ASSET${i}`].getAddress(), SUPPLY_COLLATERAL_AMOUNT)).to.be.revertedWithCustomError(cometWith24Collaterals, 'CollateralAssetSupplyPaused').withArgs(i);
         }
       });
 
@@ -2130,9 +2108,9 @@ describe('supply', function () {
       it(`each collateral supply is successful`, async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
           await asset.allocateTo(alice.address, SUPPLY_COLLATERAL_AMOUNT);
-          await asset.connect(alice).approve(cometWith24Collaterals.address, SUPPLY_COLLATERAL_AMOUNT);
-          const supplyTx = await cometWith24Collaterals.connect(alice).supply(asset.address, SUPPLY_COLLATERAL_AMOUNT);
-          await expect(supplyTx).to.not.be.reverted;
+          await asset.connect(alice).approve(await cometWith24Collaterals.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          const supplyTx = await cometWith24Collaterals.connect(alice).supply(await asset.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          await expect(supplyTx).to.not.revert(ethers);
           supplyTxs.push(supplyTx);
         }
       });
@@ -2141,7 +2119,7 @@ describe('supply', function () {
         for (let i = 0; i < supplyTxs.length; i++) {
           await expect(supplyTxs[i])
             .to.emit(cometWith24Collaterals, 'SupplyCollateral')
-            .withArgs(alice.address, alice.address, Object.values(tokensWith24Collaterals)[i].address, SUPPLY_COLLATERAL_AMOUNT);
+            .withArgs(alice.address, alice.address, (await Object.values(tokensWith24Collaterals)[i].getAddress()), SUPPLY_COLLATERAL_AMOUNT);
         }
         // reset supplyTxs
         supplyTxs = [];
@@ -2149,20 +2127,20 @@ describe('supply', function () {
 
       it(`each collateral balance is equal to supplied amount`, async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect(await cometWith24Collaterals.collateralBalanceOf(alice.address, asset.address)).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
+          expect(await cometWith24Collaterals.collateralBalanceOf(alice.address, await asset.getAddress())).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
         }
       });
 
       it('alice asset list contains all collaterals', async () => {
         const assetList = await cometWith24Collaterals.getAssetList(alice.address);
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect(assetList).to.include(asset.address);
+          expect(assetList).to.include(await asset.getAddress());
         }
       });
 
       it('each collateral comet total supplied collateral amount is equal to alice supplied amount', async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect((await cometWith24Collaterals.totalsCollateral(asset.address)).totalSupplyAsset).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
+          expect((await cometWith24Collaterals.totalsCollateral(await asset.getAddress())).totalSupplyAsset).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
         }
       });
 
@@ -2181,9 +2159,9 @@ describe('supply', function () {
       it(`each collateral supplyTo is successful`, async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
           await asset.allocateTo(alice.address, SUPPLY_COLLATERAL_AMOUNT);
-          await asset.connect(alice).approve(cometWith24Collaterals.address, SUPPLY_COLLATERAL_AMOUNT);
-          const supplyToTx = await cometWith24Collaterals.connect(alice).supplyTo(dave.address, asset.address, SUPPLY_COLLATERAL_AMOUNT);
-          await expect(supplyToTx).to.not.be.reverted;
+          await asset.connect(alice).approve(await cometWith24Collaterals.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          const supplyToTx = await cometWith24Collaterals.connect(alice).supplyTo(dave.address, await asset.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          await expect(supplyToTx).to.not.revert(ethers);
           supplyTxs.push(supplyToTx);
         }
       });
@@ -2193,7 +2171,7 @@ describe('supply', function () {
         for (let i = 0; i < assets.length; i++) {
           await expect(supplyTxs[i])
             .to.emit(cometWith24Collaterals, 'SupplyCollateral')
-            .withArgs(alice.address, dave.address, assets[i].address, SUPPLY_COLLATERAL_AMOUNT);
+            .withArgs(alice.address, dave.address, await assets[i].getAddress(), SUPPLY_COLLATERAL_AMOUNT);
         }
         // reset supplyTxs
         supplyTxs = [];
@@ -2201,22 +2179,22 @@ describe('supply', function () {
 
       it(`each collateral balance for dave is equal to supplied amount`, async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect(await cometWith24Collaterals.collateralBalanceOf(dave.address, asset.address)).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
+          expect(await cometWith24Collaterals.collateralBalanceOf(dave.address, await asset.getAddress())).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
         }
       });
 
       it('dave asset list contains all collaterals', async () => {
         const assetList = await cometWith24Collaterals.getAssetList(dave.address);
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect(assetList).to.include(asset.address);
+          expect(assetList).to.include(await asset.getAddress());
         }
       });
 
       it('each collateral comet total supplied collateral amount is equal to alice supplied amount', async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect((await cometWith24Collaterals.totalsCollateral(asset.address)).totalSupplyAsset).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
+          expect((await cometWith24Collaterals.totalsCollateral(await asset.getAddress())).totalSupplyAsset).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
         }
-      }); 
+      });
 
       it('dave principal is not changed', async () => {
         expect((await cometWith24Collaterals.userBasic(dave.address)).principal).to.be.equal(davePrincipalBefore);
@@ -2233,9 +2211,9 @@ describe('supply', function () {
       it(`each collateral supplyFrom is successful`, async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
           await asset.allocateTo(alice.address, SUPPLY_COLLATERAL_AMOUNT);
-          await asset.connect(alice).approve(cometWith24Collaterals.address, SUPPLY_COLLATERAL_AMOUNT);
-          const supplyFromTx = await cometWith24Collaterals.connect(dave).supplyFrom(alice.address, alice.address, asset.address, SUPPLY_COLLATERAL_AMOUNT);
-          await expect(supplyFromTx).to.not.be.reverted;
+          await asset.connect(alice).approve(await cometWith24Collaterals.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          const supplyFromTx = await cometWith24Collaterals.connect(dave).supplyFrom(alice.address, alice.address, await asset.getAddress(), SUPPLY_COLLATERAL_AMOUNT);
+          await expect(supplyFromTx).to.not.revert(ethers);
           supplyTxs.push(supplyFromTx);
         }
       });
@@ -2245,28 +2223,28 @@ describe('supply', function () {
         for (let i = 0; i < assets.length; i++) {
           await expect(supplyTxs[i])
             .to.emit(cometWith24Collaterals, 'SupplyCollateral')
-            .withArgs(alice.address, alice.address, assets[i].address, SUPPLY_COLLATERAL_AMOUNT);
+            .withArgs(alice.address, alice.address, await assets[i].getAddress(), SUPPLY_COLLATERAL_AMOUNT);
         }
       });
 
       it(`each collateral balance for alice is equal to supplied amount`, async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect(await cometWith24Collaterals.collateralBalanceOf(alice.address, asset.address)).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
+          expect(await cometWith24Collaterals.collateralBalanceOf(alice.address, await asset.getAddress())).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
         }
       });
 
       it('alice asset list contains all collaterals', async () => {
         const assetList = await cometWith24Collaterals.getAssetList(alice.address);
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect(assetList).to.include(asset.address);
+          expect(assetList).to.include(await asset.getAddress());
         }
       });
 
       it('each collateral comet total supplied collateral amount is equal to alice supplied amount', async () => {
         for (const asset of Object.values(tokensWith24Collaterals)) {
-          expect((await cometWith24Collaterals.totalsCollateral(asset.address)).totalSupplyAsset).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
+          expect((await cometWith24Collaterals.totalsCollateral(await asset.getAddress())).totalSupplyAsset).to.be.equal(SUPPLY_COLLATERAL_AMOUNT);
         }
-      }); 
+      });
 
       it('alice principal is not changed', async () => {
         expect((await cometWith24Collaterals.userBasic(alice.address)).principal).to.be.equal(alicePrincipalBefore);
@@ -2288,12 +2266,12 @@ describe('supply', function () {
         assets['USDT'] = {
           initial: 1e6,
           decimals: 6,
-          factory: (await ethers.getContractFactory('NonStandardFaucetFeeToken')) as NonStandardFaucetFeeToken__factory,
+          factory: new NonStandardFaucetFeeToken__factory((await ethers.getSigners())[0]),
         };
         assets['NonStdCollateral'] = {
           initial: 1e8,
           decimals: 18,
-          factory: (await ethers.getContractFactory('NonStandardFaucetFeeToken')) as NonStandardFaucetFeeToken__factory,
+          factory: new NonStandardFaucetFeeToken__factory((await ethers.getSigners())[0]),
         };
 
         const protocol = await makeProtocol({ base: 'USDT', assets: assets });
@@ -2309,8 +2287,8 @@ describe('supply', function () {
       it('can supply base token - non-standard ERC20 (without return interface) e.g. USDT', async () => {
         await usdt.allocateTo(alice.address, USDT_AMOUNT);
 
-        await usdt.connect(alice).approve(comet.address, USDT_AMOUNT);
-        await expect(comet.connect(alice).supply(usdt.address, USDT_AMOUNT)).to.not.be.reverted;
+        await usdt.connect(alice).approve(await comet.getAddress(), USDT_AMOUNT);
+        await expect(comet.connect(alice).supply(await usdt.getAddress(), USDT_AMOUNT)).to.not.revert(ethers);
 
         // as per the initial test case, 1st deposit will end with the same principal
         expect((await comet.userBasic(alice.address)).principal).to.equal(USDT_AMOUNT);
@@ -2319,40 +2297,40 @@ describe('supply', function () {
       it('can supply collateral - non-standard ERC20 (without return interface) e.g. USDT', async () => {
         await nonStdCollateral.allocateTo(alice.address, NON_STD_COLLATERAL_AMOUNT);
 
-        await nonStdCollateral.connect(alice).approve(comet.address, NON_STD_COLLATERAL_AMOUNT);
-        await expect(comet.connect(alice).supply(nonStdCollateral.address, NON_STD_COLLATERAL_AMOUNT)).to.not.be.reverted;
+        await nonStdCollateral.connect(alice).approve(await comet.getAddress(), NON_STD_COLLATERAL_AMOUNT);
+        await expect(comet.connect(alice).supply(await nonStdCollateral.getAddress(), NON_STD_COLLATERAL_AMOUNT)).to.not.revert(ethers);
 
-        expect((await comet.userCollateral(alice.address, nonStdCollateral.address)).balance).to.equal(NON_STD_COLLATERAL_AMOUNT);
+        expect((await comet.userCollateral(alice.address, await nonStdCollateral.getAddress())).balance).to.equal(NON_STD_COLLATERAL_AMOUNT);
       });
     });
 
     describe('fee-on-transfer token', function () {
       const BASE_TOKEN_AMOUNT = exp(1, 6);
       const COLLATERAL_TOKEN_AMOUNT = exp(0.5, 18);
-      const NUMERATOR = 10;
-      const DENOMINATOR = 10000;
+      const NUMERATOR = 10n;
+      const DENOMINATOR = 10000n;
       let feeComet: CometHarnessInterfaceExtendedAssetList;
       let feeBaseToken: NonStandardFaucetFeeToken;
       let feeCollateral: NonStandardFaucetFeeToken;
       let alice: SignerWithAddress;
-      let baseTokenFeeTx: ContractTransaction;
-      let collateralFeeTx: ContractTransaction;
+      let baseTokenFeeTx: ContractTransactionResponse;
+      let collateralFeeTx: ContractTransactionResponse;
 
       before(async function () {
         const assets = defaultAssets();
         assets['USDT'] = {
           initial: 1e6,
           decimals: 6,
-          factory: (await ethers.getContractFactory('NonStandardFaucetFeeToken')) as NonStandardFaucetFeeToken__factory,
+          factory: new NonStandardFaucetFeeToken__factory((await ethers.getSigners())[0]),
         };
         assets['FeeCollateral'] = {
           initial: 1e8,
           decimals: 18,
-          factory: (await ethers.getContractFactory('NonStandardFaucetFeeToken')) as NonStandardFaucetFeeToken__factory,
+          factory: new NonStandardFaucetFeeToken__factory((await ethers.getSigners())[0]),
         };
 
         const protocol = await makeProtocol({ base: 'USDT', assets: assets });
-        
+
         feeComet = protocol.cometWithExtendedAssetList;
         feeBaseToken = protocol.tokens['USDT'] as NonStandardFaucetFeeToken;
         feeCollateral = protocol.tokens['FeeCollateral'] as NonStandardFaucetFeeToken;
@@ -2364,37 +2342,37 @@ describe('supply', function () {
         await feeBaseToken.setParams(10, exp(100, 18));
 
         await feeBaseToken.allocateTo(alice.address, BASE_TOKEN_AMOUNT);
-        const feeBalanceBefore = await feeBaseToken.balanceOf(feeBaseToken.address);
+        const feeBalanceBefore = await feeBaseToken.balanceOf(await feeBaseToken.getAddress());
         const userBalanceBefore = await feeBaseToken.balanceOf(alice.address);
 
-        const amountDeposited = BigNumber.from(BASE_TOKEN_AMOUNT);
-        const fee = amountDeposited.mul(NUMERATOR).div(DENOMINATOR);
-        const amountWithoutFee = amountDeposited.sub(fee);
+        const amountDeposited = BigInt(BASE_TOKEN_AMOUNT);
+        const fee = ((amountDeposited * NUMERATOR) / DENOMINATOR);
+        const amountWithoutFee = (amountDeposited - fee);
 
-        await feeBaseToken.connect(alice).approve(feeComet.address, amountDeposited);
-        baseTokenFeeTx = await feeComet.connect(alice).supply(feeBaseToken.address, amountDeposited);
-        await expect(baseTokenFeeTx).to.not.be.reverted;
+        await feeBaseToken.connect(alice).approve(await feeComet.getAddress(), amountDeposited);
+        baseTokenFeeTx = await feeComet.connect(alice).supply(await feeBaseToken.getAddress(), amountDeposited);
+        await expect(baseTokenFeeTx).to.not.revert(ethers);
 
-        const feeBalanceAfter = await feeBaseToken.balanceOf(feeBaseToken.address);
+        const feeBalanceAfter = await feeBaseToken.balanceOf(await feeBaseToken.getAddress());
         const userBalanceAfter = await feeBaseToken.balanceOf(alice.address);
 
         // we are checking that the (amount - fee) is considered as deposit
         expect((await feeComet.userBasic(alice.address)).principal).to.equal(amountWithoutFee);
 
         // full amount is charged from user
-        expect(userBalanceBefore.sub(userBalanceAfter)).to.equal(amountDeposited);
+        expect((userBalanceBefore - userBalanceAfter)).to.equal(amountDeposited);
 
         // commission is in right place
-        expect(feeBalanceAfter.sub(feeBalanceBefore)).to.equal(fee);
+        expect((feeBalanceAfter - feeBalanceBefore)).to.equal(fee);
       });
 
       it('correct amount in the Supply event - fee-on-transfer token', async () => {
-        const amountDeposited = BigNumber.from(BASE_TOKEN_AMOUNT);
-        const fee = amountDeposited.mul(NUMERATOR).div(DENOMINATOR);
-        const amountWithoutFee = amountDeposited.sub(fee);
+        const amountDeposited = BigInt(BASE_TOKEN_AMOUNT);
+        const fee = ((amountDeposited * NUMERATOR) / DENOMINATOR);
+        const amountWithoutFee = (amountDeposited - fee);
 
         // event should contain amount without fee - the actual received on the contract
-        await expect(baseTokenFeeTx).to.emit(feeComet, 'Supply').withArgs(alice.address, alice.address, amountWithoutFee.toBigInt());
+        await expect(baseTokenFeeTx).to.emit(feeComet, 'Supply').withArgs(alice.address, alice.address, amountWithoutFee);
       });
 
       it('can supply collateral token - fee-on-transfer token', async () => {
@@ -2402,37 +2380,37 @@ describe('supply', function () {
         await feeCollateral.setParams(10, exp(100, 18));
 
         await feeCollateral.allocateTo(alice.address, COLLATERAL_TOKEN_AMOUNT);
-        const feeBalanceBefore = await feeCollateral.balanceOf(feeCollateral.address);
+        const feeBalanceBefore = await feeCollateral.balanceOf(await feeCollateral.getAddress());
         const userBalanceBefore = await feeCollateral.balanceOf(alice.address);
 
-        const amountDeposited = BigNumber.from(COLLATERAL_TOKEN_AMOUNT);
-        const fee = amountDeposited.mul(NUMERATOR).div(DENOMINATOR);
-        const amountWithoutFee = amountDeposited.sub(fee);
+        const amountDeposited = BigInt(COLLATERAL_TOKEN_AMOUNT);
+        const fee = ((amountDeposited * NUMERATOR) / DENOMINATOR);
+        const amountWithoutFee = (amountDeposited - fee);
 
-        await feeCollateral.connect(alice).approve(feeComet.address, amountDeposited);
-        collateralFeeTx = await feeComet.connect(alice).supply(feeCollateral.address, amountDeposited);
-        await expect(collateralFeeTx).to.not.be.reverted;
+        await feeCollateral.connect(alice).approve(await feeComet.getAddress(), amountDeposited);
+        collateralFeeTx = await feeComet.connect(alice).supply(await feeCollateral.getAddress(), amountDeposited);
+        await expect(collateralFeeTx).to.not.revert(ethers);
 
-        const feeBalanceAfter = await feeCollateral.balanceOf(feeCollateral.address);
+        const feeBalanceAfter = await feeCollateral.balanceOf(await feeCollateral.getAddress());
         const userBalanceAfter = await feeCollateral.balanceOf(alice.address);
 
         // we are checking that the (amount - fee) is considered as collateral deposit
-        expect((await feeComet.userCollateral(alice.address, feeCollateral.address)).balance).to.equal(amountWithoutFee);
+        expect((await feeComet.userCollateral(alice.address, await feeCollateral.getAddress())).balance).to.equal(amountWithoutFee);
 
         // full amount is charged from user
-        expect(userBalanceBefore.sub(userBalanceAfter)).to.equal(amountDeposited);
+        expect((userBalanceBefore - userBalanceAfter)).to.equal(amountDeposited);
 
         // commission is in right place
-        expect(feeBalanceAfter.sub(feeBalanceBefore)).to.equal(fee);
+        expect((feeBalanceAfter - feeBalanceBefore)).to.equal(fee);
       });
 
       it('correct amount in the SupplyCollateral event - fee-on-transfer token', async () => {
-        const amountDeposited = BigNumber.from(COLLATERAL_TOKEN_AMOUNT);
-        const fee = amountDeposited.mul(NUMERATOR).div(DENOMINATOR);
-        const amountWithoutFee = amountDeposited.sub(fee);
+        const amountDeposited = BigInt(COLLATERAL_TOKEN_AMOUNT);
+        const fee = ((amountDeposited * NUMERATOR) / DENOMINATOR);
+        const amountWithoutFee = (amountDeposited - fee);
 
         // event should contain amount without fee - the actual received on the contract
-        await expect(collateralFeeTx).to.emit(feeComet, 'SupplyCollateral').withArgs(alice.address, alice.address, feeCollateral.address, amountWithoutFee.toBigInt());
+        await expect(collateralFeeTx).to.emit(feeComet, 'SupplyCollateral').withArgs(alice.address, alice.address, await feeCollateral.getAddress(), amountWithoutFee);
       });
     });
   });
@@ -2451,7 +2429,7 @@ describe('supply', function () {
           EVIL: {
             decimals: 6,
             initialPrice: 2,
-            factory: await ethers.getContractFactory('EvilToken') as EvilToken__factory,
+            factory: new EvilToken__factory((await ethers.getSigners())[0]),
             supplyCap: 100e6
           }
         }
@@ -2464,26 +2442,26 @@ describe('supply', function () {
         attackType: ReentryAttack.SupplyFrom,
         source: attacker.address,
         destination: receiver.address,
-        asset: EVIL.address,
+        asset: await EVIL.getAddress(),
         amount: 75e6,
         maxCalls: 1
       });
       await EVIL.setAttack(attack);
 
-      await evilComet.connect(attacker).allow(EVIL.address, true);
-      await EVIL.connect(attacker).approve(evilComet.address, 75e6);
+      await evilComet.connect(attacker).allow(await EVIL.getAddress(), true);
+      await EVIL.connect(attacker).approve(await evilComet.getAddress(), 75e6);
       await EVIL.allocateTo(attacker.address, 75e6);
     });
 
     it('blocks reentrancy from exceeding the supply cap', async () => {
       await expect(
-        evilComet.connect(attacker).supplyTo(receiver.address, EVIL.address, 75e6)
+        evilComet.connect(attacker).supplyTo(receiver.address, await EVIL.getAddress(), 75e6)
       ).to.be.revertedWithCustomError(evilComet, 'ReentrantCallBlocked');
     });
 
     it('nothing was supplied', async () => {
-      expect((await evilComet.totalsCollateral(EVIL.address)).totalSupplyAsset).to.equal(0);
-      expect((await evilComet.userCollateral(receiver.address, EVIL.address)).balance).to.equal(0);
+      expect((await evilComet.totalsCollateral(await EVIL.getAddress())).totalSupplyAsset).to.equal(0);
+      expect((await evilComet.userCollateral(receiver.address, await EVIL.getAddress())).balance).to.equal(0);
     });
   });
 
@@ -2506,33 +2484,33 @@ describe('supply', function () {
     */
   describe('deactivated token supply flow', function () {
     it('allows pause guardian to deactivate a token', async function () {
-      await expect(comet.connect(pauseGuardian).deactivateCollateral(deactivatedCollateralIndex)).to.not.be.reverted;
+      await expect(comet.connect(pauseGuardian).deactivateCollateral(deactivatedCollateralIndex)).to.not.revert(ethers);
     });
 
     it('supply call reverts', async function () {
       await expect(
-        comet.connect(bob).supply(collateralToken.address, collateralTokenSupplyAmount)
+        comet.connect(bob).supply(await collateralToken.getAddress(), collateralTokenSupplyAmount)
       ).to.be.revertedWithCustomError(comet, 'CollateralAssetSupplyPaused').withArgs(deactivatedCollateralIndex);
     });
 
     it('allows governor to activate a token', async function () {
-      await expect(comet.connect(governor).activateCollateral(deactivatedCollateralIndex)).to.not.be.reverted;
+      await expect(comet.connect(governor).activateCollateral(deactivatedCollateralIndex)).to.not.revert(ethers);
     });
 
     it('allows to supply activated collateral', async function () {
       await collateralToken.allocateTo(bob.address, collateralTokenSupplyAmount);
-      await collateralToken.connect(bob).approve(comet.address, collateralTokenSupplyAmount);
-      await expect(comet.connect(bob).supply(collateralToken.address, collateralTokenSupplyAmount)).to.not.be.reverted;
+      await collateralToken.connect(bob).approve(await comet.getAddress(), collateralTokenSupplyAmount);
+      await expect(comet.connect(bob).supply(await collateralToken.getAddress(), collateralTokenSupplyAmount)).to.not.revert(ethers);
     });
 
     it('updates total supply asset amount in comet', async function () {
-      const expectedTotalSupplyAsset = BigNumber.from(totalsCollateralBefore.totalSupplyAsset).add(collateralTokenSupplyAmount);
-      expect((await comet.totalsCollateral(collateralToken.address)).totalSupplyAsset).to.be.equal(expectedTotalSupplyAsset);
+      const expectedTotalSupplyAsset = (BigInt(totalsCollateralBefore.totalSupplyAsset) + collateralTokenSupplyAmount);
+      expect((await comet.totalsCollateral(await collateralToken.getAddress())).totalSupplyAsset).to.be.equal(expectedTotalSupplyAsset);
     });
 
     it('updates user collateral in comet', async function () {
-      const expectedBobUserCollateral = BigNumber.from(bobUserCollateralBefore.balance).add(collateralTokenSupplyAmount);
-      expect((await comet.userCollateral(bob.address, collateralToken.address)).balance).to.be.equal(expectedBobUserCollateral);
+      const expectedBobUserCollateral = (BigInt(bobUserCollateralBefore.balance) + collateralTokenSupplyAmount);
+      expect((await comet.userCollateral(bob.address, await collateralToken.getAddress())).balance).to.be.equal(expectedBobUserCollateral);
     });
 
     for(let i = 1; i <= MAX_ASSETS; i++) {
@@ -2543,10 +2521,10 @@ describe('supply', function () {
 
         const supplyToken = tokensWith24Collaterals[`ASSET${assetIndex}`];
         await supplyToken.allocateTo(bob.address, collateralTokenSupplyAmount);
-        await supplyToken.connect(bob).approve(cometWith24Collaterals.address, collateralTokenSupplyAmount);
+        await supplyToken.connect(bob).approve(await cometWith24Collaterals.getAddress(), collateralTokenSupplyAmount);
 
         await expect(
-          cometWith24Collaterals.connect(bob).supply(supplyToken.address, collateralTokenSupplyAmount)
+          cometWith24Collaterals.connect(bob).supply(await supplyToken.getAddress(), collateralTokenSupplyAmount)
         ).to.be.revertedWithCustomError(cometWith24Collaterals, 'CollateralAssetSupplyPaused').withArgs(assetIndex);
       });
 
@@ -2556,10 +2534,10 @@ describe('supply', function () {
         const supplyToken = tokensWith24Collaterals[`ASSET${assetIndex}`];
 
         await expect(
-          cometWith24Collaterals.connect(bob).supply(supplyToken.address, collateralTokenSupplyAmount)
-        ).to.not.be.reverted;
+          cometWith24Collaterals.connect(bob).supply(await supplyToken.getAddress(), collateralTokenSupplyAmount)
+        ).to.not.revert(ethers);
 
-        expect((await cometWith24Collaterals.userCollateral(bob.address, supplyToken.address)).balance).to.be.equal(collateralTokenSupplyAmount);
+        expect((await cometWith24Collaterals.userCollateral(bob.address, await supplyToken.getAddress())).balance).to.be.equal(collateralTokenSupplyAmount);
       });
     }
   });
@@ -2571,7 +2549,7 @@ describe('supply', function () {
 
     it('allows pause guardian to deactivate a token', async function () {
       deactivateCollateralTx = await comet.connect(pauseGuardian).deactivateCollateral(deactivatedCollateralIndex);
-      await expect(deactivateCollateralTx).to.not.be.reverted;
+      await expect(deactivateCollateralTx).to.not.revert(ethers);
     });
 
     it('emits CollateralAssetSupplyPauseAction event with true argument', async function () {
@@ -2592,13 +2570,13 @@ describe('supply', function () {
 
     it('supplyTo call reverts', async function () {
       await expect(
-        comet.connect(bob).supplyTo(alice.address, collateralToken.address, collateralTokenSupplyAmount)
+        comet.connect(bob).supplyTo(alice.address, await collateralToken.getAddress(), collateralTokenSupplyAmount)
       ).to.be.revertedWithCustomError(comet, 'CollateralAssetSupplyPaused').withArgs(deactivatedCollateralIndex);
     });
 
     it('allows governor to activate a token', async function () {
       activateCollateralTx = await comet.connect(governor).activateCollateral(deactivatedCollateralIndex);
-      await expect(activateCollateralTx).to.not.be.reverted;
+      await expect(activateCollateralTx).to.not.revert(ethers);
     });
 
     it('emits CollateralAssetSupplyPauseAction event with false argument', async function () {
@@ -2619,24 +2597,24 @@ describe('supply', function () {
 
     it('allows to supplyTo activated collateral', async function () {
       await collateralToken.allocateTo(bob.address, collateralTokenSupplyAmount);
-      await collateralToken.connect(bob).approve(comet.address, collateralTokenSupplyAmount);
+      await collateralToken.connect(bob).approve(await comet.getAddress(), collateralTokenSupplyAmount);
       await expect(
-        comet.connect(bob).supplyTo(alice.address, collateralToken.address, collateralTokenSupplyAmount)
-      ).to.not.be.reverted;
+        comet.connect(bob).supplyTo(alice.address, await collateralToken.getAddress(), collateralTokenSupplyAmount)
+      ).to.not.revert(ethers);
     });
 
     it('updates total supply asset amount in comet', async function () {
-      const expectedTotalSupplyAsset = BigNumber.from(totalsCollateralBefore.totalSupplyAsset).add(collateralTokenSupplyAmount);
-      expect((await comet.totalsCollateral(collateralToken.address)).totalSupplyAsset).to.be.equal(expectedTotalSupplyAsset);
+      const expectedTotalSupplyAsset = (BigInt(totalsCollateralBefore.totalSupplyAsset) + collateralTokenSupplyAmount);
+      expect((await comet.totalsCollateral(await collateralToken.getAddress())).totalSupplyAsset).to.be.equal(expectedTotalSupplyAsset);
     });
 
     it('credits the recipient (alice) collateral in comet', async function () {
-      const expectedAliceUserCollateral = BigNumber.from(aliceUserCollateralBefore.balance).add(collateralTokenSupplyAmount);
-      expect((await comet.userCollateral(alice.address, collateralToken.address)).balance).to.be.equal(expectedAliceUserCollateral);
+      const expectedAliceUserCollateral = (BigInt(aliceUserCollateralBefore.balance) + collateralTokenSupplyAmount);
+      expect((await comet.userCollateral(alice.address, await collateralToken.getAddress())).balance).to.be.equal(expectedAliceUserCollateral);
     });
 
     it('leaves the sender (bob) collateral unchanged', async function () {
-      expect((await comet.userCollateral(bob.address, collateralToken.address)).balance).to.be.equal(bobUserCollateralBefore.balance);
+      expect((await comet.userCollateral(bob.address, await collateralToken.getAddress())).balance).to.be.equal(bobUserCollateralBefore.balance);
     });
 
     for(let i = 1; i <= MAX_ASSETS; i++) {
@@ -2647,10 +2625,10 @@ describe('supply', function () {
 
         const supplyToken = tokensWith24Collaterals[`ASSET${assetIndex}`];
         await supplyToken.allocateTo(bob.address, collateralTokenSupplyAmount);
-        await supplyToken.connect(bob).approve(cometWith24Collaterals.address, collateralTokenSupplyAmount);
+        await supplyToken.connect(bob).approve(await cometWith24Collaterals.getAddress(), collateralTokenSupplyAmount);
 
         await expect(
-          cometWith24Collaterals.connect(bob).supplyTo(alice.address, supplyToken.address, collateralTokenSupplyAmount)
+          cometWith24Collaterals.connect(bob).supplyTo(alice.address, await supplyToken.getAddress(), collateralTokenSupplyAmount)
         ).to.be.revertedWithCustomError(cometWith24Collaterals, 'CollateralAssetSupplyPaused').withArgs(assetIndex);
       });
 
@@ -2658,17 +2636,17 @@ describe('supply', function () {
         await cometWith24Collaterals.connect(governor).activateCollateral(assetIndex);
 
         const supplyToken = tokensWith24Collaterals[`ASSET${assetIndex}`];
-        const aliceCollateralBefore = (await cometWith24Collaterals.userCollateral(alice.address, supplyToken.address)).balance;
-        const bobCollateralBefore = (await cometWith24Collaterals.userCollateral(bob.address, supplyToken.address)).balance;
+        const aliceCollateralBefore = (await cometWith24Collaterals.userCollateral(alice.address, await supplyToken.getAddress())).balance;
+        const bobCollateralBefore = (await cometWith24Collaterals.userCollateral(bob.address, await supplyToken.getAddress())).balance;
 
         await expect(
-          cometWith24Collaterals.connect(bob).supplyTo(alice.address, supplyToken.address, collateralTokenSupplyAmount)
-        ).to.not.be.reverted;
+          cometWith24Collaterals.connect(bob).supplyTo(alice.address, await supplyToken.getAddress(), collateralTokenSupplyAmount)
+        ).to.not.revert(ethers);
 
         // the recipient (alice) is credited, the sender (bob) is not
-        expect((await cometWith24Collaterals.userCollateral(alice.address, supplyToken.address)).balance)
-          .to.be.equal(BigNumber.from(aliceCollateralBefore).add(collateralTokenSupplyAmount));
-        expect((await cometWith24Collaterals.userCollateral(bob.address, supplyToken.address)).balance)
+        expect((await cometWith24Collaterals.userCollateral(alice.address, await supplyToken.getAddress())).balance)
+          .to.be.equal((BigInt(aliceCollateralBefore) + collateralTokenSupplyAmount));
+        expect((await cometWith24Collaterals.userCollateral(bob.address, await supplyToken.getAddress())).balance)
           .to.be.equal(bobCollateralBefore);
       });
     }
@@ -2680,40 +2658,40 @@ describe('supply', function () {
     });
 
     it('allows pause guardian to deactivate a token', async function () {
-      await expect(comet.connect(pauseGuardian).deactivateCollateral(deactivatedCollateralIndex)).to.not.be.reverted;
+      await expect(comet.connect(pauseGuardian).deactivateCollateral(deactivatedCollateralIndex)).to.not.revert(ethers);
     });
 
     it('supplyFrom call reverts', async function () {
       await comet.connect(bob).allow(alice.address, true);
       await expect(
-        comet.connect(alice).supplyFrom(bob.address, alice.address, collateralToken.address, collateralTokenSupplyAmount)
+        comet.connect(alice).supplyFrom(bob.address, alice.address, await collateralToken.getAddress(), collateralTokenSupplyAmount)
       ).to.be.revertedWithCustomError(comet, 'CollateralAssetSupplyPaused').withArgs(deactivatedCollateralIndex);
     });
 
     it('allows governor to activate a token', async function () {
-      await expect(comet.connect(governor).activateCollateral(deactivatedCollateralIndex)).to.not.be.reverted;
+      await expect(comet.connect(governor).activateCollateral(deactivatedCollateralIndex)).to.not.revert(ethers);
     });
 
     it('allows to supplyFrom activated collateral', async function () {
       await collateralToken.allocateTo(bob.address, collateralTokenSupplyAmount);
-      await collateralToken.connect(bob).approve(comet.address, collateralTokenSupplyAmount);
+      await collateralToken.connect(bob).approve(await comet.getAddress(), collateralTokenSupplyAmount);
       await expect(
-        comet.connect(alice).supplyFrom(bob.address, alice.address, collateralToken.address, collateralTokenSupplyAmount)
-      ).to.not.be.reverted;
+        comet.connect(alice).supplyFrom(bob.address, alice.address, await collateralToken.getAddress(), collateralTokenSupplyAmount)
+      ).to.not.revert(ethers);
     });
 
     it('updates total supply asset amount in comet', async function () {
-      const expectedTotalSupplyAsset = BigNumber.from(totalsCollateralBefore.totalSupplyAsset).add(collateralTokenSupplyAmount);
-      expect((await comet.totalsCollateral(collateralToken.address)).totalSupplyAsset).to.be.equal(expectedTotalSupplyAsset);
+      const expectedTotalSupplyAsset = (BigInt(totalsCollateralBefore.totalSupplyAsset) + collateralTokenSupplyAmount);
+      expect((await comet.totalsCollateral(await collateralToken.getAddress())).totalSupplyAsset).to.be.equal(expectedTotalSupplyAsset);
     });
 
     it('credits the recipient (alice) collateral in comet', async function () {
-      const expectedAliceUserCollateral = BigNumber.from(aliceUserCollateralBefore.balance).add(collateralTokenSupplyAmount);
-      expect((await comet.userCollateral(alice.address, collateralToken.address)).balance).to.be.equal(expectedAliceUserCollateral);
+      const expectedAliceUserCollateral = (BigInt(aliceUserCollateralBefore.balance) + collateralTokenSupplyAmount);
+      expect((await comet.userCollateral(alice.address, await collateralToken.getAddress())).balance).to.be.equal(expectedAliceUserCollateral);
     });
 
     it('leaves the `from` account (bob) collateral unchanged', async function () {
-      expect((await comet.userCollateral(bob.address, collateralToken.address)).balance).to.be.equal(bobUserCollateralBefore.balance);
+      expect((await comet.userCollateral(bob.address, await collateralToken.getAddress())).balance).to.be.equal(bobUserCollateralBefore.balance);
     });
 
     for(let i = 1; i <= MAX_ASSETS; i++) {
@@ -2724,11 +2702,11 @@ describe('supply', function () {
 
         const supplyToken = tokensWith24Collaterals[`ASSET${assetIndex}`];
         await supplyToken.allocateTo(bob.address, collateralTokenSupplyAmount);
-        await supplyToken.connect(bob).approve(cometWith24Collaterals.address, collateralTokenSupplyAmount);
+        await supplyToken.connect(bob).approve(await cometWith24Collaterals.getAddress(), collateralTokenSupplyAmount);
         await cometWith24Collaterals.connect(bob).allow(alice.address, true);
 
         await expect(
-          cometWith24Collaterals.connect(alice).supplyFrom(bob.address, alice.address, supplyToken.address, collateralTokenSupplyAmount)
+          cometWith24Collaterals.connect(alice).supplyFrom(bob.address, alice.address, await supplyToken.getAddress(), collateralTokenSupplyAmount)
         ).to.be.revertedWithCustomError(cometWith24Collaterals, 'CollateralAssetSupplyPaused').withArgs(assetIndex);
       });
 
@@ -2738,20 +2716,20 @@ describe('supply', function () {
         const supplyToken = tokensWith24Collaterals[`ASSET${assetIndex}`];
 
         await expect(
-          cometWith24Collaterals.connect(alice).supplyFrom(bob.address, alice.address, supplyToken.address, collateralTokenSupplyAmount)
-        ).to.not.be.reverted;
+          cometWith24Collaterals.connect(alice).supplyFrom(bob.address, alice.address, await supplyToken.getAddress(), collateralTokenSupplyAmount)
+        ).to.not.revert(ethers);
 
-        expect((await cometWith24Collaterals.userCollateral(alice.address, supplyToken.address)).balance).to.be.equal(collateralTokenSupplyAmount);
+        expect((await cometWith24Collaterals.userCollateral(alice.address, await supplyToken.getAddress())).balance).to.be.equal(collateralTokenSupplyAmount);
       });
     }
   });
 });
 
 type SupplyStateBefore = {
-  principal: BigNumber;
-  baseSupplyIndex: BigNumber;
-  lastAccrualTime: number;
-  supplyRate: BigNumber;
+  principal: bigint;
+  baseSupplyIndex: bigint;
+  lastAccrualTime: bigint;
+  supplyRate: bigint;
 };
 
 /**
@@ -2774,19 +2752,728 @@ async function getSupplyStateBefore(comet: CometHarnessInterfaceExtendedAssetLis
  */
 async function getSupplyTransferAmount(
   stateBefore: SupplyStateBefore,
-  amount: bigint | BigNumber,
-  supplyTx: ContractTransaction
+  amount: bigint,
+  supplyTx: ContractTransactionResponse
 ): Promise<bigint> {
   const INDEX_SCALE = exp(1, 15);
-  const supplyTime = (await ethers.provider.getBlock((await supplyTx.wait()).blockNumber)).timestamp;
+  const supplyTime = BigInt((await ethers.provider.getBlock((await supplyTx.wait()).blockNumber)).timestamp);
   const timeElapsed = BigInt(supplyTime - stateBefore.lastAccrualTime);
 
-  const indexBefore = stateBefore.baseSupplyIndex.toBigInt();
-  const index = indexBefore + (indexBefore * stateBefore.supplyRate.toBigInt() * timeElapsed) / exp(1, 18);
+  const indexBefore = stateBefore.baseSupplyIndex;
+  const index = indexBefore + (indexBefore * stateBefore.supplyRate * timeElapsed) / exp(1, 18);
 
-  const principalBefore = stateBefore.principal.toBigInt();
+  const principalBefore = stateBefore.principal;
   const balanceAfter = presentValueSupply(index, principalBefore) + BigInt(amount.toString());
   const principalAfter = (balanceAfter * INDEX_SCALE) / index;
 
   return presentValueSupply(index, principalAfter - principalBefore);
 }
+
+describe('supplyTo', function () {
+  it('supplies base from sender if the asset is base', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    const _i0 = await USDC.allocateTo(bob.address, 100e6);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const t0 = await comet.totalsBasic();
+    const p0 = await portfolio(protocol, alice.address);
+    const q0 = await portfolio(protocol, bob.address);
+    const _a0 = await wait(baseAsB.approve(cometAddress, 100e6));
+    const s0 = await wait(cometAsB.supplyTo(alice.address, usdcAddress, 100e6));
+    const t1 = await comet.totalsBasic();
+    const p1 = await portfolio(protocol, alice.address);
+    const q1 = await portfolio(protocol, bob.address);
+
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: BigInt(100e6),
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      Supply: {
+        from: bob.address,
+        dst: alice.address,
+        amount: BigInt(100e6),
+      }
+    });
+    expect(event(s0, 2)).to.be.deep.equal({
+      Transfer: {
+        from: ZeroAddress,
+        to: alice.address,
+        amount: BigInt(100e6),
+      }
+    });
+
+    expect(p0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.external).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p1.internal).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(t1.totalSupplyBase).to.be.equal(t0.totalSupplyBase + 100_000_000n);
+    expect(t1.totalBorrowBase).to.be.equal(t0.totalBorrowBase);
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(124000));
+  });
+
+  it('supplies max base borrow balance (including accrued) from sender if the asset is base', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await USDC.allocateTo(bob.address, 100e6);
+    await setTotalsBasic(comet, {
+      totalSupplyBase: 100e6,
+      totalBorrowBase: 50e6, // non-zero borrow to accrue interest
+    });
+    await comet.setBasePrincipal(alice.address, -50e6);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    // Fast forward to accrue some interest
+    await fastForward(86400);
+    await ethers.provider.send('evm_mine', []);
+
+    const t0 = await comet.totalsBasic();
+    const a0 = await portfolio(protocol, alice.address);
+    const b0 = await portfolio(protocol, bob.address);
+    await wait(baseAsB.approve(cometAddress, 100e6));
+    const aliceAccruedBorrowBalance = await comet.borrowBalanceOf.staticCall(alice.address);
+    const s0 = await wait(cometAsB.supplyTo(alice.address, usdcAddress, MaxUint256));
+    const t1 = await comet.totalsBasic();
+    const a1 = await portfolio(protocol, alice.address);
+    const b1 = await portfolio(protocol, bob.address);
+
+    expect(s0.receipt.logs.length).to.be.equal(2);
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: aliceAccruedBorrowBalance,
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      Supply: {
+        from: bob.address,
+        dst: alice.address,
+        amount: aliceAccruedBorrowBalance,
+      }
+    });
+
+    expect(-aliceAccruedBorrowBalance).to.not.equal(exp(-50, 6));
+    expect(a0.internal).to.be.deep.equal({ USDC: -aliceAccruedBorrowBalance, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(a0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b0.external).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(a1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(a1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b1.external).to.be.deep.equal({ USDC: exp(100, 6) - aliceAccruedBorrowBalance, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(t1.totalSupplyBase).to.be.equal(t0.totalSupplyBase);
+    expect(t1.totalBorrowBase).to.be.equal(0n);
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(120000));
+  });
+
+  it('supply max base should supply 0 if user has no borrow position', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await USDC.allocateTo(bob.address, 100e6);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const t0 = await comet.totalsBasic();
+    const a0 = await portfolio(protocol, alice.address);
+    const b0 = await portfolio(protocol, bob.address);
+    await wait(baseAsB.approve(cometAddress, 100e6));
+    const s0 = await wait(cometAsB.supplyTo(alice.address, usdcAddress, MaxUint256));
+    const t1 = await comet.totalsBasic();
+    const a1 = await portfolio(protocol, alice.address);
+    const b1 = await portfolio(protocol, bob.address);
+
+    expect(s0.receipt.logs.length).to.be.equal(2);
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: 0n,
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      Supply: {
+        from: bob.address,
+        dst: alice.address,
+        amount: 0n,
+      }
+    });
+
+    expect(a0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(a0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b0.external).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(a1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(a1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(b1.external).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(t1.totalSupplyBase).to.be.equal(t0.totalSupplyBase);
+    expect(t1.totalBorrowBase).to.be.equal(t0.totalBorrowBase);
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(120000));
+  });
+
+  it('does not emit Transfer for 0 mint', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await USDC.allocateTo(bob.address, 100e6);
+    await comet.setBasePrincipal(alice.address, -100e6);
+    await setTotalsBasic(comet, {
+      totalBorrowBase: 100e6,
+    });
+
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const _a0 = await wait(baseAsB.approve(cometAddress, 100e6));
+    const s0 = await wait(cometAsB.supplyTo(alice.address, usdcAddress, 100e6));
+    expect(s0.receipt.logs.length).to.be.equal(2);
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: BigInt(100e6),
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      Supply: {
+        from: bob.address,
+        dst: alice.address,
+        amount: BigInt(100e6),
+      }
+    });
+  });
+
+  // This is an edge-case that can occur when a user supplies 0 base.
+  // When `amount=0` in `supplyBase`, `dstPrincipalNew = principalValue(presentValue(dstPrincipal))`
+  // In some cases, `dstPrincipalNew` can actually be less than `dstPrincipal` due to the fact
+  // that the principal value and present value functions round down. This breaks our assumption
+  // in `repayAndSupplyAmount` that `newPrincipal >= oldPrincipal` MUST be true. In the old code,
+  // this would cause `supplyAmount` to be an extremely large number (uint104(-1)), which would
+  // later cause an overflow during an addition operation. The new code now explicitly checks
+  // this assumption and sets both `repayAmount` and `supplyAmount` to 0 if the assumption is
+  // violated.
+  it('supplies 0 and does not revert when dstPrincipalNew < dstPrincipal', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await comet.setBasePrincipal(alice.address, 99999992291226);
+    await setTotalsBasic(comet, {
+      totalSupplyBase: 699999944771920,
+      baseSupplyIndex: 1000000131467072,
+    });
+
+    const s0 = await wait(comet.connect(alice).supply(usdcAddress, 0));
+
+    expect(s0.receipt.logs.length).to.be.equal(2);
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: alice.address,
+        to: cometAddress,
+        amount: BigInt(0),
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      Supply: {
+        from: alice.address,
+        dst: alice.address,
+        amount: BigInt(0),
+      }
+    });
+  });
+
+  it('user supply is same as total supply', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await setTotalsBasic(comet, {
+      totalSupplyBase: 100,
+      baseSupplyIndex: exp(1.085, 15),
+    });
+
+    const _i0 = await USDC.allocateTo(bob.address, 10);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const t0 = await comet.totalsBasic();
+    const p0 = await portfolio(protocol, bob.address);
+    const _a0 = await wait(baseAsB.approve(cometAddress, 10));
+    const s0 = await wait(cometAsB.supplyTo(bob.address, usdcAddress, 10));
+    const t1 = await comet.totalsBasic();
+    const p1 = await portfolio(protocol, bob.address);
+
+    expect(p0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p0.external).to.be.deep.equal({ USDC: 10n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p1.internal).to.be.deep.equal({ USDC: 9n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(t1.totalSupplyBase).to.be.equal(109n);
+    expect(t1.totalBorrowBase).to.be.equal(t0.totalBorrowBase);
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(124000));
+  });
+
+  it('supplies collateral from sender if the asset is collateral', async () => {
+    const protocol = await makeProtocol();
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { COMP } = tokens;
+    const cometAddress = await comet.getAddress();
+    const compAddress = await COMP.getAddress();
+
+    const _i0 = await COMP.allocateTo(bob.address, 8e8);
+    const baseAsB = COMP.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const t0 = await comet.totalsCollateral(compAddress);
+    const p0 = await portfolio(protocol, alice.address);
+    const q0 = await portfolio(protocol, bob.address);
+    const _a0 = await wait(baseAsB.approve(cometAddress, 8e8));
+    const s0 = await wait(cometAsB.supplyTo(alice.address, compAddress, 8e8));
+    const t1 = await comet.totalsCollateral(compAddress);
+    const p1 = await portfolio(protocol, alice.address);
+    const q1 = await portfolio(protocol, bob.address);
+
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: BigInt(8e8),
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      SupplyCollateral: {
+        from: bob.address,
+        dst: alice.address,
+        asset: compAddress,
+        amount: BigInt(8e8),
+      }
+    });
+
+    expect(p0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.external).to.be.deep.equal({ USDC: 0n, COMP: exp(8, 8), WETH: 0n, WBTC: 0n });
+    expect(p1.internal).to.be.deep.equal({ USDC: 0n, COMP: exp(8, 8), WETH: 0n, WBTC: 0n });
+    expect(p1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(t1.totalSupplyAsset).to.be.equal(t0.totalSupplyAsset + 800_000_000n);
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(160_000));
+  });
+
+  it('calculates base principal correctly', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await USDC.allocateTo(bob.address, 100e6);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const totals0 = await setTotalsBasic(comet, {
+      baseSupplyIndex: 2e15,
+    });
+
+    const alice0 = await portfolio(protocol, alice.address);
+    const bob0 = await portfolio(protocol, bob.address);
+    const aliceBasic0 = await comet.userBasic(alice.address);
+
+    await wait(baseAsB.approve(cometAddress, 100e6));
+    await wait(cometAsB.supplyTo(alice.address, usdcAddress, 100e6));
+    const t1 = await comet.totalsBasic();
+    const alice1 = await portfolio(protocol, alice.address);
+    const bob1 = await portfolio(protocol, bob.address);
+    const aliceBasic1 = await comet.userBasic(alice.address);
+
+    expect(alice0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(alice0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(bob0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(bob0.external).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(alice1.internal).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(alice1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(bob1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(bob1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(t1.totalSupplyBase).to.be.equal(totals0.totalSupplyBase + 50_000_000n); // 100e6 in present value
+    expect(t1.totalBorrowBase).to.be.equal(totals0.totalBorrowBase);
+    expect(aliceBasic1.principal).to.be.equal(aliceBasic0.principal + 50_000_000n); // 100e6 in present value
+  });
+
+  it('reverts if supplying collateral exceeds the supply cap', async () => {
+    const protocol = await makeProtocol({
+      assets: {
+        COMP: { initial: 1e7, decimals: 18, supplyCap: 0 },
+        USDC: { initial: 1e6, decimals: 6 },
+      }
+    });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { COMP } = tokens;
+    const cometAddress = await comet.getAddress();
+    const compAddress = await COMP.getAddress();
+
+    const _i0 = await COMP.allocateTo(bob.address, 8e8);
+    const baseAsB = COMP.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const _a0 = await wait(baseAsB.approve(cometAddress, 8e8));
+    await expect(cometAsB.supplyTo(alice.address, compAddress, 8e8))
+      .to.be.revertedWithCustomError(comet, 'SupplyCapExceeded');
+  });
+
+  it('reverts if the asset is neither collateral nor base', async () => {
+    const protocol = await makeProtocol();
+    const { cometWithExtendedAssetList: comet, users: [alice, bob], unsupportedToken: USUP } = protocol;
+
+    const _i0 = await USUP.allocateTo(bob.address, 1);
+    const baseAsB = USUP.connect(bob);
+    const cometAsB = comet.connect(bob);
+    const cometAddress = await comet.getAddress();
+    const unsupportedTokenAddress = await USUP.getAddress();
+
+    const _a0 = await wait(baseAsB.approve(cometAddress, 1));
+    await expect(cometAsB.supplyTo(alice.address, unsupportedTokenAddress, 1)).to.revert(ethers);
+  });
+
+  it('reverts if supply is paused', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, pauseGuardian, users: [alice, bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await USDC.allocateTo(bob.address, 1);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    // Pause supply
+    await wait(comet.connect(pauseGuardian).pause(true, false, false, false, false));
+    expect(await comet.isSupplyPaused()).to.be.true;
+
+    await wait(baseAsB.approve(cometAddress, 1));
+    await expect(cometAsB.supplyTo(alice.address, usdcAddress, 1))
+      .to.be.revertedWithCustomError(comet, 'Paused');
+  });
+
+  it('reverts if supply max for a collateral asset', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { COMP } = tokens;
+    const compAddress = await COMP.getAddress();
+
+    await COMP.allocateTo(bob.address, 100e6);
+    const baseAsB = COMP.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    await wait(baseAsB.approve(compAddress, 100e6));
+    await expect(cometAsB.supplyTo(alice.address, compAddress, MaxUint256))
+      .to.be.revertedWithCustomError(comet, 'InvalidUInt128');
+  });
+
+  it('supplies base the correct amount in a fee-like situation', async () => {
+    const [deployer] = await ethers.getSigners();
+    const assets = defaultAssets();
+    // Add USDT to assets on top of default assets
+    assets['USDT'] = {
+      initial: 1e6,
+      decimals: 6,
+      factory: new NonStandardFaucetFeeToken__factory(deployer),
+    };
+    const protocol = await makeProtocol({ base: 'USDT', assets: assets });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { USDT } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdtAddress = await USDT.getAddress();
+
+    // Set fee to 0.1%
+    await (USDT as NonStandardFaucetFeeToken).setParams(10, 10);
+
+    const _i0 = await USDT.allocateTo(bob.address, 1000e6);
+    const baseAsB = USDT.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const t0 = await comet.totalsBasic();
+    const p0 = await portfolio(protocol, alice.address);
+    const q0 = await portfolio(protocol, bob.address);
+    const _a0 = await wait(baseAsB.approve(cometAddress, 1000e6));
+    const s0 = await wait(cometAsB.supplyTo(alice.address, usdtAddress, 1000e6));
+    const t1 = await comet.totalsBasic();
+    const p1 = await portfolio(protocol, alice.address);
+    const q1 = await portfolio(protocol, bob.address);
+
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: BigInt(999e6),
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      Supply: {
+        from: bob.address,
+        dst: alice.address,
+        amount: BigInt(999e6),
+      }
+    });
+    expect(event(s0, 2)).to.be.deep.equal({
+      Transfer: {
+        from: ZeroAddress,
+        to: alice.address,
+        amount: BigInt(999e6),
+      }
+    });
+
+    expect(p0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: 0n });
+    expect(p0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: 0n });
+    expect(q0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: 0n });
+    expect(q0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: exp(1000, 6) });
+    expect(p1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: exp(999, 6) });
+    expect(p1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: 0n });
+    expect(q1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: 0n });
+    expect(q1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, USDT: 0n });
+    expect(t1.totalSupplyBase).to.be.equal(t0.totalSupplyBase + 999_000_000n);
+    expect(t1.totalBorrowBase).to.be.equal(t0.totalBorrowBase);
+    // Fee Token logics will cost a bit more gas than standard ERC20 token with no fee calculation
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(151000));
+  });
+
+  it('supplies collateral the correct amount in a fee-like situation', async () => {
+    const [deployer] = await ethers.getSigners();
+    const assets = defaultAssets();
+    // Add FeeToken Collateral to assets on top of default assets
+    assets['FeeToken'] = {
+      initial: 1e8,
+      decimals: 18,
+      factory: new NonStandardFaucetFeeToken__factory(deployer),
+    };
+
+    const protocol = await makeProtocol({ base: 'USDC', assets: assets });
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = protocol;
+    const { FeeToken } = tokens;
+    const cometAddress = await comet.getAddress();
+    const feeTokenAddress = await FeeToken.getAddress();
+
+    // Set fee to 0.1%
+    await (FeeToken as NonStandardFaucetFeeToken).setParams(10, 10);
+
+    const _i0 = await FeeToken.allocateTo(bob.address, 2000e8);
+    const baseAsB = FeeToken.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const t0 = await comet.totalsCollateral(feeTokenAddress);
+    const p0 = await portfolio(protocol, alice.address);
+    const q0 = await portfolio(protocol, bob.address);
+    const _a0 = await wait(baseAsB.approve(cometAddress, 2000e8));
+    const s0 = await wait(cometAsB.supplyTo(alice.address, feeTokenAddress, 2000e8));
+    const t1 = await comet.totalsCollateral(feeTokenAddress);
+    const p1 = await portfolio(protocol, alice.address);
+    const q1 = await portfolio(protocol, bob.address);
+
+    expect(event(s0, 0)).to.be.deep.equal({
+      Transfer: {
+        from: bob.address,
+        to: cometAddress,
+        amount: BigInt(1998e8),
+      }
+    });
+    expect(event(s0, 1)).to.be.deep.equal({
+      SupplyCollateral: {
+        from: bob.address,
+        dst: alice.address,
+        asset: feeTokenAddress,
+        amount: BigInt(1998e8),
+      }
+    });
+
+    expect(p0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: 0n });
+    expect(p0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: 0n });
+    expect(q0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: 0n });
+    expect(q0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: exp(2000, 8) });
+    expect(p1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: exp(1998, 8) });
+    expect(p1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: 0n });
+    expect(q1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: 0n });
+    expect(q1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n, FeeToken: 0n });
+    expect(t1.totalSupplyAsset).to.be.equal(t0.totalSupplyAsset + 199_800_000_000n);
+    // Fee Token logics will cost a bit more gas than standard ERC20 token with no fee calculation
+    expect(Number(s0.receipt.gasUsed)).to.be.lessThan(gasLimit(200_000));
+  });
+
+  it('blocks reentrancy from exceeding the supply cap', async () => {
+    const [deployer] = await ethers.getSigners();
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob] } = await makeProtocol({
+      assets: {
+        USDC: {
+          decimals: 6
+        },
+        EVIL: {
+          decimals: 6,
+          initialPrice: 2,
+          factory: new EvilToken__factory(deployer),
+          supplyCap: 100e6
+        }
+      }
+    });
+    const { EVIL } = <{ EVIL: EvilToken }>tokens;
+    const cometAddress = await comet.getAddress();
+    const evilAddress = await EVIL.getAddress();
+
+    const attack = {
+      attackType: ReentryAttack.SupplyFrom,
+      source: alice.address,
+      destination: bob.address,
+      asset: evilAddress,
+      amount: 75e6,
+      maxCalls: 1
+    };
+    await EVIL.setAttack(attack);
+
+    await comet.connect(alice).allow(evilAddress, true);
+    await wait(EVIL.connect(alice).approve(cometAddress, 75e6));
+    await EVIL.allocateTo(alice.address, 75e6);
+    await expect(
+      comet.connect(alice).supplyTo(bob.address, evilAddress, 75e6)
+    ).to.be.revertedWithCustomError(comet, 'ReentrantCallBlocked');
+  });
+});
+
+describe('supply', function () {
+  it('supplies to sender by default', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, users: [bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    const _i0 = await USDC.allocateTo(bob.address, 100e6);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    const _t0 = await comet.totalsBasic();
+    const q0 = await portfolio(protocol, bob.address);
+    const _a0 = await wait(baseAsB.approve(cometAddress, 100e6));
+    const _s0 = await wait(cometAsB.supply(usdcAddress, 100e6));
+    const _t1 = await comet.totalsBasic();
+    const q1 = await portfolio(protocol, bob.address);
+
+    expect(q0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.external).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.internal).to.be.deep.equal({ USDC: exp(100, 6), COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+  });
+
+  it('reverts if supply is paused', async () => {
+    const protocol = await makeProtocol({ base: 'USDC' });
+    const { cometWithExtendedAssetList: comet, tokens, pauseGuardian, users: [bob] } = protocol;
+    const { USDC } = tokens;
+    const cometAddress = await comet.getAddress();
+    const usdcAddress = await USDC.getAddress();
+
+    await USDC.allocateTo(bob.address, 100e6);
+    const baseAsB = USDC.connect(bob);
+    const cometAsB = comet.connect(bob);
+
+    // Pause supply
+    await wait(comet.connect(pauseGuardian).pause(true, false, false, false, false));
+    expect(await comet.isSupplyPaused()).to.be.true;
+
+    await wait(baseAsB.approve(cometAddress, 100e6));
+    await expect(cometAsB.supply(usdcAddress, 100e6))
+      .to.be.revertedWithCustomError(comet, 'Paused');
+  });
+});
+
+describe('supplyFrom', function () {
+  it('supplies from `from` if specified and sender has permission', async () => {
+    const protocol = await makeProtocol();
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob, charlie] } = protocol;
+    const { COMP } = tokens;
+    const cometAddress = await comet.getAddress();
+    const compAddress = await COMP.getAddress();
+
+    const _i0 = await COMP.allocateTo(bob.address, 7);
+    const baseAsB = COMP.connect(bob);
+    const cometAsB = comet.connect(bob);
+    const cometAsC = comet.connect(charlie);
+
+    const _a0 = await wait(baseAsB.approve(cometAddress, 7));
+    const _a1 = await wait(cometAsB.allow(charlie.address, true));
+    const p0 = await portfolio(protocol, alice.address);
+    const q0 = await portfolio(protocol, bob.address);
+    const _s0 = await wait(cometAsC.supplyFrom(bob.address, alice.address, compAddress, 7));
+    const p1 = await portfolio(protocol, alice.address);
+    const q1 = await portfolio(protocol, bob.address);
+
+    expect(p0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(p0.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q0.external).to.be.deep.equal({ USDC: 0n, COMP: 7n, WETH: 0n, WBTC: 0n });
+    expect(p1.internal).to.be.deep.equal({ USDC: 0n, COMP: 7n, WETH: 0n, WBTC: 0n });
+    expect(p1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.internal).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+    expect(q1.external).to.be.deep.equal({ USDC: 0n, COMP: 0n, WETH: 0n, WBTC: 0n });
+  });
+
+  it('reverts if `from` is specified and sender does not have permission', async () => {
+    const protocol = await makeProtocol();
+    const { cometWithExtendedAssetList: comet, tokens, users: [alice, bob, charlie] } = protocol;
+    const { COMP } = tokens;
+    const compAddress = await COMP.getAddress();
+
+    const _i0 = await COMP.allocateTo(bob.address, 7);
+    const cometAsC = comet.connect(charlie);
+
+    await expect(cometAsC.supplyFrom(bob.address, alice.address, compAddress, 7))
+      .to.be.revertedWithCustomError(comet, 'Unauthorized');
+  });
+
+  it('reverts if supply is paused', async () => {
+    const protocol = await makeProtocol();
+    const { cometWithExtendedAssetList: comet, tokens, pauseGuardian, users: [alice, bob, charlie] } = protocol;
+    const { COMP } = tokens;
+    const cometAddress = await comet.getAddress();
+    const compAddress = await COMP.getAddress();
+
+    await COMP.allocateTo(bob.address, 7);
+    const baseAsB = COMP.connect(bob);
+    const cometAsB = comet.connect(bob);
+    const cometAsC = comet.connect(charlie);
+
+    // Pause supply
+    await wait(comet.connect(pauseGuardian).pause(true, false, false, false, false));
+    expect(await comet.isSupplyPaused()).to.be.true;
+
+    await wait(baseAsB.approve(cometAddress, 7));
+    await wait(cometAsB.allow(charlie.address, true));
+    await expect(cometAsC.supplyFrom(bob.address, alice.address, compAddress, 7))
+      .to.be.revertedWithCustomError(comet, 'Paused');
+  });
+});

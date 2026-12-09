@@ -36,8 +36,8 @@ contract CometExt is CometExtInterface {
      * @dev Modifier to check if the sender is the governor or pause guardian
      */
     modifier onlyGovernorOrPauseGuardian() {
-        if (msg.sender != CometMainInterface(address(this)).governor() && 
-        msg.sender != CometMainInterface(address(this)).pauseGuardian()) 
+        if (msg.sender != CometMainInterface(address(this)).governor() &&
+        msg.sender != CometMainInterface(address(this)).pauseGuardian())
             revert OnlyPauseGuardianOrGovernor();
         _;
     }
@@ -310,7 +310,7 @@ contract CometExt is CometExtInterface {
         if (currentPauseOffsetStatus(PAUSE_COLLATERAL_SUPPLY_OFFSET) == paused) revert OffsetStatusAlreadySet(PAUSE_COLLATERAL_SUPPLY_OFFSET, paused);
 
         setPauseFlag(PAUSE_COLLATERAL_SUPPLY_OFFSET, paused);
-        
+
         emit CollateralSupplyPauseAction(paused);
     }
 
@@ -392,11 +392,11 @@ contract CometExt is CometExtInterface {
         // Mark collateral as deactivated
         deactivatedCollaterals |= (uint24(1) << assetIndex);
         emit CollateralDeactivated(assetIndex);
-        
+
         // Pause supply of this collateral
         collateralsSupplyPauseFlags |= (uint24(1) << assetIndex);
         emit CollateralAssetSupplyPauseAction(assetIndex, true);
-        
+
         // Pause transfer of this collateral
         collateralsTransferPauseFlags |= (uint24(1) << assetIndex);
         emit CollateralAssetTransferPauseAction(assetIndex, true);
@@ -412,7 +412,7 @@ contract CometExt is CometExtInterface {
         // Mark collateral as activated
         deactivatedCollaterals &= ~(uint24(1) << assetIndex);
         emit CollateralActivated(assetIndex);
-        
+
         // Unpause supply of this collateral
         collateralsSupplyPauseFlags &= ~(uint24(1) << assetIndex);
         emit CollateralAssetSupplyPauseAction(assetIndex, false);

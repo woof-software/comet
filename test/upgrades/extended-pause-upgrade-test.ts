@@ -1,17 +1,23 @@
 import { expect } from 'chai';
-import { ethers } from 'hardhat';
-import { setupFork, SnapshotRestorer, takeSnapshot, impersonateAccount, setBalance } from '../helpers';
+import { EventLog, ZeroAddress, encodeBytes32String, getAddress, parseEther } from 'ethers';
+import type { ContractTransactionResponse } from 'ethers';
+import type { HardhatEthersSigner } from '@nomicfoundation/hardhat-ethers/types';
 import {
   CometExtAssetList__factory,
-  CometFactoryWithExtendedAssetList__factory,
+  CometProxyAdmin__factory,
+  CometWithExtendedAssetList__factory,
+  Configurator__factory,
+} from '../../build/types';
+import type {
+  CometExtAssetList,
   CometProxyAdmin,
   CometWithExtendedAssetList,
   Configurator,
-  CometExtAssetList,
-} from 'build/types';
-import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
-import { BigNumber, ContractTransaction } from 'ethers';
-import { TotalsBasicStructOutput } from 'build/types/CometExtAssetList';
+} from '../../build/types';
+import { setupFork } from '../helpers/network-helpers';
+
+type Fork = Awaited<ReturnType<typeof setupFork>>;
+type TotalsBasic = Awaited<ReturnType<CometExtAssetList['totalsBasic']>>;
 
 describe('extended pause upgrade test', function () {
   // Constants
@@ -26,11 +32,11 @@ describe('extended pause upgrade test', function () {
   let cometExt: CometExtAssetList;
   let configurator: Configurator;
   let proxyAdmin: CometProxyAdmin;
-  let newCometExt: CometExtAssetList;
+  let newCometExtAddress: string;
 
   // Signers
-  let governor: SignerWithAddress;
-  let pauseGuardian: SignerWithAddress;
+  let governor: HardhatEthersSigner;
+  let pauseGuardian: HardhatEthersSigner;
 
   // Variables
   let assetListFactoryAddress: string;
@@ -41,68 +47,61 @@ describe('extended pause upgrade test', function () {
 
   // Extension delegate immutables and constants snapshot
   let assetListFactoryBefore: string;
-  let maxAssetsBefore: number;
+  let maxAssetsBefore: bigint;
   let versionBefore: string;
   let nameBefore: string;
   let symbolBefore: string;
-  let baseAccrualScaleBefore: BigNumber;
-  let baseIndexScaleBefore: BigNumber;
-  let factorScaleBefore: BigNumber;
-  let priceScaleBefore: BigNumber;
+  let baseAccrualScaleBefore: bigint;
+  let baseIndexScaleBefore: bigint;
+  let factorScaleBefore: bigint;
+  let priceScaleBefore: bigint;
 
   // Immutable or constants snapshot
   let governorBefore: string;
   let pauseGuardianBefore: string;
   let baseTokenBefore: string;
   let baseTokenPriceFeedBefore: string;
-  let supplyKinkBefore: BigNumber;
+  let supplyKinkBefore: bigint;
 
   // Totals basic snapshot
-  let totalsBasicBefore: TotalsBasicStructOutput;
+  let totalsBasicBefore: TotalsBasic;
   // Legacy pause() flags, set to a non-trivial pattern before the upgrade
   let legacyPausesBefore: boolean[];
 
   // Upgrade transaction
-  let upgradeTx: ContractTransaction;
+  let upgradeTx: ContractTransactionResponse;
 
   // Snapshot
-  let snapshot: SnapshotRestorer;
+  let fork: Fork | undefined;
+  let snapshot: Awaited<ReturnType<Fork['networkHelpers']['takeSnapshot']>>;
 
   before(async function () {
     // Needs a mainnet RPC to fork; CI unit tests run without one, so skip the whole suite there
     if (!process.env.MAINNET_QUICKNODE_LINK) this.skip();
 
     // Setup mainnet fork
-    await setupFork(FORK_BLOCK_NUMBER);
+    fork = await setupFork(FORK_BLOCK_NUMBER);
+    const { ethers, networkHelpers } = fork;
 
     // Get contracts
-    comet = (await ethers.getContractAt(
-      'CometWithExtendedAssetList',
-      COMET_ADDRESS
-    )) as CometWithExtendedAssetList;
+    comet = CometWithExtendedAssetList__factory.connect(COMET_ADDRESS, ethers.provider);
 
-    configurator = (await ethers.getContractAt(
-      'Configurator',
-      CONFIGURATOR_ADDRESS
-    )) as Configurator;
+    configurator = Configurator__factory.connect(CONFIGURATOR_ADDRESS, ethers.provider);
 
     // Get proxy admin
-    const adminAddress = await ethers.provider.getStorageAt(
+    const adminAddress = await ethers.provider.getStorage(
       COMET_ADDRESS,
       ADMIN_SLOT
     );
-    const proxyAdminAddress = ethers.utils.getAddress(
+    const proxyAdminAddress = getAddress(
       '0x' + adminAddress.slice(26)
     );
-    proxyAdmin = (await ethers.getContractAt(
-      'CometProxyAdmin',
-      proxyAdminAddress
-    )) as CometProxyAdmin;
+    proxyAdmin = CometProxyAdmin__factory.connect(proxyAdminAddress, ethers.provider);
 
     // Impersonate governor
-    await impersonateAccount(GOVERNOR_ADDRESS);
+    await networkHelpers.impersonateAccount(GOVERNOR_ADDRESS);
     governor = await ethers.getSigner(GOVERNOR_ADDRESS);
-    await setBalance(GOVERNOR_ADDRESS, ethers.utils.parseEther('10000'));
+    await networkHelpers.setBalance(GOVERNOR_ADDRESS, parseEther('10000'));
 
     // Get current extension delegate and its assetListFactory
     const currentExtensionDelegate = await comet.extensionDelegate();
@@ -118,46 +117,48 @@ describe('extended pause upgrade test', function () {
       'CometExtInterface',
       currentExtensionDelegate
     );
-    name32 = ethers.utils.formatBytes32String(await ExtInterface.name());
-    symbol32 = ethers.utils.formatBytes32String(await ExtInterface.symbol());
+    name32 = encodeBytes32String(await ExtInterface.name());
+    symbol32 = encodeBytes32String(await ExtInterface.symbol());
 
     // Get current implementation
     originalImpl = await proxyAdmin.getProxyImplementation(COMET_ADDRESS);
 
     // Deploy new version of CometExtAssetList (with extended pause functionality)
-    const CometExtAssetList = (await ethers.getContractFactory(
-      'CometExtAssetList'
-    )) as CometExtAssetList__factory;
-    newCometExt = await CometExtAssetList.deploy(
+    const cometExtFactory = await ethers.getContractFactory('CometExtAssetList');
+    const newCometExt = await cometExtFactory.deploy(
       { name32, symbol32 },
       assetListFactoryAddress
     );
+    await newCometExt.waitForDeployment();
+    newCometExtAddress = await newCometExt.getAddress();
 
     // Deploy CometFactoryWithExtendedAssetList
-    const CometFactoryWithExtendedAssetList = (await ethers.getContractFactory(
-      'CometFactoryWithExtendedAssetList'
-    )) as CometFactoryWithExtendedAssetList__factory;
-    const newFactory = await CometFactoryWithExtendedAssetList.deploy();
+    const cometFactory = await ethers.getContractFactory('CometFactoryWithExtendedAssetList');
+    const newFactory = await cometFactory.deploy();
+    await newFactory.waitForDeployment();
 
     // Step 1: Set the new extension delegate in configurator
     await configurator
       .connect(governor)
-      .setExtensionDelegate(COMET_ADDRESS, newCometExt.address);
+      .setExtensionDelegate(COMET_ADDRESS, newCometExtAddress);
 
     // Step 2: Set the new factory in the configurator
     await configurator
       .connect(governor)
-      .setFactory(COMET_ADDRESS, newFactory.address);
+      .setFactory(COMET_ADDRESS, await newFactory.getAddress());
 
     // Deploy new implementation using configurator
     const deployTx = await configurator.connect(governor).deploy(COMET_ADDRESS);
     const deployReceipt = await deployTx.wait();
-    const deployEvent = deployReceipt.events.find((e) => e.event === 'CometDeployed');
+    const deployEvent = deployReceipt?.logs.find(
+      (log): log is EventLog => log instanceof EventLog && log.eventName === 'CometDeployed'
+    );
+    if (!deployEvent) throw new Error('Configurator did not emit CometDeployed');
     newImpl = deployEvent.args.newComet;
-    expect(newImpl).to.not.equal(ethers.constants.AddressZero);
+    expect(newImpl).to.not.equal(ZeroAddress);
     expect(newImpl).to.not.equal(originalImpl);
 
-    cometExt = await ethers.getContractAt('CometExtAssetList', COMET_ADDRESS) as CometExtAssetList;
+    cometExt = CometExtAssetList__factory.connect(COMET_ADDRESS, ethers.provider);
 
     // Extension delegate immutables and constants snapshot
     assetListFactoryBefore = await cometExt.assetListFactory();
@@ -181,9 +182,9 @@ describe('extended pause upgrade test', function () {
     totalsBasicBefore = await cometExt.totalsBasic();
 
     // Impersonate pause guardian
-    await impersonateAccount(pauseGuardianBefore);
+    await networkHelpers.impersonateAccount(pauseGuardianBefore);
     pauseGuardian = await ethers.getSigner(pauseGuardianBefore);
-    await setBalance(pauseGuardianBefore, ethers.utils.parseEther('10000'));
+    await networkHelpers.setBalance(pauseGuardianBefore, parseEther('10000'));
 
     // Pause absorb and buy with the legacy pause() so "preserved after upgrade" is not just false == false
     // (the flags live in totalsBasic.pauseFlags, so the snapshot is taken again after this)
@@ -197,7 +198,11 @@ describe('extended pause upgrade test', function () {
 
     upgradeTx = await proxyAdmin.connect(governor).upgrade(COMET_ADDRESS, newImpl);
 
-    snapshot = await takeSnapshot();
+    snapshot = await networkHelpers.takeSnapshot();
+  });
+
+  after(async function () {
+    await fork?.close();
   });
 
   it('should upgrade proxy to new implementation by governor', async function () {
@@ -205,7 +210,7 @@ describe('extended pause upgrade test', function () {
   });
 
   it('should update comet and comet extension delegate implementations', async function () {
-    expect(await comet.extensionDelegate()).to.equal(newCometExt.address);
+    expect(await comet.extensionDelegate()).to.equal(newCometExtAddress);
     expect(await proxyAdmin.getProxyImplementation(COMET_ADDRESS)).to.equal(newImpl);
   });
 
@@ -226,7 +231,7 @@ describe('extended pause upgrade test', function () {
     expect(await comet.pauseGuardian()).to.equal(pauseGuardianBefore);
     expect(await comet.baseToken()).to.equal(baseTokenBefore);
     expect(await comet.baseTokenPriceFeed()).to.equal(baseTokenPriceFeedBefore);
-    expect(await comet.extensionDelegate()).to.equal(newCometExt.address);
+    expect(await comet.extensionDelegate()).to.equal(newCometExtAddress);
     expect(await comet.supplyKink()).to.equal(supplyKinkBefore);
     expect(await cometExt.totalsBasic()).to.deep.equal(totalsBasicBefore);
   });
@@ -251,7 +256,7 @@ describe('extended pause upgrade test', function () {
 
     // per-asset bitmaps (supply / transfer / withdraw pauses, deactivation): no bit set for any listed asset
     const numAssets = await comet.numAssets();
-    for (let i = 0; i < numAssets; i++) {
+    for (let i = 0n; i < numAssets; i++) {
       expect(await comet.isCollateralAssetSupplyPaused(i), `supply pause, asset ${i}`).to.be.false;
       expect(await comet.isCollateralAssetTransferPaused(i), `transfer pause, asset ${i}`).to.be.false;
       expect(await comet.isCollateralAssetWithdrawPaused(i), `withdraw pause, asset ${i}`).to.be.false;
@@ -299,7 +304,7 @@ describe('extended pause upgrade test', function () {
   });
 
   it('should set bit 0 of deactivatedCollaterals bitmap after deactivation', async function () {
-    expect(await comet.deactivatedCollaterals()).to.equal(1);
+    expect(await comet.deactivatedCollaterals()).to.equal(1n);
   });
 
   it('should update pause flags for deactivated collateral', async function () {
@@ -316,7 +321,7 @@ describe('extended pause upgrade test', function () {
   });
 
   it('should clear bit 0 of deactivatedCollaterals bitmap after activation', async function () {
-    expect(await comet.deactivatedCollaterals()).to.equal(0);
+    expect(await comet.deactivatedCollaterals()).to.equal(0n);
   });
 
   it('should update pause flags for activated collateral', async function () {
