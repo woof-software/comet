@@ -14,21 +14,20 @@ interface TenderlyCreds {
   accessKey: string;
 }
 
-// All Virtual TestNets created by this flow live in the same Tenderly project.
-const TENDERLY_PROJECT = 'comet';
-
-function getTenderlyCreds(): TenderlyCreds {
+// Shared by --tenderly and --tenderlyVnet. Simulations and Virtual TestNets go to one Tenderly project.
+export function getTenderlyCreds(): TenderlyCreds {
   const account = process.env.TENDERLY_USERNAME || process.env.TENDERLY_ACCOUNT;
+  const project = process.env.TENDERLY_PROJECT || 'comet';
   const accessKey = process.env.TENDERLY_ACCESS_KEY;
 
   if (!account || !accessKey) {
     throw new Error(
-      'Missing Tenderly credentials to create a Virtual TestNet: set TENDERLY_USERNAME and TENDERLY_ACCESS_KEY. ' +
-      'Alternatively, set TENDERLY_VNET_RPC_URL to the Admin RPC URL of an already-created Virtual TestNet to ' +
-      'reuse it instead of creating a new one.'
+      'Missing Tenderly credentials: set TENDERLY_USERNAME and TENDERLY_ACCESS_KEY. ' +
+      'For --tenderlyVnet, you can instead set TENDERLY_VNET_RPC_URL to the Admin RPC URL of an ' +
+      'already-created Virtual TestNet to reuse it instead of creating a new one.'
     );
   }
-  return { account, project: TENDERLY_PROJECT, accessKey };
+  return { account, project, accessKey };
 }
 
 /*

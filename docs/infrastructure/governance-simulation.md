@@ -234,7 +234,7 @@ yarn hardhat scenario --bases mainnet
 
 In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly` and `tenderlyVnet`, so the same runs are reproducible from the GitHub UI with the exact committed code.
 
-Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Tenderly modes; optionally `TENDERLY_VNET_RPC_URL[_<NETWORK>]` to reuse a Virtual TestNet.
+Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Tenderly modes; optionally `TENDERLY_PROJECT` (defaults to `comet`); optionally `TENDERLY_VNET_RPC_URL[_<NETWORK>]` to reuse a Virtual TestNet.
 
 ---
 

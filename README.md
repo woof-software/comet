@@ -74,6 +74,7 @@ Task-specific env variables:
 ```
 TENDERLY_USERNAME=<username>       # migrate --tenderly / --tenderlyVnet
 TENDERLY_ACCESS_KEY=<key>          # migrate --tenderly / --tenderlyVnet
+TENDERLY_PROJECT=<project>         # optional, defaults to comet
 TENDERLY_VNET_RPC_URL=<admin-rpc>  # reuse an existing Virtual TestNet
 ```
 

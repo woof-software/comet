@@ -35,7 +35,7 @@ interface SimulationResult {
 type StateChanges = { [address: string]: { storage: { [slot: string]: string } } };
 import { updateCCIPStats } from './ccip';
 import { setEtherBalance } from './hreUtils';
-import { getOrCreateVirtualTestnet } from './tenderlyVnet';
+import { getOrCreateVirtualTestnet, getTenderlyCreds } from './tenderlyVnet';
 
 // storage slot:
 //   keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.GovernorCountingFractional")) - 1))
@@ -426,12 +426,9 @@ async function simulateBundle(
 ): Promise<SimulationResult[]> {
   const rollingStateChanges: StateChanges = {};
   const results: SimulationResult[] = [];
+  const { account, project, accessKey } = getTenderlyCreds();
 
   for (const sim of simulations) {
-    const project = 'comet';
-    const username = process.env.TENDERLY_USERNAME || '';
-    const accessKey = process.env.TENDERLY_ACCESS_KEY || '';
-
     // Merge rolling state changes with simulation's own state_objects
     const stateObjects = sim.state_objects
       ? { ...rollingStateChanges, ...sim.state_objects }
@@ -449,7 +446,7 @@ async function simulateBundle(
     };
 
     const result = await axios.post(
-      `https://api.tenderly.co/api/v1/account/${username}/project/${project}/simulate-bundle`,
+      `https://api.tenderly.co/api/v1/account/${account}/project/${project}/simulate-bundle`,
       body,
       {
         headers: {
@@ -488,12 +485,10 @@ async function simulateBundle(
 }
 
 async function shareSimulation(dm: DeploymentManager, simulationId: string) {
-  const project = 'comet';
-  const username = process.env.TENDERLY_USERNAME || '';
-  const accessKey = process.env.TENDERLY_ACCESS_KEY || '';
+  const { account, project, accessKey } = getTenderlyCreds();
 
   return axios.post(
-    `https://api.tenderly.co/api/v1/account/${username}/project/${project}/simulations/${simulationId}/share`,
+    `https://api.tenderly.co/api/v1/account/${account}/project/${project}/simulations/${simulationId}/share`,
     {},
     {
       headers: {

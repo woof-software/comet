@@ -182,6 +182,7 @@ Easy to mistake for one:
 | --- | --- |
 | `<NETWORK>_QUICKNODE_LINK`, `ETHERSCAN_KEY`, chain explorer keys | any fork (state) and contract discovery (ABIs) |
 | `TENDERLY_USERNAME`, `TENDERLY_ACCESS_KEY` | `--tenderly` and `--tenderly-vnet` |
+| `TENDERLY_PROJECT` | Tenderly project for both modes; defaults to `comet` |
 | `TENDERLY_VNET_RPC_URL[_<NETWORK>]` | reusing an existing Virtual TestNet instead of creating one |
 | `DEBUG=1` | trace output from the Deployment Manager and relays |
 
