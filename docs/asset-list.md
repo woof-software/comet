@@ -216,7 +216,7 @@ Storage values never need a redeploy. Immutable values need a new AssetList impl
 |---|---|
 | Nothing | Borrow collateral factor, liquidate collateral factor, liquidation factor, supply cap |
 | AssetList implementation (proxy upgrade) | Asset added, price feed changed, AssetList code changed |
-| Comet implementation | Comet code changed, or any Comet-level config: rates, kinks, governor, pause guardian, base price feed, extension delegate, tracking speeds, reserves, store front price factor |
+| Comet implementation | Comet code changed, or any Comet-level config: rates, kinks, governor, pause guardian, base price feed, extension delegate, reserves, store front price factor |
 | AssetList proxy and Comet implementation | Moving a market to the asset list for the first time, or replacing the list proxy (new `assetList` address) |
 
 `deployAndUpgradeTo` and `deployUpgradeToAndCall` always check the list first, so one call covers a Comet redeploy that also carries an asset change. `deployAndUpgradeAssetListTo` upgrades the list alone when Comet does not need to change.

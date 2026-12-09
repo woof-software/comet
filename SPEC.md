@@ -63,7 +63,6 @@ $$
   \newcommand{\GetSupplyRate}{\Func{GetSupplyRate}{}}
   \newcommand{\GetBorrowRate}{\Func{GetBorrowRate}{}}
   \newcommand{\GetPrice}[1]{\Func{GetPrice}{#1}}
-  \newcommand{\UpdateBaseBalance}[3]{\Func{UpdateBaseBalance}{#1,\ #2,\ #3}}
   \newcommand{\IsBorrowCollateralized}[1]{\Func{IsBorrowCollateralized}{#1}}
   \newcommand{\IsLiquidatable}[1]{\Func{IsLiquidatable}{#1}}
   \newcommand{\RepayAndSupplyAmount}[2]{\Func{RepayAndSupplyAmount}{#1,\ #2}}
@@ -96,8 +95,6 @@ $$
   \newcommand{\AbsorbBaseGas}{\Config{AbsorbBaseGas}}
   \newcommand{\BorrowMin}{\Config{BorrowMin}}
   \newcommand{\SupplyCap}[1]{\Config{SupplyCap}_{#1}}
-  \newcommand{\BaseTrackingSupplySpeed}{\Config{BaseTrackingSupplySpeed}}
-  \newcommand{\BaseTrackingBorrowSpeed}{\Config{BaseTrackingBorrowSpeed}}
   \newcommand{\SupplyRateBase}{\Config{SupplyRateBase}}
   \newcommand{\SupplyRateSlope}{\Config{SupplyRateSlope}}
   \newcommand{\BorrowRateBase}{\Config{BorrowRateBase}}
@@ -122,10 +119,8 @@ $$
   \newcommand{\UserBaseTrackingAccrued}[1]{\Storage{UserBaseTrackingAccrued}_{#1}}
   \newcommand{\UserAssets}[1]{\Storage{UserAssets}_{#1}}
   \newcommand{\TotalCollateral}[1]{\Storage{TotalCollateral}_{#1}}
-  \newcommand{\CollateralTrackingIndex}[1]{\Storage{CollateralTrackingIndex}_{#1}}
   \newcommand{\IsPermitted}[2]{\Storage{IsPermitted}_{#1,\ #2}}
   \newcommand{\UserCollateral}[2]{\Storage{UserCollateral}_{#1,\ #2}}
-  \newcommand{\UserCollateralTrackingIndex}[2]{\Storage{UserCollateralTrackingIndex}_{#1,\ #2}}
   \newcommand{\UserNonce}[1]{\Storage{UserNonce}_{#1}}
   % postamble
 $$
@@ -208,8 +203,6 @@ Configuration constants are immutable constants on contract deployment. In the E
 | $\AbsorbBaseGas$ | $uint$ | Base gas to repay absorber to cover transaction start-up fees and base unit transfer :new: :male-cook: |
 | $\BorrowMin$ | $uint$ | The minimum borrow amount required to enter into a borrow position. |
 | $\SupplyCap{Asset}$ | $uint$ | Maximum supply of asset which is allowed to be supplied. |
-| $\BaseTrackingSupplySpeed$ | $factor$ | Speed to track per second for suppliers. |
-| $\BaseTrackingBorrowSpeed$ | $factor$ | Speed to track per second for borrowers. |
 | $\Kink$ | $factor$ | Point in the supply and borrow rates separating the low interest rate slope and the high interest rate slope|
 | $\InterestRateSlopeLow$ | $factor$ | Interest rate slope applied when utilization is below kink. |
 | $\InterestRateSlopeHigh$ | $factor$ | Interest rate slope applied when utilization is above kink. |
@@ -223,18 +216,16 @@ Configuration constants are immutable constants on contract deployment. In the E
 | $\LastAccrualTime$ :green_heart::yellow_heart: | $uint40$ | Timestamp of last interest accrual.<br/><br/>_Note_: Split storage between 2 slots with 24-bits available in :yellow_heart: and 20-bits availbile in :green_heart:. |
 | $\BaseSupplyIndex$ :green_heart: | $uint64$ | Interest index for base token supply principal. |
 | $\BaseBorrowIndex$ :yellow_heart: | $uint64$ | Interest index for base token borrow principal. |
-| $\TrackingSupplyIndex$  :green_heart: | $uint96$ | Index tracking total protocol participation for supply. |
-| $\TrackingBorrowIndex$ :yellow_heart: | $uint96$ | Index tracking the total protocol partipcation for borrows. |
+| $\TrackingSupplyIndex$  :green_heart: | $uint96$ | _Deprecated_: no longer updated and keeps its last value. Kept so the storage layout does not change. |
+| $\TrackingBorrowIndex$ :yellow_heart: | $uint96$ | _Deprecated_: no longer updated and keeps its last value. Kept so the storage layout does not change. |
 | $\PauseFlags$ :green_heart: | $uint8$ | Flags for per function pause state.
 | $\IsPermitted{Owner}{Manager}$ :orange_heart: | $bool$ | Whether or not the $Manager$ has permission to manage the $Owner$ account. |
 | $\UserPrincipal{Account}$ :purple_heart: | $int72$ | Amount of stable coin principal which is owed to a given account (+) or by it (-). |
-| $\UserBaseTrackingIndex{Account}$ :purple_heart: | $uint96$ | The index tracking user participation for a given account. |
-| $\UserBaseTrackingAccrued{Account}$ :purple_heart: | $uint48$ | Total participation tracking index previously earned by an account.
+| $\UserBaseTrackingIndex{Account}$ :purple_heart: | $uint96$ | _Deprecated_: no longer updated and keeps its last value. Kept so the storage layout does not change. |
+| $\UserBaseTrackingAccrued{Account}$ :purple_heart: | $uint48$ | _Deprecated_: no longer updated and keeps its last value. Kept so the storage layout does not change. |
 | $\UserAssets{Account}$ :purple_heart: :new: | $uint16$ | Bit vector mapping collateral assets the user has a non-zero balance in. 
 | $\TotalCollateral{Asset}$ :blue_heart: | $uint128$ | Total amount of given collateral asset which the protocol owes to borrowers. |
-| $\CollateralTrackingIndex{Asset}$ :blue_heart: | $uint128$ | The global tracking index for an asset.  [TBD] |
 | $\UserCollateral{Asset}{Account}$ :red_heart: | $uint128$ | Amount of given collateral asset owed to a given account. |
-| $\UserCollateralTrackingIndex{Asset}{Account}$ :red_heart: | $uint128$ | The collateral tracking index for an asset as of the last balance interaction by an account. [TBD] |
 | $\UserNonce{Account}$ :new: | $uint$ | The next expected nonce for a given account.
 
 ## Constructor
@@ -244,8 +235,6 @@ Configuration constants are immutable constants on contract deployment. In the E
 * **Write** $\LastAccrualTime = \Now$
 * **Write** $\BaseSupplyIndex = 1.0f$
 * **Write** $\BaseBorrowIndex = 1.0f$
-* **Write** $\TrackingSupplyIndex = 1.0f$
-* **Write** $\TrackingBorrowIndex = 1.0f$
 
 ## Account Functions
 
@@ -313,7 +302,7 @@ Transfers in borrow token pegged to the user's account. This will repay any outs
 * **Let** $\var{dstBalance'} = \var{dstBalance} + \txAmount$
 * **Let** $\var{totalSupplyBaseBalance'} = \var{totalSupplyBaseBalance} + \var{repaySupply_{supply}}$
 * **Let** $\var{totalBorrowBaseBalance'} = \var{totalBorrowBaseBalance} - \var{repaySupply_{repay}}$
-* **Call** $\UpdateBaseBalance{\Dst}{\var{dstPrincipal}}{\PrincipalValue{\var{dstBalance'}}}$
+* **Write** $\UserPrincipal{\Dst} = \PrincipalValue{\var{dstBalance'}}$
 * **Write** $\TotalSupplyBase = \PrincipalValueSupply{\var{totalSupplyBaseBalance'}}$
 * **Write** $\TotalBorrowBase = \PrincipalValueBorrow{\var{totalBorrowBaseBalance'}}$
 
@@ -362,8 +351,8 @@ Transfers base token between accounts. Reverts if $\Src$ account would have nega
 * **Let** $\var{dstBalance'} = \var{dstBalance} + \Amount$
 * **Let** $\var{totalSupplyBaseBalance'} = \var{totalSupplyBaseBalance} + \var{repaySupply_{supply}} - \var{withdrawBorrow_{withdraw}}$
 * **Let** $\var{totalBorrowBaseBalance'} = \var{totalBorrowBaseBalance} + \var{withdrawBorrow_{borrow}} - \var{repaySupply_{repay}}$
-* **Call** $\UpdateBaseBalance{\Src}{\var{srcPrincipal}}{\PrincipalValue{\var{srcBalance'}}}$
-* **Call** $\UpdateBaseBalance{\Dst}{\var{dstPrincipal}}{\PrincipalValue{\var{dstBalance'}}}$
+* **Write** $\UserPrincipal{\Src} = \PrincipalValue{\var{srcBalance'}}$
+* **Write** $\UserPrincipal{\Dst} = \PrincipalValue{\var{dstBalance'}}$
 * **Write** $\TotalSupplyBase = \PrincipalValueSupply{\var{totalSupplyBaseBalance'}}$
 * **Write** $\TotalBorrowBase = \PrincipalValueBorrow{\var{totalBorrowBaseBalance'}}$
 * **If** $\var{srcBalance'} < 0$
@@ -410,7 +399,7 @@ Transfers out base token from the $\Sender$ account to the $\To$ account. Revert
 * **Let** $\var{srcBalance'} = \var{srcBalance} - \Amount$
 * **Let** $\var{totalSupplyBaseBalance'} = \var{totalSupplyBaseBalance} - \var{withdrawBorrow_{withdraw}}$
 * **Let** $\var{totalBorrowBaseBalance'} = \var{totalBorrowBaseBalance} + \var{withdrawBorrow_{borrow}}$
-* **Call** $\UpdateBaseBalance{\Src}{\var{srcPrincipal}}{\PrincipalValue{\var{srcBalance'}}}$
+* **Write** $\UserPrincipal{\Src} = \PrincipalValue{\var{srcBalance'}}$
 * **Write** $\TotalSupplyBase = \PrincipalValueSupply{\var{totalSupplyBaseBalance'}}$
 * **Write** $\TotalBorrowBase = \PrincipalValueBorrow{\var{totalBorrowBaseBalance'}}$
 * **If** $\var{srcBalance'} < 0$
@@ -418,32 +407,16 @@ Transfers out base token from the $\Sender$ account to the $\To$ account. Revert
   * **Require** $\IsBorrowCollateralized{\Src}$
 * **External Trx** $\transfer{\BaseToken}{\To, \Amount}$
 
-## Interest and Tracking Functions
+## Interest Functions
 
 #### Accrue() [Internal]
-Accrue interest in base token supply and borrows. This function also tracks participation in the protocol.
+Accrue interest in base token supply and borrows.
 
 * **Read** $\var{timeElapsed} = \Now - \LastAccrualTime$
 * **When** $\var{timeElapsed} > 0$:
   * **Write** $\BaseSupplyIndex \pluseq \BaseSupplyIndex \cdot \GetSupplyRate \cdot \var{timeElapsed}$
   * **Write** $\BaseBorrowIndex \pluseq \BaseBorrowIndex \cdot \GetBorrowRate \cdot \var{timeElapsed}$
-  * **Write** $\TrackingSupplyIndex \pluseq \frac{\BaseTrackingSupplySpeed}{\TotalSupplyBase} \cdot \var{timeElapsed}$
-  * **Write** $\TrackingBorrowIndex \pluseq \frac{\BaseTrackingBorrowSpeed}{\TotalBorrowBase} \cdot \var{timeElapsed}$
   * **Write** $\LastAccrualTime = \Now$
-
-#### UpdateBaseBalance(Account, InitialUserBalance, FinalUserBalance) [Internal]
-Write updated balance to store and tracking participation.
-
-* **When** $\Param{InitialUserBalance} \geq 0$:
-  * **Read** $\var{indexDelta} = \TrackingSupplyIndex - \UserBaseTrackingIndex{\Account}$
-* **Otherwise**:
-  * **Read** $\var{indexDelta} = \TrackingBorrowIndex - \UserBaseTrackingIndex{\Account}$
-* **When** $\Param{FinalUserBalance} \geq 0$:
-  * **Write** $\UserBaseTrackingIndex{\Account} = \TrackingSupplyIndex$
-* **Otherwise**:
-  * **Write** $\UserBaseTrackingIndex{\Account} = \TrackingBorrowIndex$
-* **Write** $\UserBaseTrackingAccrued{Account} \pluseq \Param{InitialUserBalance} \cdot \var{indexDelta}$
-* **Write** $\UserPrincipal{Account} = \var{FinalUserBalance}$
 
 #### UpdateAssetsIn(Account, Asset, InitialUserBalance, FinalUserBalance) [Internal] :new:
 Update the "assets in" for an account based on the initial final collateral balances for an asset.
@@ -510,7 +483,7 @@ Transfer user's debt to protocol accounts, decreasing cash reserves and adding c
     * **Log** $\var{debtRepaidByReserves} = \var{accountBalance' - accountBalance}$
 * **Let** $\var{accountBalance'} = { \mathop{max}(\var{accountBalance'}, 0) \over \var{basePrice} }$
 * **Let** $accountPrincipal' = \PrincipalValue{\var{accountBalance'}}$
-* **Call** $\UpdateBaseBalance{\Account}{\var{accountPrincipal}}{accountPrincipal'}$
+* **Write** $\UserPrincipal{\Account} = accountPrincipal'$
 * **Write** $\TotalSupplyBase \pluseq \PrincipalValueSupply{\var{accountBalance'}}$
 * **Write** $\TotalBorrowBase \subeq \PrincipalValueBorrow{|\var{accountBalance}|}$
   * **Note**: We've added supply and decreased borrows. These both act to decrease reserves. The PCV of the protocol, however, may offset this by the collateral collected (except in cases of underwater accounts or if the collateral is not sold in a timely manner).
@@ -695,9 +668,6 @@ Return the principal amount projected forward by the borrow index.
 
 ## Liquidation
 When an account goes underwater, its position can be absorbed into the protocol account, buying all the collateral belonging to the position in exchange for paying down their debt. The protocol then attempts to sell off the collateral in order to recover reserves which have been paid out to accounts in this way.
-
-## Tracking
-The protocol tracks participation in markets and accrues that to each account. This allows external contracts to confidently pull information about how long an account has participated in the Compound Protocol and how much value that account has provided to the protocol, in general.
 
 ## Interest Rate Calculations
 The aim is to support two kinked interest models for supply and borrow that allow for a fixed reserve factor at each point of utilization. The following section derives a mathematical formula to achieve this goal.

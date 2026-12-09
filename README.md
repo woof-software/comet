@@ -141,8 +141,6 @@ An example deployment command looks like:
 
 **[BaseBulker.sol](https://github.com/compound-finance/comet/blob/main/contracts/bulkers/BaseBulker.sol)** - Contract that allows multiple Comet functions to be called in a single transaction. Chain-specific variants extend it, e.g. [MainnetBulker.sol](https://github.com/compound-finance/comet/blob/main/contracts/bulkers/MainnetBulker.sol) and [MainnetBulkerWithWstETHSupport.sol](https://github.com/compound-finance/comet/blob/main/contracts/bulkers/MainnetBulkerWithWstETHSupport.sol).
 
-**[CometRewards.sol](https://github.com/compound-finance/comet/blob/main/contracts/CometRewards.sol)** - Contract that allows Comet users to claim rewards based on their protocol participation.
-
 ## Vendor contracts
 
 Third-party contracts (e.g. OZ proxies) live under `contracts/vendor`.
