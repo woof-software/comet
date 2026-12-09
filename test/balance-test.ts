@@ -615,15 +615,22 @@ describe('balance tests', function () {
         expect(await comet.borrowBalanceOf(bob.address)).to.equal(expected);
       });
       it('large borrow amount', async function () {
-        // Use a collateral amount within the supply cap (default 100 WETH)
+        // Use a collateral amount within the supply cap.
         const largeCollateral = BigInt(exp(50, 18));
         await collaterals.WETH.connect(bob).allocateTo(bob.address, largeCollateral);
-        await collaterals.WETH.connect(bob).approve((await comet.getAddress()), largeCollateral);
-        await comet.connect(bob).supply((await collaterals.WETH.getAddress()), largeCollateral);
-        // Seed more reserves to cover large borrow
-        await baseToken.allocateTo((await comet.getAddress()), exp(1000000, baseTokenDecimals));
+        const cometAddress = await comet.getAddress();
+        const baseTokenAddress = await baseToken.getAddress();
+        await collaterals.WETH.connect(bob).approve(cometAddress, largeCollateral);
+        await comet.connect(bob).supply(await collaterals.WETH.getAddress(), largeCollateral);
+
         const borrowLimit = await comet.getBorrowLimit(bob.address);
-        await comet.connect(bob).withdraw((await baseToken.getAddress()), borrowLimit);
+
+        // Reserves do not count toward utilization, so the liquidity for a large borrow has to come from a lender.
+        // Alice supplies the borrow amount, which keeps utilization under the 200% cap.
+        await baseToken.allocateTo(alice.address, borrowLimit);
+        await baseToken.connect(alice).approve(cometAddress, borrowLimit);
+        await comet.connect(alice).supply(baseTokenAddress, borrowLimit);
+        await comet.connect(bob).withdraw(baseTokenAddress, borrowLimit);
         const userBasic = await comet.userBasic(bob.address);
         const { baseBorrowIndex } = await comet.totalsBasic();
         const expected = (((BigInt(userBasic.principal) * BigInt(-1)) * BigInt(baseBorrowIndex)) / BigInt(INDEX_SCALE));
@@ -648,9 +655,23 @@ describe('balance tests', function () {
         await collaterals.WETH.connect(dave).approve((await comet.getAddress()), collateralAmount);
         await comet.connect(dave).supply((await collaterals.WETH.getAddress()), collateralAmount);
         const maxBorrow = await comet.getBorrowLimit(dave.address);
-        await comet.connect(dave).withdraw((await baseToken.getAddress()), maxBorrow);
-        // Drop WETH price by 20% to make position liquidatable
-        const droppedPrice = ((BigInt(exp(3000, 8)) * 80n) / 100n);
+        // Alice adds liquidity so the max borrow stays under the 200% utilization cap
+        const baseTokenAddress = await baseToken.getAddress();
+        await baseToken.allocateTo(alice.address, maxBorrow);
+        await baseToken.connect(alice).approve(await comet.getAddress(), maxBorrow);
+        await comet.connect(alice).supply(baseTokenAddress, maxBorrow);
+
+        await comet.connect(dave).withdraw(baseTokenAddress, maxBorrow);
+
+        // Liquidation starts once collateral value times the liquidate collateral factor falls below the debt value.
+        // The price is solved from Dave's current debt: the price at which the collateral exactly covers the debt,
+        // rounded down, then lowered by one unit. One price unit on 1 WETH is worth more than the protocol's rounding,
+        // so the position is liquidatable right away, without waiting for interest to push the debt up.
+        const wethInfo = await comet.getAssetInfoByAddress(await collaterals.WETH.getAddress());
+        const basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
+        const debtValue = (await comet.borrowBalanceOf(dave.address)) * basePrice / await comet.baseScale();
+        const droppedPrice = debtValue * FACTOR_SCALE * wethInfo.scale
+          / (collateralAmount * wethInfo.liquidateCollateralFactor) - 1n;
         await priceFeeds.WETH.setPrice(droppedPrice);
         expect(await comet.isLiquidatable(dave.address)).to.equal(true);
         await comet.connect(alice).absorb(alice.address, [dave.address]);

@@ -149,25 +149,32 @@ describe('quoteCollateral', function () {
       const expected = exp(1, 8) * baseAmount * exp(1, 18) / assetPriceDiscounted / exp(1, 6);
       expect(quote).to.equal(expected);
     });
-    it('liquidation CF = 0.01% (near-zero like deUSD on USDT market)', async () => {
-      const snapshot = await takeSnapshot();
-      // liquidationFactor = 0.0001 → discount is nearly the full storeFrontPriceFactor
-      // discountFactor = 0.8 * (1 - 0.0001) ≈ 0.79992
-      // assetPriceDiscounted = 200e8 * (1 - 0.79992) ≈ 40.016e8
+
+    // restored at the start of the next step, so a failing assertion here can't leave LF at 0.0001
+    let liquidationFactorSnapshot: SnapshotRestorer;
+
+    it('liquidationFactor = 0.01% (near-zero like deUSD on USDT market)', async () => {
+      liquidationFactorSnapshot = await takeSnapshot();
+      // liquidationFactor = 0.0001, storeFrontPriceFactor = 0.8 (set by the previous step)
+      // discountFactor = 0.8 * (1 - 0.0001) = 0.79992
+      // assetPriceDiscounted = 200e8 * (1 - 0.79992) = 40.016e8
       await configurator.updateAssetLiquidationFactor(await comet.getAddress(), await collateralToken.getAddress(), exp(0.0001, 18));
       await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, await comet.getAddress());
+
       const baseAmount = exp(200, baseTokenDecimals);
       const quote = await comet.quoteCollateral(await collateralToken.getAddress(), baseAmount);
       const discountFactor = mulFactor(exp(0.8, 18), factorScale - exp(0.0001, 18));
       const assetPriceDiscounted = mulFactor(exp(200, 8), factorScale - discountFactor);
       const expected = exp(1, 8) * baseAmount * exp(1, 18) / assetPriceDiscounted / exp(1, 6);
       expect(quote).to.equal(expected);
-      // With essentially ~50% discount, quote should be roughly 2x the no-discount amount
-      expect(quote).to.be.gt(exp(1.99, 18));
-      // Restore liquidation factor for collateral for other tests
-      await snapshot.restore();
+      // ~80% discount: the buyer gets ~5x the no-discount amount (200 / 40.016 = 4.998e18), computed by hand
+      expect(quote).to.equal(4998000799680127948n);
     });
     it('100% storeFrontPriceFactor with normal liquidationFactor', async () => {
+      // back to liquidationFactor 0.6 (and storeFrontPriceFactor 0.8) from before the previous step
+      await liquidationFactorSnapshot.restore();
+      expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).liquidationFactor).to.equal(exp(0.6, 18));
+
       await updateStoreFrontPriceFactor(exp(1, 18));
       const baseAmount = exp(200, baseTokenDecimals);
       const quote = await comet.quoteCollateral(await collateralToken.getAddress(), baseAmount);
@@ -181,18 +188,20 @@ describe('quoteCollateral', function () {
       // At maximum discount the buyer gets more collateral per base
       expect(quote).to.be.gt(exp(1.66, 18));
     });
-    it('division-by-zero panic: storeFrontPriceFactor = 1e18, liquidationFactor = 0', async () => {
+    it('quotes at the oracle price when storeFrontPriceFactor = 1e18 and liquidationFactor = 0', async () => {
       const snapshot = await takeSnapshot();
-      // discountFactor = 1e18 * (1 - 0) = 1e18 = FACTOR_SCALE
-      // assetPriceDiscounted = assetPrice * (FACTOR_SCALE - FACTOR_SCALE) / FACTOR_SCALE = 0
-      // Final division by assetPriceDiscounted = 0 → EVM panics (0x12)
-      await updateStoreFrontPriceFactor(exp(1, 18));
-      await configurator.updateAssetLiquidationFactor(await comet.getAddress(), await collateralToken.getAddress(), 0);
-      await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, await comet.getAddress());
-      const baseAmount = exp(200, baseTokenDecimals);
-      // Solidity division-by-zero causes panic code 0x12
-      await expect(comet.quoteCollateral(await collateralToken.getAddress(), baseAmount)).to.be.revertedWithPanic('0x12');
-      await snapshot.restore();
+      const cometAddress = await comet.getAddress();
+      const assetAddress = await collateralToken.getAddress();
+      try {
+        await updateStoreFrontPriceFactor(exp(1, 18));
+        await configurator.updateAssetLiquidationFactor(cometAddress, assetAddress, 0n);
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometAddress);
+
+        // A zero liquidation factor bypasses the discount, even at the maximum storefront factor.
+        expect(await comet.quoteCollateral(assetAddress, exp(200, baseTokenDecimals))).to.equal(exp(1, 18));
+      } finally {
+        await snapshot.restore();
+      }
     });
   });
   // ─────────────────────────────────────────────────────────
@@ -512,6 +521,251 @@ describe('quoteCollateral', function () {
       // quote = 1 * 1 * 1e18 / 800_000e8 / 1e6 = 1e18 / 8e19 = 0 (truncated)
       const quote = await comet.quoteCollateral(await collateralToken.getAddress(), 1);
       expect(quote).to.equal(0);
+    });
+  });
+
+  /*
+   * This test suite was written after the USDM incident, when a token price feed was removed from Chainlink.
+   * The incident revealed that when a price feed becomes unavailable, the protocol cannot calculate the USD value
+   * of collateral (e.g., during absorption when trying to getPrice() for a delisted asset).
+   *
+   * The solution was to set the asset's liquidationFactor to 0 for delisted collateral. This affects both:
+   * - Absorption: Assets with liquidationFactor = 0 are skipped (cannot calculate their USD value)
+   * - quoteCollateral: When liquidationFactor = 0, the store front discount becomes 0, and quoteCollateral
+   *   quotes at market price without any discount (see quoteCollateral() in CometWithExtendedAssetList.sol)
+   *
+   * This test suite verifies that quoteCollateral behaves correctly when liquidationFactor is set to 0:
+   * - It should quote at market price (no discount) when liquidationFactor = 0
+   * - It should handle the transition from liquidationFactor > 0 to liquidationFactor = 0 correctly
+   * - It should work correctly for all assets in the protocol, even when at the maximum asset limit
+   */
+  describe('quote without discount', function () {
+    // This describe block tests quoteCollateral behavior when liquidationFactor = 0 (no discount scenario).
+    // It verifies that:
+    // 1. quoteCollateral applies the storefront discount when liquidationFactor > 0
+    // 2. After setting liquidationFactor to 0, quoteCollateral quotes at market price (no discount)
+    // 3. The transition between states works correctly for all assets, including at MAX_ASSETS limit
+
+    // Snapshot
+    let snapshot: SnapshotRestorer;
+
+    // Contracts
+    let comet: CometHarnessInterfaceExtendedAssetList;
+    let configurator: Configurator;
+    let configuratorProxyAddress: string;
+    let proxyAdmin: CometProxyAdmin;
+    let cometProxyAddress: string;
+
+    // Constants
+    const QUOTE_AMOUNT = exp(200, 6);
+
+    // Variables
+    let quoteAmount: bigint;
+    let quoteCollateralToken: FaucetToken | NonStandardFaucetFeeToken;
+    let tokens: Record<string, FaucetToken | NonStandardFaucetFeeToken>;
+
+    // Quote calculations data
+    let assetInfo: Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['getAssetInfoByAddress']>>;
+    let assetPrice: bigint;
+    let basePrice: bigint;
+    let baseScale: bigint;
+
+    before(async () => {
+      const collaterals = Object.fromEntries(
+        Array.from({ length: MAX_ASSETS }, (_, j) => [
+          `ASSET${j}`,
+          {
+            decimals: 18,
+            initialPrice: 200,
+            liquidationFactor: exp(0.6, 18),
+          },
+        ])
+      );
+      const configuratorAndProtocol = await makeConfigurator({ assets: { USDC: { decimals: 6, initialPrice: 1 }, ...collaterals }});
+
+      cometProxyAddress = await configuratorAndProtocol.cometProxyWithExtendedAssetList.getAddress();
+      comet = CometHarnessInterfaceExtendedAssetList__factory.connect(
+        cometProxyAddress,
+        configuratorAndProtocol.cometWithExtendedAssetList.runner
+      );
+      configuratorProxyAddress = await configuratorAndProtocol.configuratorProxy.getAddress();
+      proxyAdmin = configuratorAndProtocol.proxyAdmin;
+      tokens = configuratorAndProtocol.tokens;
+      quoteCollateralToken = tokens[`ASSET1`];
+      const { governor, assetListFactory } = configuratorAndProtocol;
+      configurator = Configurator__factory.connect(configuratorProxyAddress, governor);
+
+      const CometExtAssetList = await new CometExtAssetList__factory(governor).deploy(
+        {
+          name32: encodeBytes32String('Compound Comet'),
+          symbol32: encodeBytes32String('BASE'),
+        },
+        await assetListFactory.getAddress()
+      );
+      await CometExtAssetList.waitForDeployment();
+      await configurator.setExtensionDelegate(cometProxyAddress, await CometExtAssetList.getAddress());
+      const CometFactoryWithExtendedAssetList = await new CometFactoryWithExtendedAssetList__factory(governor).deploy();
+      await CometFactoryWithExtendedAssetList.waitForDeployment();
+      await configurator.setFactory(cometProxyAddress, await CometFactoryWithExtendedAssetList.getAddress());
+      await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+
+      // Calculation data
+      assetInfo = await comet.getAssetInfoByAddress(await quoteCollateralToken.getAddress());
+      assetPrice = await comet.getPrice(assetInfo.priceFeed);
+      basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
+      baseScale = await comet.baseScale();
+
+      snapshot = await takeSnapshot();
+    });
+
+    it('quotes with discount if liquidationFactor > 0', async () => {
+      // Ensure liquidationFactor is not zero (discount present)
+      expect(assetInfo.liquidationFactor).to.not.eq(0);
+
+      quoteAmount = await comet.quoteCollateral(await quoteCollateralToken.getAddress(), QUOTE_AMOUNT);
+    });
+
+    it('computes expected discount and matches contract value', async () => {
+      // discount = storeFrontPriceFactor * (1e18 - liquidationFactor)
+      const discountFactor = mulFactor(await comet.storeFrontPriceFactor(), factorScale - assetInfo.liquidationFactor);
+      // assetPriceDiscounted = assetPrice * (1e18 - discount)
+      const assetPriceDiscounted = mulFactor(assetPrice, factorScale - discountFactor);
+      // expected quote calculation
+      const expectedQuoteWithDiscount = basePrice * QUOTE_AMOUNT * assetInfo.scale / assetPriceDiscounted / baseScale;
+
+      expect(quoteAmount).to.eq(expectedQuoteWithDiscount);
+    });
+
+    it('update liquidationFactor to 0 to remove discount', async () => {
+      await configurator.updateAssetLiquidationFactor(cometProxyAddress, await quoteCollateralToken.getAddress(), exp(0, 18));
+
+      await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+    });
+
+    it('liquidation factor becomes 0 after upgrade', async () => {
+      assetInfo = await comet.getAssetInfoByAddress(await quoteCollateralToken.getAddress());
+      expect(assetInfo.liquidationFactor).to.eq(0);
+    });
+
+    it('quotes without discount if liquidationFactor = 0', async () => {
+      quoteAmount = await comet.quoteCollateral(await quoteCollateralToken.getAddress(), QUOTE_AMOUNT);
+
+      // Expected quote calculation
+      const expectedQuoteWithoutDiscount = basePrice * QUOTE_AMOUNT * assetInfo.scale / assetPrice / baseScale;
+
+      // Verify quote calculation
+      expect(quoteAmount).to.eq(expectedQuoteWithoutDiscount);
+
+      await snapshot.restore();
+    });
+
+    for (let i = 1; i <= MAX_ASSETS; i++) {
+      it(`quotes with discount for asset ${i}`, async () => {
+        const asset = tokens[`ASSET${i - 1}`];
+
+        // First quote with discount
+        quoteAmount = await comet.quoteCollateral(await asset.getAddress(), QUOTE_AMOUNT);
+
+        // discount = storeFrontPriceFactor * (1e18 - liquidationFactor)
+        assetInfo = await comet.getAssetInfoByAddress(await asset.getAddress());
+        const discountFactor = mulFactor(await comet.storeFrontPriceFactor(), factorScale - assetInfo.liquidationFactor);
+        // assetPriceDiscounted = assetPrice * (1e18 - discount)
+        const assetPriceDiscounted = mulFactor(assetPrice, factorScale - discountFactor);
+        // expected quote calculation
+        const expectedQuoteWithDiscount = basePrice * QUOTE_AMOUNT * assetInfo.scale / assetPriceDiscounted / baseScale;
+
+        expect(quoteAmount).to.eq(expectedQuoteWithDiscount);
+
+        // Update liquidation factor to 0 to remove discount
+        await configurator.updateAssetLiquidationFactor(cometProxyAddress, await asset.getAddress(), exp(0, 18));
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+
+        assetInfo = await comet.getAssetInfoByAddress(await asset.getAddress());
+        expect(assetInfo.liquidationFactor).to.eq(0);
+
+        // Second quote without discount
+        quoteAmount = await comet.quoteCollateral(await asset.getAddress(), QUOTE_AMOUNT);
+
+        const expectedQuoteWithoutDiscount = basePrice * QUOTE_AMOUNT * assetInfo.scale / assetPrice / baseScale;
+
+        // Verify quote calculation
+        expect(quoteAmount).to.eq(expectedQuoteWithoutDiscount);
+      });
+    }
+
+    describe('edge cases', function () {
+      describe('revert on price feed side', function () {
+        /*
+        * Edge cases around price feeds and quoteCollateral.
+        *
+        * These tests simulate a governance action that replaces the collateral asset's price feed
+        * with a feed that always reverts on `latestRoundData` (PriceFeedWithRevert). This mirrors
+        * the "price feed paralysis" scenario exercised in the absorb tests, but focused on
+        * `quoteCollateral`:
+        *
+        * 1. With the normal price feed, quoteCollateral should succeed for the target collateral.
+        * 2. After governance updates the asset's price feed to PriceFeedWithRevert, quoteCollateral
+        *    should revert with the `Reverted` custom error, since it calls getPrice(asset.priceFeed).
+        * 3. When governance restores the original (non-reverting) price feed, quoteCollateral should
+        *    succeed again, showing that the paralysis is solely caused by the reverting feed.
+        */
+        let priceFeedWithRevert: PriceFeedWithRevert;
+        let originalPriceFeed: string;
+        let targetAsset: FaucetToken | NonStandardFaucetFeeToken;
+
+        before(async () => {
+          // Start from the common baseline state for this suite
+          await snapshot.restore();
+
+          targetAsset = quoteCollateralToken;
+
+          // Record the current (normal) price feed for the quoted asset
+          const assetInfoBefore = await comet.getAssetInfoByAddress(await targetAsset.getAddress());
+          originalPriceFeed = assetInfoBefore.priceFeed;
+
+          // Deploy a price feed that always reverts on latestRoundData
+          const [deployer] = await ethers.getSigners();
+          priceFeedWithRevert = await new PriceFeedWithRevert__factory(deployer).deploy(100, 8);
+          await priceFeedWithRevert.waitForDeployment();
+        });
+
+        it('quoteCollateral works with the normal price feed', async () => {
+          // Sanity check: initial call should not revert
+          const quote = await comet.quoteCollateral(await targetAsset.getAddress(), QUOTE_AMOUNT);
+          expect(quote).to.be.gt(0);
+        });
+
+        it('governance updates collateral price feed to a reverting implementation', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await targetAsset.getAddress(), await priceFeedWithRevert.getAddress());
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('price feed for quoted asset is now the reverting implementation', async () => {
+          const assetInfoAfter = await comet.getAssetInfoByAddress(await targetAsset.getAddress());
+          expect(assetInfoAfter.priceFeed).to.equal(await priceFeedWithRevert.getAddress());
+        });
+
+        it('quoteCollateral reverts when collateral price feed reverts', async () => {
+          await expect(
+            comet.quoteCollateral(await targetAsset.getAddress(), QUOTE_AMOUNT)
+          ).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+        });
+
+        it('governance restores the normal collateral price feed', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await targetAsset.getAddress(), originalPriceFeed);
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('price feed for quoted asset is restored to the normal implementation', async () => {
+          const assetInfoAfter = await comet.getAssetInfoByAddress(await targetAsset.getAddress());
+          expect(assetInfoAfter.priceFeed).to.equal(originalPriceFeed);
+        });
+
+        it('quoteCollateral works again after restoring the normal price feed', async () => {
+          const quote = await comet.quoteCollateral(await targetAsset.getAddress(), QUOTE_AMOUNT);
+          expect(quote).to.be.gt(0);
+        });
+      });
     });
   });
 });

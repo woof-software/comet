@@ -74,8 +74,8 @@ Three questions are worth separating:
 | --- | --- | --- | --- | --- |
 | Fork fast path | local Hardhat fork | real votes from whales | pass/fail in your terminal | seconds to minutes, free |
 | Scenario suite | local fork per base | same, via constraints | full property test results | minutes to hours |
-| `--tenderly` | Tenderly API, stateless | skipped via storage patch | a shareable link per step | API quota |
-| `--tenderly-vnet` | hosted persistent fork | skipped via storage patch | RPC URL + dashboard, state queryable afterwards | API quota, vnet lifetime |
+| `--tenderly` | Tenderly API, stateless | real votes from whales, voting window shortened via storage patch | a shareable link per step | API quota |
+| `--tenderly-vnet` | hosted persistent fork | skipped: tally written via storage patch | RPC URL + dashboard, state queryable afterwards | API quota, vnet lifetime |
 
 Rule of thumb: the fork fast path while iterating, scenarios before opening the PR, a Tenderly mode when someone else needs to see it.
 
@@ -144,13 +144,20 @@ Proposals already live on-chain are executed on the fork *before* scenarios run,
 ## 7. Step 5 - Tenderly stateless bundle (`--tenderly`)
 
 ```bash
-yarn hardhat migrate --network mainnet --deployment usdc --enact --tenderly 1712345678_my_change
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --tenderly \
+  --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 ```
+
+> **Always pass `--simulate`.** The task only forks when `--simulate` is set; without it, `prepare` and `enact` run against the live network before Tenderly replays anything. `enact-migration.yaml` passes `--simulate` for both Tenderly modes.
 
 `tenderlyExecute` replays the cached proposal (`cache/currentProposal.json`) through Tenderly's `simulate-bundle` API rather than a local node:
 
 - **Timeline.** Block and timestamp numbers are computed forward from the latest block (propose → vote → queue → execute, 12 seconds per block) and passed explicitly per call.
-- **State patches.** The timelock's admin slot is zeroed, and on the governor: the proposal-settings slot is packed to enable execution, and the fractional-counting vote-extension slots are cleared. The vote itself is never cast.
+- **State patches.** Applied to every call in the bundle:
+  - timelock slot 2 (`delay`) is zeroed, so `execute` can follow `queue` a few blocks later;
+  - the governor's `GovernorSettings` storage is set to a voting delay and voting period of 1 block each;
+  - the fractional-counting vote-extension slots are cleared.
+- **Votes.** The bundle includes a `castVote(id, 1)` from every `COMP_WHALES` address for the network, so the tally is real; a whale whose vote fails is saved and skipped (`save_if_fails`).
 - **Deploy replay.** Any contract bytecode stashed during the run (`cache/bytecodes.json`, written when `saveBytecode` is on) is deployed first, so the proposal's targets exist.
 - **Rolling state.** `simulateBundle` posts one simulation at a time, extracts `state_diff` from each result and merges it into the next call's `state_objects`, chaining otherwise stateless calls.
 - **Output.** Each simulation is saved and shared (`shareSimulation`), so the run prints a link per step.
@@ -162,8 +169,11 @@ Use it when the artefact matters more than the fidelity: a reviewer opens each l
 ## 8. Step 6 - Tenderly Virtual TestNet (`--tenderly-vnet`)
 
 ```bash
-yarn hardhat migrate --network mainnet --deployment usdc --enact --tenderly-vnet 1712345678_my_change
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --tenderly-vnet \
+  --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 ```
+
+As with `--tenderly`, `--simulate` is required: without it `prepare` and `enact` run against the live network first.
 
 `tenderlyVnetExecute` runs the proposal as **real transactions** on a hosted fork:
 
@@ -187,13 +197,14 @@ Everything below is a deliberate departure from production. Read this before tru
 | Relaxation | Where | Consequence |
 | --- | --- | --- |
 | Votes come from hardcoded whales | `COMP_WHALES` | Quorum and the real vote distribution are not tested. A whale that moved its COMP is skipped silently. |
-| Vote skipped entirely | both Tenderly modes | Nothing about voting is exercised; the tally is fabricated in storage. |
+| Voting window shortened | `--tenderly` | Voting delay and period are patched to 1 block; whales still vote, so the tally is real but the timeline is not. |
+| Vote skipped entirely | `--tenderly-vnet` | Nothing about voting is exercised; the tally is fabricated in storage. |
 | Base fee zeroed, `gasPrice: 0` | fork paths | Gas pricing is not representative; gas *usage* still is. |
 | Time and blocks jumped | everywhere | Anything depending on elapsed time between stages (accrual, TWAPs, oracle staleness) sees an idealised timeline. |
 | Bridge messages relayed by hand | relay helpers | Sequencer behaviour, finality windows and real bridge fees are not tested. |
 | Oracles mocked | `mockAllRedstoneOracles`, `redeployRenzoOracle` | Prices are synthetic on forks where those feeds do not update. |
 | CCIP stats refreshed | `updateCCIPStats` | Compensates for stale fee data on a fork; real quotes may differ. |
-| Timelock admin slot zeroed | `--tenderly` | The timelock's own access control is bypassed for the bundle. |
+| Timelock delay zeroed | `--tenderly` | `delay` is set to 0, so the real delay between `queue` and `execute` is not exercised. |
 | Explicit high gas limits | fork and vnet execute | A proposal near the real block gas limit can pass here and fail on-chain. The 16.7M check is the only guard. |
 
 ---
@@ -204,21 +215,26 @@ Everything below is a deliberate departure from production. Read this before tru
 # Migration's own code, on a fork
 yarn hardhat migrate --network mainnet --deployment usdc --simulate 1712345678_my_change
 
-# Full proposal lifecycle on a fork, as a whale
-yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact \
+# Prepare + enact on a fork, as a whale: the proposal is submitted, nothing more
+# (vote, queue and execute only happen under --tenderly / --tenderly-vnet or in scenarios)
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted \
   --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 
-# Shareable simulation links per step
-yarn hardhat migrate --network mainnet --deployment usdc --enact --tenderly 1712345678_my_change
+# Full lifecycle, shareable simulation links per step
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted --tenderly \
+  --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 
-# Hosted fork, real transactions, cross-chain
-yarn hardhat migrate --network mainnet --deployment usdc --enact --tenderly-vnet 1712345678_my_change
+# Full lifecycle on a hosted fork, real transactions, cross-chain
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted --tenderly-vnet \
+  --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 
 # The whole protocol against the post-proposal world (migration must be staged in git)
-yarn hardhat scenario --bases mainnet-usdc
+yarn hardhat scenario --bases mainnet
 ```
 
-In CI, `prepare-migration.yaml` and `enact-migration.yaml` expose `simulate`, `tenderly` and `tenderlyVnet` as workflow inputs, so the same runs are reproducible from the GitHub UI with the exact committed code.
+`--no-enacted` keeps the task from rewriting the migration file: any enact, simulated or not, adds `enacted() { return true; }` to it otherwise (see [Deployment Manager §10.3](deployment-manager.md#103-run)). Base names come from `hardhat.config.ts` - the mainnet USDC base is `mainnet`, and the scenario task throws on an unknown base.
+
+In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly` and `tenderlyVnet`, so the same runs are reproducible from the GitHub UI with the exact committed code.
 
 Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Tenderly modes; optionally `TENDERLY_VNET_RPC_URL[_<NETWORK>]` to reuse a Virtual TestNet.
 

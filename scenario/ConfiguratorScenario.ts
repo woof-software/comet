@@ -4,7 +4,7 @@ import type { Signer } from 'ethers';
 import type { CometContext } from './context/CometContext';
 import { scenario } from './context/CometContext';
 import { exp } from '../test/helpers';
-import { expectRevertCustom, setEtherBalance, supportsMarketAdminPermissionChecker } from './utils';
+import { expectRevertCustom, fundAccount, supportsMarketAdminPermissionChecker } from './utils';
 import { MarketAdminPermissionChecker__factory } from '../build/types';
 import { SECONDS_PER_YEAR } from './utils/constants';
 
@@ -87,7 +87,6 @@ function getMinSupplyCapIncrement(decimals: bigint): bigint {
 }
 
 async function getMarketAdminSigner(context: CometContext): Promise<Signer> {
-  const dm = context.world.deploymentManager;
   const configurator = await context.getConfigurator();
 
   const marketAdminPermissionChecker = MarketAdminPermissionChecker__factory.connect(
@@ -97,7 +96,7 @@ async function getMarketAdminSigner(context: CometContext): Promise<Signer> {
 
   const marketAdmin = await marketAdminPermissionChecker.marketAdmin();
   const marketAdminSigner = await context.world.impersonateAddress(marketAdmin);
-  await setEtherBalance(dm, marketAdmin, exp(1, 18));
+  await fundAccount(context.world, { address: await marketAdminSigner.getAddress() });
   return marketAdminSigner;
 }
 
@@ -239,6 +238,7 @@ scenario(
   {},
   async ({ configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newGovernor = await deployTimelock(context);
     await configurator.connect(admin.signer).transferGovernor(newGovernor);
@@ -252,10 +252,11 @@ scenario(
   {},
   async ({ configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newGovernor = await deployTimelock(context);
     const newGovernorSigner = await context.world.impersonateAddress(newGovernor);
-    await setEtherBalance(context.world.deploymentManager, newGovernor, exp(1, 18));
+    await fundAccount(context.world, { address: await newGovernorSigner.getAddress() });
 
     await configurator.connect(admin.signer).transferGovernor(newGovernor);
     await configurator.connect(newGovernorSigner).transferGovernor(admin.address);
@@ -280,6 +281,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newFactory = await deployCometFactory(context);
 
@@ -294,6 +296,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const firstNewFactory = await deployCometFactory(context);
     const secondNewFactory = await deployCometFactory(context, true);
@@ -327,6 +330,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const existingConfiguration = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress()));
 
     const updatedConfiguration = {
@@ -347,6 +351,7 @@ scenario(
   {},
   async ({ configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const newCometProxy = await deployComet(context);
     const configuration = normalizeStructOutput(await configurator.getConfiguration(newCometProxy));
 
@@ -380,6 +385,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const existingConfiguration = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress()));
 
     const updatedConfiguration = {
@@ -399,6 +405,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const existingConfiguration = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress()));
 
     const updatedConfiguration = {
@@ -418,6 +425,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newGovernor = await deployTimelock(context);
     await configurator.connect(admin.signer).setGovernor(await comet.getAddress(), newGovernor);
@@ -435,6 +443,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const firstNewGovernor = await deployTimelock(context);
     const secondNewGovernor = await deployTimelock(context, true);
@@ -468,6 +477,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newPauseGuardian = await ethers.Wallet.createRandom().getAddress();
     await configurator.connect(admin.signer).setPauseGuardian(await comet.getAddress(), newPauseGuardian);
@@ -485,6 +495,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const firstNewPauseGuardian = await ethers.Wallet.createRandom().getAddress();
     const secondNewPauseGuardian = await ethers.Wallet.createRandom().getAddress();
@@ -521,6 +532,7 @@ scenario(
   },
   async ({ configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newMarketAdminPermissionChecker = await deployMarketAdminPermissionChecker(context);
     await configurator.connect(admin.signer).setMarketAdminPermissionChecker(newMarketAdminPermissionChecker);
@@ -536,6 +548,7 @@ scenario(
   },
   async ({ configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const firstNewMarketAdminPermissionChecker = await deployMarketAdminPermissionChecker(context);
     const secondNewMarketAdminPermissionChecker = await deployMarketAdminPermissionChecker(context, true);
@@ -572,6 +585,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const newPriceFeed = await deployPriceFeed(context, 'baseToken');
 
     await configurator.connect(admin.signer).setBaseTokenPriceFeed(await comet.getAddress(), newPriceFeed);
@@ -589,6 +603,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const firstNewPriceFeed = await deployPriceFeed(context, 'baseToken');
     const secondNewPriceFeed = await deployPriceFeed(context, 'baseToken', true);
@@ -623,6 +638,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const newExtensionDelegate = await deployCometExt(context);
 
@@ -637,6 +653,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const firstNewExtensionDelegate = await deployCometExt(context);
     const secondNewExtensionDelegate = await deployCometExt(context, true);
@@ -675,6 +692,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldStoreFrontPriceFactor = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -697,6 +715,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const initialStoreFrontPriceFactor = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -743,6 +762,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const oldBaseMinForRewards = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
     ).baseMinForRewards;
@@ -765,6 +785,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const initialBaseMinForRewards = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -811,6 +832,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const oldTargetReserves = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).targetReserves;
 
     const newTargetReserves = oldTargetReserves + 1n;
@@ -831,6 +853,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const initialTargetReserves = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
     ).targetReserves;
@@ -873,6 +896,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const numAssetsBefore = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs
       .length;
@@ -897,6 +921,7 @@ scenario(
 
 scenario('Configurator#addAsset can add multiple assets', {}, async ({ comet, configurator, actors }, context) => {
   const { admin } = actors;
+  await fundAccount(admin.context.world, admin);
 
   const numAssetsBefore = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.length;
 
@@ -955,6 +980,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfigsBefore = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs;
@@ -986,6 +1012,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
@@ -1034,6 +1061,7 @@ scenario('Configurator#updateAsset reverts if called by non-governor', {}, async
 
 scenario('Configurator#updateAsset reverts if asset does not exist', {}, async ({ comet, configurator, actors }) => {
   const { admin } = actors;
+  await fundAccount(admin.context.world, admin);
 
   const existingAssetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
     -1
@@ -1055,6 +1083,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     // use the last asset in the existing configuration to ensure the asset exists
     const assetIndex = -1;
     const existingAsset = (await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(assetIndex).asset;
@@ -1075,6 +1104,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     // use the last asset in the existing configuration to ensure the asset exists
     const assetIndex = -1;
     const existingAsset = (await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(assetIndex).asset;
@@ -1121,6 +1151,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const nonExistingAsset = await ethers.Wallet.createRandom().getAddress();
     const newPriceFeed = await deployPriceFeed(context, 'asset');
@@ -1143,6 +1174,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyKink = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).supplyKink;
     const newSupplyKink = oldSupplyKink + 1n;
@@ -1164,6 +1196,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyKink = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).supplyKink;
     const firstNewSupplyKink = oldSupplyKink + 1n;
@@ -1190,6 +1223,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const marketAdminSigner = await getMarketAdminSigner(context);
 
     const oldSupplyKink = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).supplyKink;
@@ -1228,6 +1262,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyPerYearInterestRateSlopeLow = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1256,6 +1291,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyPerYearInterestRateSlopeLow = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1289,6 +1325,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const marketAdminSigner = await getMarketAdminSigner(context);
 
     const oldSupplyPerYearInterestRateSlopeLow = normalizeStructOutput(
@@ -1339,6 +1376,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyPerYearInterestRateSlopeHigh = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1367,6 +1405,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyPerYearInterestRateSlopeHigh = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1400,6 +1439,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -1451,6 +1491,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyPerYearInterestRateBase = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1479,6 +1520,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldSupplyPerYearInterestRateBase = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1512,6 +1554,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -1563,6 +1606,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowKink = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).borrowKink;
     const newBorrowKink = oldBorrowKink + 1n;
@@ -1584,6 +1628,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowKink = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).borrowKink;
     const firstNewBorrowKink = oldBorrowKink + 1n;
@@ -1610,6 +1655,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const oldBorrowKink = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).borrowKink;
@@ -1648,6 +1694,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowPerYearInterestRateSlopeLow = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1676,6 +1723,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowPerYearInterestRateSlopeLow = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1709,6 +1757,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -1760,6 +1809,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowPerYearInterestRateSlopeHigh = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1788,6 +1838,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowPerYearInterestRateSlopeHigh = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1821,6 +1872,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -1872,6 +1924,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowPerYearInterestRateBase = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1900,6 +1953,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBorrowPerYearInterestRateBase = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -1933,6 +1987,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -1984,6 +2039,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBaseTrackingSupplySpeed = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -2008,6 +2064,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBaseTrackingSupplySpeed = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -2041,6 +2098,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -2088,6 +2146,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBaseTrackingBorrowSpeed = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -2112,6 +2171,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBaseTrackingBorrowSpeed = normalizeStructOutput(
       await configurator.getConfiguration(await comet.getAddress())
@@ -2145,6 +2205,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
 
@@ -2192,6 +2253,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBaseBorrowMin = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).baseBorrowMin;
     const newBaseBorrowMin = oldBaseBorrowMin + 1n;
@@ -2213,6 +2275,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const oldBaseBorrowMin = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).baseBorrowMin;
     const firstNewBaseBorrowMin = oldBaseBorrowMin + 1n;
@@ -2239,6 +2302,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const oldBaseBorrowMin = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).baseBorrowMin;
@@ -2279,6 +2343,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const { assetIndex, assetConfig } = await getActiveAsset(context);
     const oldAssetBorrowCollateralFactor = assetConfig.borrowCollateralFactor;
@@ -2306,6 +2371,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
@@ -2342,6 +2408,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const { assetIndex, assetConfig } = await getActiveAsset(context);
     const newAssetBorrowCollateralFactor = 0n;
@@ -2371,6 +2438,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const { assetIndex, assetConfig } = await getActiveAsset(context);
@@ -2402,6 +2470,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const { assetIndex, assetConfig } = await getActiveAsset(context);
@@ -2448,6 +2517,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     // use the existing config to get a valid factor value
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(-1);
     const oldAssetBorrowCollateralFactor = assetConfig.borrowCollateralFactor;
@@ -2469,6 +2539,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
@@ -2499,6 +2570,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
@@ -2535,6 +2607,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const assetIndex = -1;
@@ -2583,6 +2656,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const nonExistingAsset = await ethers.Wallet.createRandom().getAddress();
 
@@ -2598,13 +2672,18 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
       assetIndex
     );
     const oldAssetLiquidationFactor = assetConfig.liquidationFactor;
-    const newAssetLiquidationFactor = oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT;
+    // The liquidation factor cannot go above 1e18, so step it down instead when it is already at the top
+    const newAssetLiquidationFactor =
+      oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT > FACTOR_SCALE
+        ? oldAssetLiquidationFactor - MIN_FACTOR_INCREMENT
+        : oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT;
 
     await configurator
       .connect(admin.signer)
@@ -2628,14 +2707,18 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
       assetIndex
     );
     const oldAssetLiquidationFactor = assetConfig.liquidationFactor;
-    const firstNewAssetLiquidationFactor = oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT;
-    const secondNewAssetLiquidationFactor = firstNewAssetLiquidationFactor + MIN_FACTOR_INCREMENT;
+    // The liquidation factor cannot go above 1e18, so step it down instead when two steps up would pass the top
+    const step =
+      oldAssetLiquidationFactor + 2n * MIN_FACTOR_INCREMENT > FACTOR_SCALE ? -MIN_FACTOR_INCREMENT : MIN_FACTOR_INCREMENT;
+    const firstNewAssetLiquidationFactor = oldAssetLiquidationFactor + step;
+    const secondNewAssetLiquidationFactor = firstNewAssetLiquidationFactor + step;
 
     await configurator
       .connect(admin.signer)
@@ -2664,6 +2747,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const assetIndex = -1;
@@ -2671,7 +2755,11 @@ scenario(
       assetIndex
     );
     const oldAssetLiquidationFactor = assetConfig.liquidationFactor;
-    const newAssetLiquidationFactor = oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT;
+    // The liquidation factor cannot go above 1e18, so step it down instead when it is already at the top
+    const newAssetLiquidationFactor =
+      oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT > FACTOR_SCALE
+        ? oldAssetLiquidationFactor - MIN_FACTOR_INCREMENT
+        : oldAssetLiquidationFactor + MIN_FACTOR_INCREMENT;
 
     await configurator
       .connect(marketAdminSigner)
@@ -2710,6 +2798,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const nonExistingAsset = await ethers.Wallet.createRandom().getAddress();
 
@@ -2725,6 +2814,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
@@ -2754,6 +2844,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const assetIndex = -1;
     const assetConfig = normalizeStructOutput(await configurator.getConfiguration(await comet.getAddress())).assetConfigs.at(
@@ -2788,6 +2879,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const { assetIndex, assetConfig } = await getActiveAsset(context);
     const newAssetSupplyCap = 0n;
@@ -2815,6 +2907,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const assetIndex = -1;
@@ -2848,6 +2941,7 @@ scenario(
   },
   async ({ comet, configurator, actors }, context) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
 
     const marketAdminSigner = await getMarketAdminSigner(context);
     const { assetIndex, assetConfig } = await getActiveAsset(context);
@@ -2888,6 +2982,7 @@ scenario(
   {},
   async ({ comet, configurator, actors }) => {
     const { admin } = actors;
+    await fundAccount(admin.context.world, admin);
     const nonExistingAsset = await ethers.Wallet.createRandom().getAddress();
 
     await expectRevertCustom(

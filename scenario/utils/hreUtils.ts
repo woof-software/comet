@@ -1,5 +1,7 @@
-import { DeploymentManager } from '../../plugins/deployment_manager';
+import { parseEther } from 'ethers';
+import type { DeploymentManager } from '../../plugins/deployment_manager';
 import { getHardhatEthers } from '../../plugins/deployment_manager/hardhat3/runtime';
+import type { World } from '../../plugins/scenario';
 
 export async function setNextBaseFeeToZero(dm: DeploymentManager) {
   const { provider } = await getHardhatEthers(dm.hre);
@@ -23,4 +25,8 @@ export async function mineBlocks(dm: DeploymentManager, blocks: number) {
 export async function setNextBlockTimestamp(dm: DeploymentManager, timestamp: number) {
   const { provider } = await getHardhatEthers(dm.hre);
   await provider.send('evm_setNextBlockTimestamp', [timestamp]);
+}
+
+export async function fundAccount(world: World, account: { address: string }) {
+  await setEtherBalance(world.deploymentManager, account.address, parseEther('100'));
 }

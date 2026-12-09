@@ -22,6 +22,7 @@ const {
   MANTLE_QUICKNODE_LINK = '',
   BASE_QUICKNODE_LINK = '',
   ARBITRUM_QUICKNODE_LINK = '',
+  SCROLL_QUICKNODE_LINK = '',
   UNICHAIN_QUICKNODE_LINK = '',
   LINEA_QUICKNODE_LINK = '',
   MNEMONIC = 'myth like woof scare over problem client lizard pioneer submit female collect',
@@ -49,7 +50,7 @@ export const networkConfigs: NetworkConfig[] = [
   { network: 'linea', chainId: 59144, url: LINEA_QUICKNODE_LINK },
   { network: 'base', chainId: 8453, url: BASE_QUICKNODE_LINK },
   { network: 'arbitrum', chainId: 42161, url: ARBITRUM_QUICKNODE_LINK },
-  { network: 'scroll', chainId: 534352, url: 'https://scroll-mainnet.gateway.tenderly.co' },
+  { network: 'scroll', chainId: 534352, url: SCROLL_QUICKNODE_LINK },
 ];
 
 function deriveAccounts(privateKey: string, count = 20): string[] {
@@ -168,10 +169,21 @@ export default defineConfig({
   },
 
   coverage: {
-    skipFiles: ['contracts/test/**', 'contracts/vendor/**', 'contracts/ERC20.sol'],
+    skipFiles: [
+      'contracts/test/**',
+      'contracts/vendor/**',
+      'contracts/capo/**',
+      'contracts/interfaces/**',
+      'contracts/liquidator/**',
+    ],
   },
 
   networks: {
+    default: {
+      type: 'edr-simulated',
+      // Unit tests deploy the extended asset list factory on the default network.
+      allowUnlimitedContractSize: true,
+    },
     hardhat: {
       type: 'edr-simulated',
       chainId: 1337,

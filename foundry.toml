@@ -7,6 +7,8 @@ cache_path  = 'forge/cache'
 
 # disable for CI (used for debugging liquidity issues)
 no_match_test = "test.*SwapVia"
+# capo is a submodule with its own toolchain and tests
+no_match_path = "contracts/capo/*"
 
 evm_version = "cancun"
 solc_version = "0.8.15"
@@ -14,6 +16,12 @@ solc_version = "0.8.15"
 optimizer = true
 optimizer_runs = 1
 via_ir = true
+
+[profile.default.optimizer_details]
+yul = true
+
+[profile.default.optimizer_details.yulDetails]
+optimizerSteps = 'dhfoDgvulfnTUtnIf [xa[r]scLM cCTUtTOntnfDIul Lcul Vcul [j] Tpeul xa[rul] xa[r]cL gvif CTUca[r]LsTOtfDnca[r]Iulc] jmul[jul] VcTOcul jmul'
 
 remappings = [
     "@forge-std/=forge/lib/forge-std/",

@@ -10,6 +10,7 @@ import baseUSDSRelationConfigMap from '../../../deployments/base/usds/relations'
 import baseWethRelationConfigMap from '../../../deployments/base/weth/relations';
 import lineaUsdcRelationConfigMap from '../../../deployments/linea/usdc/relations';
 import lineaWethRelationConfigMap from '../../../deployments/linea/weth/relations';
+import mainnetInstitutionalUsdcRelationConfigMap from '../../../deployments/mainnet/institutional_usdc/relations';
 import mainnetRelationConfigMap from '../../../deployments/mainnet/usdc/relations';
 import mainnetUsdsRelationConfigMap from '../../../deployments/mainnet/usds/relations';
 import mainnetUsdtRelationConfigMap from '../../../deployments/mainnet/usdt/relations';
@@ -40,6 +41,7 @@ const deploymentManagerConfig: DeploymentManagerConfig = {
       wsteth: mainnetWstETHRelationConfigMap,
       usds: mainnetUsdsRelationConfigMap,
       wbtc: mainnetWbtcRelationConfigMap,
+      institutional_usdc: mainnetInstitutionalUsdcRelationConfigMap,
     },
     polygon: {
       usdc: polygonRelationConfigMap,

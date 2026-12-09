@@ -113,8 +113,25 @@ export default class CometActor {
     return waitForReceipt(comet.connect(this.signer).supply(asset, amount));
   }
 
+  async supplyAssetTo({ dst, asset, amount }): Promise<ContractTransactionReceipt> {
+    const comet = await this.context.getComet();
+    return waitForReceipt(comet.connect(this.signer).supplyTo(dst, asset, amount));
+  }
+
+  async safeSupplyAssetTo({ dst, asset, amount }): Promise<ContractTransactionReceipt> {
+    const comet = await this.context.getComet();
+    await this.context.bumpSupplyCaps({ [asset]: amount });
+    return waitForReceipt(comet.connect(this.signer).supplyTo(dst, asset, amount));
+  }
+
   async supplyAssetFrom({ src, dst, asset, amount }): Promise<ContractTransactionReceipt> {
     const comet = await this.context.getComet();
+    return waitForReceipt(comet.connect(this.signer).supplyFrom(src, dst, asset, amount));
+  }
+
+  async safeSupplyAssetFrom({ src, dst, asset, amount }): Promise<ContractTransactionReceipt> {
+    const comet = await this.context.getComet();
+    await this.context.bumpSupplyCaps({ [asset]: amount });
     return waitForReceipt(comet.connect(this.signer).supplyFrom(src, dst, asset, amount));
   }
 
@@ -136,6 +153,11 @@ export default class CometActor {
   async withdrawAssetFrom({ src, dst, asset, amount }): Promise<ContractTransactionReceipt> {
     const comet = await this.context.getComet();
     return waitForReceipt(comet.connect(this.signer).withdrawFrom(src, dst, asset, amount));
+  }
+
+  async withdrawAssetTo({ dst, asset, amount }): Promise<ContractTransactionReceipt> {
+    const comet = await this.context.getComet();
+    return waitForReceipt(comet.connect(this.signer).withdrawTo(dst, asset, amount));
   }
 
   async absorb({ absorber, accounts }): Promise<ContractTransactionReceipt> {

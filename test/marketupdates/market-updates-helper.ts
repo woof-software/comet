@@ -3,7 +3,7 @@ import {
   MarketUpdateTimelock__factory,
   MarketUpdateProposer__factory, MarketAdminPermissionChecker__factory,
 } from './../../build/types';
-import { ethers, expect } from './../helpers';
+import { ethers, expect, isCoverageRun } from './../helpers';
 
 export async function makeMarketAdmin() {
   const {
@@ -121,13 +121,14 @@ export async function advanceTimeAndMineBlock(delay: number) {
 
 
 export async function createRandomWallet() {
-  const signers = await ethers.getSigners();
-  const gov = signers[0];
   const random = ethers.Wallet.createRandom();
 
-  await gov.sendTransaction({
-    to: random.address,
-    value: ethers.parseEther('100.0'), // Sending 1 Ether to cover gas fees
-  });
+  if (isCoverageRun()) {
+    // Coverage uses a larger gas limit for transactions, including those expected to revert.
+    await ethers.provider.send('hardhat_setBalance', [random.address, ethers.toQuantity(ethers.parseEther('50000'))]);
+  } else {
+    const [gov] = await ethers.getSigners();
+    await gov.sendTransaction({ to: random.address, value: ethers.parseEther('100') });
+  }
   return random.connect(ethers.provider);
 }

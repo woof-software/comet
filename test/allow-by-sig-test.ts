@@ -328,13 +328,37 @@ describe('allowBySig', function () {
       expect(await comet.allowance(alice.address, bob.address)).to.equal(0);
       expect(await comet.userNonce(alice.address)).to.equal((initialNonce + 2n));
 
+      // Fund and approve both assets so the manager's revoked permission is the reason each call fails.
+      const cometAddress = await comet.getAddress();
+      const baseAddress = await baseToken.getAddress();
+      const weth = collaterals.WETH;
+      const wethAddress = await weth.getAddress();
+      const collateralAmount = exp(1, 18);
+      await weth.allocateTo(alice.address, 2n * collateralAmount);
+      await weth.connect(alice).approve(cometAddress, 2n * collateralAmount);
+      await comet.connect(alice).supply(wethAddress, collateralAmount);
+      await baseToken.allocateTo(alice.address, supplyAmount);
+      await baseToken.connect(alice).approve(cometAddress, supplyAmount);
+      expect(await comet.balanceOf(alice.address)).to.be.gt(0n);
+
+      const manager = comet.connect(bob);
       await expect(
-        comet.connect(bob).withdrawFrom(
-          alice.address,
-          bob.address,
-          (await baseToken.getAddress()),
-          1
-        )
+        manager.withdrawFrom(alice.address, bob.address, baseAddress, 1)
+      ).to.be.revertedWithCustomError(comet, 'Unauthorized');
+      await expect(
+        manager.supplyFrom(alice.address, bob.address, baseAddress, supplyAmount)
+      ).to.be.revertedWithCustomError(comet, 'Unauthorized');
+      await expect(
+        manager.supplyFrom(alice.address, bob.address, wethAddress, collateralAmount)
+      ).to.be.revertedWithCustomError(comet, 'Unauthorized');
+      await expect(
+        manager.transferFrom(alice.address, bob.address, 1)
+      ).to.be.revertedWithCustomError(comet, 'Unauthorized');
+      await expect(
+        manager.transferAssetFrom(alice.address, bob.address, wethAddress, collateralAmount)
+      ).to.be.revertedWithCustomError(comet, 'Unauthorized');
+      await expect(
+        manager.withdrawFrom(alice.address, bob.address, wethAddress, collateralAmount)
       ).to.be.revertedWithCustomError(comet, 'Unauthorized');
     });
   });

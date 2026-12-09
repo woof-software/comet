@@ -187,9 +187,13 @@ describe('reserves', function () {
           const { baseSupplyIndex } = await comet.totalsBasic();
           expect(baseSupplyIndex).to.equal(baseSupplyIndexBefore);
         });
-        it('borrow index should increase regardless of utilization = 0', async function () {
+
+        it('borrow index should stay the same while total borrow is 0', async function () {
+          const { totalBorrowBase } = await comet.totalsBasic();
+          expect(totalBorrowBase).to.equal(0);
+
           const { baseBorrowIndex } = await comet.totalsBasic();
-          expect(baseBorrowIndex).to.be.gt(baseBorrowIndexBefore);
+          expect(baseBorrowIndex).to.equal(baseBorrowIndexBefore);
         });
         it('reserves should not be affected without interest accruing', async function () {
           const reserves = await comet.getReserves();
@@ -347,17 +351,31 @@ describe('reserves', function () {
         await collaterals.WETH.connect(dave).allocateTo(dave.address, suppliedCollateral);
         await collaterals.WETH.connect(dave).approve(await comet.getAddress(), suppliedCollateral);
         await comet.connect(dave).supply(await collaterals.WETH.getAddress(), suppliedCollateral);
-        // Calculate borrow limit from collateral value
+
+        // Calculate borrow limit from collateral value, the same way isBorrowCollateralized does
         const wethInfo = await comet.getAssetInfoByAddress(await collaterals.WETH.getAddress());
         const wethPrice = await comet.getPrice(wethInfo.priceFeed);
-        const baseScale = BigInt(await comet.baseScale());
-        const factorScale = BigInt(exp(1, 18));
-        const maxBorrow = ((((((BigInt(suppliedCollateral) * BigInt(wethPrice)) / BigInt(wethInfo.scale)) * BigInt(wethInfo.borrowCollateralFactor)) / BigInt(factorScale)) * BigInt(baseScale)) / 100000000n);
+        const basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
+        const baseScale = await comet.baseScale();
+        const factorScale = exp(1, 18);
+        // The borrow principal is rounded up, so its present value can come out 1 wei above the
+        // requested amount. Borrowing 1 wei less than the limit keeps the position collateralized.
+        const collateralValue = suppliedCollateral * wethPrice / wethInfo.scale;
+        const borrowValue = collateralValue * wethInfo.borrowCollateralFactor / factorScale;
+        const maxBorrow = borrowValue * baseScale / basePrice - 1n;
         borrowedAmount = maxBorrow;
+
+        // Alice adds liquidity so the max borrow stays under the 200% utilization cap
+        await baseToken.connect(alice).allocateTo(alice.address, maxBorrow);
+        await baseToken.connect(alice).approve(await comet.getAddress(), maxBorrow);
+        await comet.connect(alice).supply(await baseToken.getAddress(), maxBorrow);
+
         await comet.connect(dave).withdraw(await baseToken.getAddress(), maxBorrow);
-        // Drop WETH price by 20% to make position liquidatable
-        const currentPrice = exp(3000, 8);
-        const droppedPrice = ((BigInt(currentPrice) * 80n) / 100n); // 20% drop
+
+        // At the max borrow the debt equals collateral value times the borrow collateral factor.
+        // Liquidation starts once collateral value times the liquidate collateral factor falls below the debt,
+        // so scaling the price by borrowCF / liquidateCF (rounded down) is the smallest drop that makes it liquidatable.
+        const droppedPrice = (wethPrice * wethInfo.borrowCollateralFactor) / wethInfo.liquidateCollateralFactor;
         await priceFeeds.WETH.setPrice(droppedPrice);
         await comet.accrueAccount(dave.address);
       });
@@ -365,16 +383,28 @@ describe('reserves', function () {
         const isLiquidatable = await comet.isLiquidatable(dave.address);
         expect(isLiquidatable).to.equal(true);
       });
-      it('reserves should decrease by liquidatedAmount minus accrued interest spread', async function () {
+
+      it('absorb lowers reserves by the absorbed debt plus the supply credited to the borrower', async function () {
         const totalsBefore = await comet.totalsBasic();
         totalBorrowBefore = totalsBefore.totalBorrowBase;
         totalSupplyBefore = totalsBefore.totalSupplyBase;
+        const reservesBefore = await comet.getReserves();
+        // getReserves() is computed at this block's time; absorb runs 1s later, so allow one second of borrow interest
+        const borrowRate = await comet.getBorrowRate(await comet.getUtilization());
+        const oneSecondOfInterest = (await comet.totalBorrow()) * borrowRate / exp(1, 18) + 2n;
+
         const liquidateTx = await comet.connect(alice).absorb(alice.address, [dave.address]);
         const receipt = await liquidateTx.wait();
-        if (!receipt)
-          throw new Error('Transaction receipt not found');
         liquidatedAmount = decodedEvents(receipt, comet).find(x => x.name === 'AbsorbDebt')!.args.basePaidOut;
+        // the debt includes the interest accrued since the borrow
         expect(liquidatedAmount).to.be.gt(borrowedAmount);
+
+        // reserves = balance + total borrow - total supply: absorb leaves the balance as it is, removes the debt
+        // from total borrow and adds the borrower's leftover credit (collateral value * LF - debt) to total supply
+        const daveSupplyAfter = await comet.balanceOf(dave.address);
+        const reservesAfter = await comet.getReserves();
+        expect(reservesAfter).to.be.lt(reservesBefore);
+        expect(reservesBefore - reservesAfter).to.be.closeTo(liquidatedAmount + daveSupplyAfter, oneSecondOfInterest);
       });
       it('total borrow should decrease after liquidation', async function () {
         const { totalBorrowBase: totalBorrowAfter } = await comet.totalsBasic();
@@ -409,10 +439,26 @@ describe('reserves', function () {
     describe('negative reserves', function () {
       describe('forming negative reserves', function () {
         it('should allow borrowing all available base tokens (using reserves)', async function () {
-          await collaterals.WETH.connect(charlie).allocateTo(charlie.address, exp(80, 18));
-          await collaterals.WETH.connect(charlie).approve(await comet.getAddress(), exp(80, 18));
-          await comet.connect(charlie).supply(await collaterals.WETH.getAddress(), exp(80, 18));
+          // Borrowing the whole balance means borrowing reserves plus total supply, so utilization is
+          // (reserves + supply) / supply. Alice supplies an amount equal to the reserves, which keeps
+          // utilization below the 200% cap.
+          const reserves = await comet.getReserves();
+          await baseToken.connect(alice).allocateTo(alice.address, reserves);
+          await baseToken.connect(alice).approve(await comet.getAddress(), reserves);
+          await comet.connect(alice).supply(await baseToken.getAddress(), reserves);
+
+          // Charlie supplies just enough WETH to borrow the whole balance, with 1 USDC of headroom for rounding
           const currentBalance = await baseToken.balanceOf(await comet.getAddress());
+          const wethInfo = await comet.getAssetInfoByAddress(await collaterals.WETH.getAddress());
+          const wethPrice = await comet.getPrice(wethInfo.priceFeed);
+          const basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
+          const baseScale = await comet.baseScale();
+          const collateralAmount = (currentBalance + baseScale) * basePrice * exp(1, 18) * wethInfo.scale
+            / (baseScale * wethInfo.borrowCollateralFactor * wethPrice);
+          await collaterals.WETH.connect(charlie).allocateTo(charlie.address, collateralAmount);
+          await collaterals.WETH.connect(charlie).approve(await comet.getAddress(), collateralAmount);
+          await comet.connect(charlie).supply(await collaterals.WETH.getAddress(), collateralAmount);
+
           await comet.connect(charlie).withdraw(await baseToken.getAddress(), currentBalance);
           expect(await baseToken.balanceOf(charlie.address)).to.equal(currentBalance);
         });
@@ -421,18 +467,23 @@ describe('reserves', function () {
           await ethers.provider.send('evm_mine', []);
         });
         it('total borrow should exceed total supply', async function () {
-          const { totalSupplyBase, totalBorrowBase } = await comet.totalsBasic();
+          // present values (principal * index), the same units getReserves() uses
+          const totalSupply_ = await comet.totalSupply();
+          const totalBorrow_ = await comet.totalBorrow();
           const reserves = await comet.getReserves();
-          expect(totalBorrowBase).to.be.gt(totalSupplyBase);
+          expect(totalBorrow_).to.be.gt(totalSupply_);
           expect(await baseToken.balanceOf(await comet.getAddress())).to.equal(0);
-          expect(reserves).to.be.greaterThan((totalBorrowBase - BigInt(totalSupplyBase)));
+          // with no tokens on the comet, reserves = 0 + total borrow - total supply
+          expect(reserves).to.equal(totalBorrow_ - totalSupply_);
         });
       });
       describe('liquidation causing negative reserves', function () {
         it('position should become liquidatable after price drop', async function () {
-          // Drop WETH price by 20% to make Charlie's position liquidatable
-          const [, currentPrice] = await priceFeeds.WETH.latestRoundData();
-          const droppedPrice = ((currentPrice * 80n) / 100n);
+          // Charlie borrowed at the limit, so scaling the price by borrowCF / liquidateCF pushes the
+          // position past the liquidation threshold (accrued interest only pushes it further)
+          const wethInfo = await comet.getAssetInfoByAddress(await collaterals.WETH.getAddress());
+          const wethPrice = await comet.getPrice(wethInfo.priceFeed);
+          const droppedPrice = (wethPrice * wethInfo.borrowCollateralFactor) / wethInfo.liquidateCollateralFactor;
           await priceFeeds.WETH.setPrice(droppedPrice);
           await comet.accrueAccount(charlie.address);
           const isLiquidatable = await comet.isLiquidatable(charlie.address);
@@ -449,8 +500,12 @@ describe('reserves', function () {
       describe('buying collateral to restore reserves', function () {
         let collateralReservesBefore: bigint;
         let reservesBefore: bigint;
+        let buyerWethBefore: bigint;
+        let expectedCollateralBought: bigint;
+
         before(async function () {
           reservesBefore = await comet.getReserves();
+          buyerWethBefore = await collaterals.WETH.balanceOf(dave.address);
         });
         it('collateral reserves should be available for purchase', async function () {
           collateralReservesBefore = await comet.getCollateralReserves(await collaterals.WETH.getAddress());
@@ -460,14 +515,32 @@ describe('reserves', function () {
           const availableCollateral = (((await comet.getCollateralReserves(await collaterals.WETH.getAddress())) * 95n) / 100n);
           const priceWETH = await comet.getPrice((await comet.getAssetInfoByAddress(await collaterals.WETH.getAddress())).priceFeed);
           const priceBase = await comet.getPrice(await comet.baseTokenPriceFeed());
-          const amountToPay = (((availableCollateral * BigInt(priceWETH)) / BigInt(priceBase)) / BigInt(exp(1, 12))); // adjust for price feed decimals
+
+          const amountToPay = availableCollateral * priceWETH / priceBase / exp(1, 12); // adjust for token decimals (WETH 18 -> USDC 6)
           await baseToken.connect(dave).allocateTo(dave.address, amountToPay);
           await baseToken.connect(dave).approve(await comet.getAddress(), amountToPay);
+
+          // The protocol sells collateral below the oracle price. The discount is the store front price factor
+          // applied to (1 - liquidationFactor). The buyer gets the value of the payment divided by that
+          // discounted price, with every step rounded down as in quoteCollateral.
+          const wethInfo = await comet.getAssetInfoByAddress(await collaterals.WETH.getAddress());
+          const factorScale = exp(1, 18);
+          const baseScale = await comet.baseScale();
+          const discountFactor = (await comet.storeFrontPriceFactor()) * (factorScale - wethInfo.liquidationFactor) / factorScale;
+          const discountedPrice = (priceWETH * (factorScale - discountFactor)) / factorScale;
+          expectedCollateralBought = priceBase * amountToPay * wethInfo.scale / discountedPrice / baseScale;
+
           await comet.connect(dave).buyCollateral(await collaterals.WETH.getAddress(), availableCollateral, amountToPay, dave.address);
         });
-        it('collateral reserves should decrease after buying collateral', async function () {
+
+        it('collateral reserves should decrease by exactly the collateral bought', async function () {
           const collateralReservesAfter = await comet.getCollateralReserves(await collaterals.WETH.getAddress());
-          expect(collateralReservesAfter).to.be.equal(0);
+          expect(collateralReservesAfter).to.equal(collateralReservesBefore - expectedCollateralBought);
+        });
+
+        it('buyer should receive exactly the collateral bought', async function () {
+          const buyerWethAfter = await collaterals.WETH.balanceOf(dave.address);
+          expect(buyerWethAfter).to.equal(buyerWethBefore + expectedCollateralBought);
         });
         it('reserves should increase after buying collateral', async function () {
           const reservesAfter = await comet.getReserves();
@@ -482,6 +555,9 @@ describe('reserves', function () {
   });
   describe('collateral reserves', function () {
     const suppliedCollateral = exp(1, 18); // 1 WETH
+    // Large enough that Bob's max borrow against 1 WETH stays under the 200% utilization cap
+    const supplyAmount = exp(10_000, baseTokenDecimals);
+
     before(async () => {
       await snapshotAfterSetup.restore();
       await configurator.setBaseTrackingSupplySpeed(await comet.getAddress(), 0);
@@ -596,16 +672,11 @@ describe('reserves', function () {
       it('utilization should be 0 with no borrows', async function () {
         expect(await comet.getUtilization()).to.equal(0);
       });
-      it('supply rate should be > 0 even at utilization = 0', async function () {
-        const utilization = await comet.getUtilization();
-        expect(utilization).to.equal(0);
-        const supplyRate = await comet.getSupplyRate(utilization);
-        expect(supplyRate).to.be.gt(0);
-      });
-      it('supply rate at utilization = 0 should equal supplyPerSecondInterestRateBase', async function () {
-        const rateBase = await comet.supplyPerSecondInterestRateBase();
-        const supplyRate = await comet.getSupplyRate(0);
-        expect(supplyRate).to.equal(rateBase);
+
+      it('supply rate should be 0 while total supply is 0', async function () {
+        const { totalSupplyBase } = await comet.totalsBasic();
+        expect(totalSupplyBase).to.equal(0);
+        expect(await comet.getSupplyRate(0)).to.equal(0);
       });
     });
     describe('reserves decrease with supply rate base > 0 and no borrows', function () {
@@ -629,6 +700,12 @@ describe('reserves', function () {
       it('utilization should still be 0', async function () {
         expect(await comet.getUtilization()).to.equal(0);
       });
+
+      it('supply rate at utilization = 0 should equal supplyPerSecondInterestRateBase once there is supply', async function () {
+        const rateBase = await comet.supplyPerSecondInterestRateBase();
+        expect(await comet.getSupplyRate(0)).to.equal(rateBase);
+      });
+
       it('save base supply index before accrual', async function () {
         ({ baseSupplyIndex: baseSupplyIndexBefore } = await comet.totalsBasic());
         expect(baseSupplyIndexBefore).to.be.gt(0);
@@ -1068,8 +1145,10 @@ describe('reserves', function () {
     });
   });
   describe('getCollateralReserves - multiple collateral types seized from one user', function () {
-    const seedAmount = exp(50000, baseTokenDecimals);
-    const supplyAmount = exp(10000, baseTokenDecimals);
+    const seedAmount = exp(50_000, baseTokenDecimals);
+    // Large enough that Bob's max borrow stays under the 200% utilization cap
+    const supplyAmount = exp(50_000, baseTokenDecimals);
+
     const suppliedWETH = exp(1, 18);
     const suppliedWBTC = exp(1, 8);
     const suppliedCOMP = exp(100, 18);
@@ -1172,8 +1251,10 @@ describe('reserves', function () {
   });
   describe('getCollateralReserves - all 24 collateral slots after one absorb', function () {
     const numCollaterals = MAX_ASSETS;
-    const seedAmount = exp(500000, baseTokenDecimals);
-    const supplyAmount = exp(100000, baseTokenDecimals);
+    const seedAmount = exp(500_000, baseTokenDecimals);
+    // Large enough that Bob's max borrow stays under the 200% utilization cap
+    const supplyAmount = exp(500_000, baseTokenDecimals);
+
     const collateralTokens: FaucetToken[] = [];
     const collateralFeeds: SimplePriceFeed[] = [];
     const collateralAmounts: bigint[] = [];

@@ -1,8 +1,16 @@
-import { MaxUint256, ZeroAddress } from 'ethers';
+import { encodeBytes32String, MaxUint256, ZeroAddress } from 'ethers';
 import type { ContractTransactionResponse, EventLog } from 'ethers';
 import type { HardhatEthersSigner as SignerWithAddress } from '@nomicfoundation/hardhat-ethers/types';
-import type { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } from '../build/types';
-import { ethers, event, expect, exp, factor, defaultAssets, makeProtocol, mulPrice, portfolio, totalsAndReserves, wait, bumpTotalsCollateral, setTotalsBasic } from './helpers';
+import {
+  CometExtAssetList__factory, CometFactoryWithExtendedAssetList__factory,
+  CometHarnessInterfaceExtendedAssetList__factory, Configurator__factory, PriceFeedWithRevert__factory,
+} from '../build/types';
+import type {
+  CometExtAssetList, CometHarnessInterfaceExtendedAssetList, CometProxyAdmin, Configurator,
+  FaucetToken, NonStandardFaucetFeeToken, PriceFeedWithRevert, SimplePriceFeed,
+} from '../build/types';
+import { ethers, event, expect, exp, factor, defaultAssets, makeProtocol, mulPrice, portfolio, totalsAndReserves, wait, bumpTotalsCollateral, setTotalsBasic, makeConfigurator, MAX_ASSETS, takeSnapshot, nonZeroBaseFeeUnderCoverage } from './helpers';
+import type { SnapshotRestorer } from './helpers';
 import { mulFactor, divPrice, presentValue, principalValue, presentValueSupply } from './helpers/math';
 
 function expectApproximately(actual: bigint, expected: bigint, tolerance: bigint): void {
@@ -533,15 +541,9 @@ describe('absorb', function () {
     let totalSupplyBaseBefore: bigint;
     let totalBorrowBaseBefore: bigint;
     let absorbTxMultiple: ContractTransactionResponse;
-    let oldBalanceUser1: bigint;
-    let oldBalanceUser2: bigint;
-    let oldBalanceUser3: bigint;
+    let principalsBefore: bigint[];
 
     let users: SignerWithAddress[] = [];
-
-    let newBalanceUser1: bigint;
-    let newBalanceUser2: bigint;
-    let newBalanceUser3: bigint;
 
     let newTotalSupply: bigint;
 
@@ -550,8 +552,6 @@ describe('absorb', function () {
     before(async () => {
       // WIthdraw all base tokens from Alice to make sure it has no balance
       await comet.connect(alice).withdraw((await baseToken.getAddress()), MaxUint256);
-
-      const totalsBasicBefore = await comet.totalsBasic();
 
       // Restore comp price to 100
       compPrice = 100;
@@ -588,13 +588,14 @@ describe('absorb', function () {
       expect(await comet.isLiquidatable(user2.address)).to.be.true;
       expect(await comet.isLiquidatable(user3.address)).to.be.true;
 
-      // Snapshot protocol state before absorb
-      const principal1 = (await comet.userBasic(user1.address)).principal;
-      const principal2 = (await comet.userBasic(user2.address)).principal;
-      const principal3 = (await comet.userBasic(user3.address)).principal;
-      oldBalanceUser1 = presentValue(principal1, totalsBasicBefore.baseSupplyIndex, totalsBasicBefore.baseBorrowIndex);
-      oldBalanceUser2 = presentValue(principal2, totalsBasicBefore.baseSupplyIndex, totalsBasicBefore.baseBorrowIndex);
-      oldBalanceUser3 = presentValue(principal3, totalsBasicBefore.baseSupplyIndex, totalsBasicBefore.baseBorrowIndex);
+      // Snapshot protocol state before absorb. Only the principals are stored: a balance is
+      // principal scaled by an interest index, and the index that matters is the one absorb
+      // itself accrues to, which is not known until the absorb transaction has been mined.
+      principalsBefore = [
+        (await comet.userBasic(user1.address)).principal,
+        (await comet.userBasic(user2.address)).principal,
+        (await comet.userBasic(user3.address)).principal,
+      ];
 
       compTotalsBefore = (await comet.totalsCollateral((await collaterals['COMP'].getAddress()))).totalSupplyAsset;
       compReservesBefore = await comet.getCollateralReserves((await collaterals['COMP'].getAddress()));
@@ -657,26 +658,22 @@ describe('absorb', function () {
       const deltaValue = mulFactor(compValue, LIQUIDATION_FACTOR);
       const deltaBalance = divPrice(deltaValue, usdcPrice, baseScale);
 
-      // Calculate for each user using the old balances from before block
-      newBalanceUser1 = oldBalanceUser1 + deltaBalance;
-      const basePaidOutUser1 = newBalanceUser1 - oldBalanceUser1;
-      const valueOfBasePaidOutUser1 = mulPrice(basePaidOutUser1, usdcPrice, baseScale);
+      // Absorb accrues interest before it reads the borrowers' balances, so the indices left
+      // behind by the absorb transaction are the ones it used. Re-price each stored principal
+      // with them to get the debt absorb actually saw.
+      const totalsBasicAfter = await comet.totalsBasic();
 
-      newBalanceUser2 = oldBalanceUser2 + deltaBalance;
-      const basePaidOutUser2 = newBalanceUser2 - oldBalanceUser2;
-      const valueOfBasePaidOutUser2 = mulPrice(basePaidOutUser2, usdcPrice, baseScale);
+      for (const [i, user] of users.entries()) {
+        const oldBalance = presentValue(principalsBefore[i], totalsBasicAfter.baseSupplyIndex, totalsBasicAfter.baseBorrowIndex);
+        // Debt beyond what the collateral covers is written off by reserves, so the balance
+        // floors at zero and the protocol pays out only what the borrower actually owed.
+        const newBalance = oldBalance + deltaBalance < 0n ? 0n : oldBalance + deltaBalance;
+        const basePaidOut = newBalance - oldBalance;
 
-      newBalanceUser3 = oldBalanceUser3 + deltaBalance;
-      const basePaidOutUser3 = newBalanceUser3 - oldBalanceUser3;
-      const valueOfBasePaidOutUser3 = mulPrice(basePaidOutUser3, usdcPrice, baseScale);
-
-      await expect(absorbTxMultiple)
-        .to.emit(comet, 'AbsorbDebt')
-        .withArgs(absorber.address, user1.address, basePaidOutUser1, valueOfBasePaidOutUser1)
-        .to.emit(comet, 'AbsorbDebt')
-        .withArgs(absorber.address, user2.address, basePaidOutUser2, valueOfBasePaidOutUser2)
-        .to.emit(comet, 'AbsorbDebt')
-        .withArgs(absorber.address, user3.address, basePaidOutUser3, valueOfBasePaidOutUser3);
+        await expect(absorbTxMultiple)
+          .to.emit(comet, 'AbsorbDebt')
+          .withArgs(absorber.address, user.address, basePaidOut, mulPrice(basePaidOut, usdcPrice, baseScale));
+      }
     });
 
     it('all users principal becomes 0', async () => {
@@ -790,7 +787,8 @@ describe('absorb', function () {
     });
 
     it('absor is successful for the first user', async () => {
-      await expect(comet.connect(absorber).absorb(absorber.address, [testUser1.address])).to.not.be.revert(ethers);
+      await nonZeroBaseFeeUnderCoverage();
+      await expect(comet.connect(absorber).absorb(absorber.address, [testUser1.address])).to.not.revert(ethers);
     });
 
     it('numAbsorbs increased by 1', async () => {
@@ -810,7 +808,8 @@ describe('absorb', function () {
     });
 
     it('second absorb is successful for the second user', async () => {
-      await expect(comet.connect(absorber).absorb(absorber.address, [testUser2.address])).to.not.be.revert(ethers);
+      await nonZeroBaseFeeUnderCoverage();
+      await expect(comet.connect(absorber).absorb(absorber.address, [testUser2.address])).to.not.revert(ethers);
     });
 
     it('second absorb increments numAbsorbs by 1 again', async () => {
@@ -864,29 +863,6 @@ describe('absorb', function () {
 
       it('revert when user is not liquidatable', async () => {
         await expect(comet.connect(absorber).absorb(absorber.address, [alice.address])).to.be.revertedWithCustomError(comet, 'NotLiquidatable');
-      });
-    });
-
-    describe('total borrows underflow', function () {
-      // Fresh protocol so totalBorrowBase is 0 while the underwater user has a negative principal
-      let underflowComet: CometHarnessInterfaceExtendedAssetList;
-      let underflowAbsorber: SignerWithAddress;
-      let underwater: SignerWithAddress;
-
-      before(async () => {
-        const underflowProtocol = await makeProtocol();
-        underflowComet = underflowProtocol.cometWithExtendedAssetList;
-        [underflowAbsorber, underwater] = underflowProtocol.users;
-
-        await underflowComet.setBasePrincipal(underwater.address, -100);
-      });
-
-      it('total borrow base is zero', async () => {
-        expect((await underflowComet.totalsBasic()).totalBorrowBase).to.be.equal(0);
-      });
-
-      it('reverts if total borrows underflows', async () => {
-        await expect(underflowComet.absorb(underflowAbsorber.address, [underwater.address])).to.be.revertedWithPanic(0x11);
       });
     });
   });
@@ -1273,6 +1249,1108 @@ describe('absorb', function () {
       });
     });
   });
+
+  /*
+   * Written after the USDM incident, where a removed Chainlink price feed caused absorb to revert
+   * while calculating the USD value of seized collateral, freezing liquidations.
+   *
+   * This suite covers four (LCF, LF) combinations and how each affects absorption:
+   *   1. LCF > 0, LF > 0  - active collateral: price fetched, collateral seized and credited at value × LF.
+   *   2. LCF > 0, LF = 0  - soft de-list: price still fetched (isLiquidatable counts it), but
+   *                          absorbInternal skips seizure; full debt absorbed by reserves.
+   *   3. LCF = 0, LF > 0  - worthless seizure: price fetch skipped (assetPrices[i] = 0), collateral
+   *                          still seized and moved to reserves but with usdValue = 0.
+   *   4. LCF = 0, LF = 0  - full de-list: both price fetch and seizure skipped; asset completely
+   *                          ignored during absorption, collateral left stranded in user's account.
+   *
+   * Also covers edge cases:
+   *   - mixed liquidation factors across multiple assets: only assets with LF > 0 are seized.
+   *   - price feed paralysis: a reverting price feed freezes isLiquidatable, isBorrowCollateralized,
+   *     and absorb; restoring the feed unblocks all three. Governance can also set LCF = 0 to skip
+   *     the price fetch entirely, resolving the paralysis without replacing the broken feed.
+   */
+  describe('absorb semantics across liquidationFactor values', function () {
+    // Snapshot
+    let snapshot: SnapshotRestorer;
+
+    // Configurator and protocol
+    let configurator: Configurator;
+    let configuratorProxyAddress: string;
+    let proxyAdmin: CometProxyAdmin;
+    let cometProxyAddress: string;
+    let comet: CometHarnessInterfaceExtendedAssetList;
+    let comet24Assets: CometHarnessInterfaceExtendedAssetList;
+    let configuratorProxy24Assets: Configurator;
+    let proxyAdmin24Assets: CometProxyAdmin;
+    let cometExt: CometExtAssetList;
+
+    // Tokens
+    let baseToken: FaucetToken | NonStandardFaucetFeeToken;
+    let compToken: FaucetToken | NonStandardFaucetFeeToken;
+    let baseToken24Assets: FaucetToken | NonStandardFaucetFeeToken;
+    let tokens24Assets: Record<string, FaucetToken | NonStandardFaucetFeeToken>;
+
+    // Users
+    let alice: SignerWithAddress;
+    let bob: SignerWithAddress;
+    let underwater24Assets: SignerWithAddress;
+    let absorber24Assets: SignerWithAddress;
+
+    // Price feeds
+    let compPriceFeed: SimplePriceFeed;
+    let priceFeeds24Assets: Record<string, SimplePriceFeed>;
+
+    // Constants
+    const aliceCompSupply = exp(1, 18);
+
+    // Liquidation transaction
+    let liquidationTx: ContractTransactionResponse;
+
+    // Data before absorption
+    let userCollateralBeforeAbsorption: bigint;
+    let totalsSupplyAssetBeforeAbsorption: bigint;
+    let totalSupplyBase: bigint;
+    let totalBorrowBase: bigint;
+    let expectedUsdValue: bigint;
+    let oldBalance: bigint;
+    let oldPrincipal: bigint;
+    let newPrincipal: bigint;
+    let basePrice: bigint;
+    let baseScale: bigint;
+    let newBalance: bigint;
+
+    before(async () => {
+      const configuratorAndProtocol = await makeConfigurator({
+        base: 'USDC',
+        storeFrontPriceFactor: exp(0.8, 18),
+        assets: {
+          USDC: { initial: 1e6, decimals: 6, initialPrice: 1 },
+          COMP: {
+            initial: 1e7,
+            decimals: 18,
+            initialPrice: 200,
+            liquidationFactor: exp(0.6, 18),
+          },
+        },
+      });
+      // Note: Always interact with the proxy address, we'll upgrade implementation later
+      cometProxyAddress = await configuratorAndProtocol.cometProxyWithExtendedAssetList.getAddress();
+      comet = CometHarnessInterfaceExtendedAssetList__factory.connect(cometProxyAddress, configuratorAndProtocol.cometWithExtendedAssetList.runner);
+      configuratorProxyAddress = await configuratorAndProtocol.configuratorProxy.getAddress();
+      proxyAdmin = configuratorAndProtocol.proxyAdmin;
+
+      // Tokens
+      baseToken = configuratorAndProtocol.tokens.USDC;
+      compToken = configuratorAndProtocol.tokens.COMP;
+
+      compPriceFeed = configuratorAndProtocol.priceFeeds.COMP;
+
+      alice = configuratorAndProtocol.users[0];
+      bob = configuratorAndProtocol.users[1];
+
+      // Allocate base token to comet
+      await baseToken.allocateTo(await comet.getAddress(), exp(1000, 6));
+
+      // Supply COMP from Alice
+      await compToken.allocateTo(alice.address, aliceCompSupply);
+      await compToken.connect(alice).approve(await comet.getAddress(), aliceCompSupply);
+      await comet.connect(alice).supply(await compToken.getAddress(), aliceCompSupply);
+
+      // Borrow COMP from Alice
+      await comet.connect(alice).withdraw(await baseToken.getAddress(), exp(150, 6));
+
+      // Drop COMP price from 200 to 100 to make Alice liquidatable
+      await compPriceFeed.setRoundData(
+        0, // roundId
+        exp(100, 8), // answer
+        0, // startedAt
+        0, // updatedAt
+        0 // answeredInRound
+      );
+
+      // Verify Alice is liquidatable
+      expect(await comet.isLiquidatable(alice.address)).to.be.true;
+
+      // Save data before absorption
+      userCollateralBeforeAbsorption = (await comet.userCollateral(alice.address, await compToken.getAddress())).balance;
+      totalsSupplyAssetBeforeAbsorption = (await comet.totalsCollateral(await compToken.getAddress())).totalSupplyAsset;
+
+      const { governor, assetListFactory } = configuratorAndProtocol;
+      configurator = Configurator__factory.connect(configuratorProxyAddress, governor);
+      const CometExtAssetList = await new CometExtAssetList__factory(governor).deploy(
+        {
+          name32: encodeBytes32String('Compound Comet'),
+          symbol32: encodeBytes32String('BASE'),
+        },
+        await assetListFactory.getAddress()
+      );
+      await CometExtAssetList.waitForDeployment();
+      await configurator.setExtensionDelegate(cometProxyAddress, await CometExtAssetList.getAddress());
+      // 2) switch factory to CometFactoryWithExtendedAssetList
+      const CometFactoryWithExtendedAssetList = await new CometFactoryWithExtendedAssetList__factory(governor).deploy();
+      await CometFactoryWithExtendedAssetList.waitForDeployment();
+      await configurator.setFactory(cometProxyAddress, await CometFactoryWithExtendedAssetList.getAddress());
+
+      /*//////////////////////////////////////////////////////////////
+                            24 ASSETS COMET
+      //////////////////////////////////////////////////////////////*/
+      const collaterals = Object.fromEntries(
+        Array.from({ length: MAX_ASSETS }, (_, j) => [
+          `ASSET${j}`,
+          {
+            decimals: 18,
+            initialPrice: 200,
+          },
+        ])
+      );
+      // Create protocol with configurator so we can update liquidationFactor later
+      const configuratorAndProtocol24Assets = await makeConfigurator({ assets: { USDC: { decimals: 6, initialPrice: 1 }, ...collaterals }});
+      comet24Assets = CometHarnessInterfaceExtendedAssetList__factory.connect(
+        await configuratorAndProtocol24Assets.cometProxyWithExtendedAssetList.getAddress(),
+        configuratorAndProtocol24Assets.cometWithExtendedAssetList.runner
+      );
+      underwater24Assets = configuratorAndProtocol24Assets.users[0];
+      absorber24Assets = configuratorAndProtocol24Assets.users[1];
+      tokens24Assets = configuratorAndProtocol24Assets.tokens;
+      priceFeeds24Assets = configuratorAndProtocol24Assets.priceFeeds;
+      configuratorProxy24Assets = Configurator__factory.connect(
+        await configuratorAndProtocol24Assets.configuratorProxy.getAddress(),
+        configuratorAndProtocol24Assets.governor
+      );
+      proxyAdmin24Assets = configuratorAndProtocol24Assets.proxyAdmin;
+
+      const CometExtAssetList24Assets = await new CometExtAssetList__factory(governor).deploy(
+        {
+          name32: encodeBytes32String('Compound Comet'),
+          symbol32: encodeBytes32String('BASE'),
+        },
+        await configuratorAndProtocol24Assets.assetListFactory.getAddress()
+      );
+      await CometExtAssetList24Assets.waitForDeployment();
+      await configuratorProxy24Assets.setExtensionDelegate(await configuratorAndProtocol24Assets.cometProxyWithExtendedAssetList.getAddress(), await CometExtAssetList24Assets.getAddress());
+      await configuratorProxy24Assets.setFactory(await configuratorAndProtocol24Assets.cometProxyWithExtendedAssetList.getAddress(), await CometFactoryWithExtendedAssetList.getAddress());
+      await configuratorAndProtocol24Assets.proxyAdmin.deployAndUpgradeTo(await configuratorAndProtocol24Assets.configuratorProxy.getAddress(), await configuratorAndProtocol24Assets.cometProxyWithExtendedAssetList.getAddress());
+
+      baseToken24Assets = configuratorAndProtocol24Assets.tokens['USDC'];
+
+      cometExt = CometExtAssetList__factory.connect(cometProxyAddress, comet.runner);
+      const totalBasics = await cometExt.totalsBasic();
+      oldPrincipal = (await comet.userBasic(alice.address)).principal;
+      totalSupplyBase = totalBasics.totalSupplyBase;
+      totalBorrowBase = totalBasics.totalBorrowBase;
+      oldBalance = presentValue(oldPrincipal, totalBasics.baseSupplyIndex, totalBasics.baseBorrowIndex);
+      basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
+      baseScale = await comet.baseScale();
+
+      snapshot = await takeSnapshot();
+    });
+
+    describe('absorbs with positive LCF and LF: credit below the debt is clamped to 0', function () {
+      /*
+       * normal "active collateral" state, with the credit below the debt.
+       *
+       * Key factor roles in absorption:
+       *   - LCF > 0: the asset counts toward the account's liquidation threshold in isLiquidatable;
+       *              its price is fetched and stored in assetPrices[i].
+       *   - LF  > 0: absorbInternal seizes the collateral, reads assetPrices[i], and credits
+       *              value × LF against the absorbed debt.
+       *   - borrowCF: governs only isBorrowCollateralized (new-borrow gate); irrelevant to
+       *               isLiquidatable and absorb.
+       *
+       * Setup: 1 COMP at $100, LF 0.6, debt ~$150 → credit $60 < debt, so the new balance
+       * (−150 + 60) is clamped to 0 and the remaining ~$90 is bad debt absorbed by reserves.
+       * The case where the credit exceeds the debt is the next flow.
+       *
+       * Flow:
+       *    With LCF > 0 and LF > 0:
+       *    - Collateral is seized: Alice's COMP stays in Comet and becomes collateral reserves
+       *    - AbsorbCollateral event is emitted with the seized amount and its full USD value (before LF)
+       *    - User collateral balance is set to 0
+       *    - totalsCollateral.totalSupplyAsset is reduced to 0
+       *    - User's assetsIn is reset to 0
+       *    - User principal becomes 0: old balance + value × LF is still negative and is clamped
+       *    - AbsorbDebt event is emitted with basePaidOut = newBalance − oldBalance (the whole debt
+       *      covered by the protocol: collateral credit plus reserves)
+       *    - Total borrow base is reduced by the repay amount (the whole borrow principal)
+       *    - Transfer event is NOT emitted (new principal clamps to 0, no supply side created)
+       */
+      it('absorbs undercollateralized account', async () => {
+        liquidationTx = await comet.connect(bob).absorb(bob.address, [alice.address]);
+
+        await expect(liquidationTx).to.not.revert(ethers);
+      });
+
+      it('emits AbsorbCollateral event', async () => {
+        const assetInfo = await comet.getAssetInfoByAddress(await compToken.getAddress());
+        const [_, price] = await compPriceFeed.latestRoundData();
+        expectedUsdValue = mulPrice(aliceCompSupply, price, assetInfo.scale);
+
+        await expect(liquidationTx).to.emit(comet, 'AbsorbCollateral').withArgs(bob.address, alice.address, await compToken.getAddress(), aliceCompSupply, expectedUsdValue);
+      });
+
+      it('reduces totals supply of the asset for seized asset', async () => {
+        const totals = await comet.totalsCollateral(await compToken.getAddress());
+        expect(totals.totalSupplyAsset).to.equal(0);
+      });
+
+      it('sets user collateral balance to 0', async () => {
+        expect((await comet.userCollateral(alice.address, await compToken.getAddress())).balance).to.equal(0);
+      });
+
+      it('resets user assetsIn to 0', async () => {
+        expect((await comet.userBasic(alice.address)).assetsIn).to.equal(0);
+        expect((await comet.userBasic(alice.address))._reserved).to.equal(0);
+      });
+
+      it('updates totals correctly after absorption', async () => {
+        // absorb credits the collateral value × liquidationFactor, valued at the indices it accrued to
+        const { liquidationFactor } = await comet.getAssetInfoByAddress(await compToken.getAddress());
+        const deltaBalance = divPrice(mulFactor(expectedUsdValue, liquidationFactor), basePrice, baseScale);
+        const totalsBasic = await cometExt.totalsBasic();
+        const oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsBasic.baseSupplyIndex, totalsBasic.baseBorrowIndex);
+
+        newBalance = oldBalanceAtAbsorb + deltaBalance;
+        if (newBalance < 0) newBalance = 0n;
+        newPrincipal = principalValue(newBalance, totalsBasic.baseSupplyIndex, totalsBasic.baseBorrowIndex);
+
+        // Check that user principal is updated correctly
+        expect((await comet.userBasic(alice.address)).principal).to.equal(newPrincipal);
+        // Calculate repay and supply amounts
+        // We expect that new principal is greater than old principal
+        expect(newPrincipal > oldPrincipal).to.be.true;
+        // New principal becomes zero as we check before, thus we go strongly in case `newPrincipal <= 0`
+        expect(newPrincipal <= 0).to.be.true;
+        const repayAmount = newPrincipal - oldPrincipal;
+        const supplyAmount = 0n;
+
+        const newTotalsBasic = await cometExt.totalsBasic();
+        expect(newTotalsBasic.totalSupplyBase).to.equal(totalSupplyBase + supplyAmount);
+        expect(newTotalsBasic.totalBorrowBase).to.equal(totalBorrowBase - repayAmount);
+      });
+
+      it('updates user principal correctly after absorption', async () => {
+        expect((await comet.userBasic(alice.address)).principal).to.equal(newPrincipal);
+      });
+
+      it('emits AbsorbDebt event', async () => {
+        // absorb accrues before reading the debt, so value oldPrincipal at the post-absorb indices
+        const totalsAtAbsorb = await cometExt.totalsBasic();
+        const oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsAtAbsorb.baseSupplyIndex, totalsAtAbsorb.baseBorrowIndex);
+        const basePaidOut = newBalance - oldBalanceAtAbsorb;
+        const valueOfBasePaidOut = mulPrice(basePaidOut, basePrice, baseScale);
+        await expect(liquidationTx).to.emit(comet, 'AbsorbDebt').withArgs(bob.address, alice.address, basePaidOut, valueOfBasePaidOut);
+      });
+
+      it('Transfer event is not emitted', async () => {
+        // Transfer event emits only when new principal is greater than 0
+        expect(newPrincipal).to.equal(0);
+        await expect(liquidationTx).to.not.emit(comet, 'Transfer');
+      });
+    });
+
+    describe('credits collateral value × liquidationFactor when the credit exceeds the debt', function () {
+      /*
+       * LF > LCF: the account is liquidatable (value × LCF < debt) while its credit covers the
+       * debt (value × LF > debt), so the new balance is positive and is not clamped to 0.
+       *   1 COMP at $200: value × LCF 0.5 = $100 < ~$150 debt → liquidatable
+       *                   value × LF  0.9 = $180 > ~$150 debt → ~$30 left as supply
+       *
+       * Flow:
+       *    - AbsorbCollateral is emitted with the full collateral value (before the liquidation factor)
+       *    - User principal becomes the positive balance: old balance + value × LF
+       *    - The whole borrow principal is repaid and the excess is added to total supply
+       *    - AbsorbDebt is emitted with basePaidOut = credit (newBalance - oldBalance)
+       *    - Transfer (mint) is emitted for the excess
+       */
+      const LIQUIDATION_FACTOR = exp(0.9, 18);
+      let collateralValue: bigint;
+      let credit: bigint;
+      let expectedNewPrincipal: bigint;
+      let baseSupplyIndexAtAbsorb: bigint;
+      let oldBalanceAtAbsorb: bigint;
+
+      before(async () => {
+        await snapshot.restore();
+        await compPriceFeed.setRoundData(0, exp(200, 8), 0, 0, 0);
+      });
+
+      it('borrowCF, liquidateCF and liquidationFactor updated to 0.4, 0.5 and 0.9', async () => {
+        await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, await compToken.getAddress(), exp(0.4, 18));
+        await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, await compToken.getAddress(), exp(0.5, 18));
+        await configurator.updateAssetLiquidationFactor(cometProxyAddress, await compToken.getAddress(), LIQUIDATION_FACTOR);
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      });
+
+      it('liquidationFactor is 0.9 after upgrade', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).liquidationFactor).to.equal(LIQUIDATION_FACTOR);
+      });
+
+      it('alice is liquidatable', async () => {
+        expect(await comet.isLiquidatable(alice.address)).to.be.true;
+      });
+
+      it('collateral value at the liquidation factor exceeds the debt', async () => {
+        const assetInfo = await comet.getAssetInfoByAddress(await compToken.getAddress());
+        const [, price] = await compPriceFeed.latestRoundData();
+        collateralValue = mulPrice(aliceCompSupply, price, assetInfo.scale);
+        credit = divPrice(mulFactor(collateralValue, LIQUIDATION_FACTOR), basePrice, baseScale);
+        expect(credit > -oldBalance).to.be.true;
+      });
+
+      it('absorbs undercollateralized account', async () => {
+        liquidationTx = await comet.connect(bob).absorb(bob.address, [alice.address]);
+        await expect(liquidationTx).to.not.revert(ethers);
+      });
+
+      it('emits AbsorbCollateral event with the full collateral value', async () => {
+        await expect(liquidationTx).to.emit(comet, 'AbsorbCollateral').withArgs(bob.address, alice.address, await compToken.getAddress(), aliceCompSupply, collateralValue);
+      });
+
+      it('alice principal equals the old balance plus value × liquidationFactor', async () => {
+        // absorb accrues before reading the debt, so value oldPrincipal at the post-absorb indices
+        const totalsBasic = await cometExt.totalsBasic();
+        baseSupplyIndexAtAbsorb = totalsBasic.baseSupplyIndex;
+        oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsBasic.baseSupplyIndex, totalsBasic.baseBorrowIndex);
+        const balanceAfter = oldBalanceAtAbsorb + credit;
+        expect(balanceAfter > 0n).to.be.true;
+        expectedNewPrincipal = principalValue(balanceAfter, totalsBasic.baseSupplyIndex, totalsBasic.baseBorrowIndex);
+        expect((await comet.userBasic(alice.address)).principal).to.equal(expectedNewPrincipal);
+      });
+
+      it('totalBorrowBase is reduced by the whole borrow principal', async () => {
+        // oldPrincipal is negative: repayAmount = -oldPrincipal
+        expect((await cometExt.totalsBasic()).totalBorrowBase).to.equal(totalBorrowBase + oldPrincipal);
+      });
+
+      it('totalSupplyBase is increased by the new principal', async () => {
+        expect((await cometExt.totalsBasic()).totalSupplyBase).to.equal(totalSupplyBase + expectedNewPrincipal);
+      });
+
+      it('emits AbsorbDebt event with the credit as basePaidOut', async () => {
+        // basePaidOut = newBalance - oldBalance = value × LF in base
+        await expect(liquidationTx).to.emit(comet, 'AbsorbDebt').withArgs(bob.address, alice.address, credit, mulPrice(credit, basePrice, baseScale));
+      });
+
+      it('emits Transfer (mint) event for the excess', async () => {
+        await expect(liquidationTx).to.emit(comet, 'Transfer').withArgs(ZeroAddress, alice.address, presentValueSupply(baseSupplyIndexAtAbsorb, expectedNewPrincipal));
+      });
+    });
+
+    describe('skips liquidation for asset with liquidationF = 0 and liquidateCF > 0', function () {
+      before(async () => {
+        await snapshot.restore();
+      });
+
+      /*
+       * "soft de-list" state.
+       *
+       * Key factor roles in absorption:
+       *   - LCF > 0: the asset still counts toward the account's liquidation threshold;
+       *              its price is fetched and stored in assetPrices[i].
+       *   - LF  = 0: absorbInternal skips seizure for this asset entirely — no collateral
+       *              transfer, assetPrices[i] is not used to offset debt.
+       *   - borrowCF: governs only isBorrowCollateralized (new-borrow gate); irrelevant to
+       *               isLiquidatable and absorb.
+       *
+       * Flow:
+       *    When LF = 0 and LCF still > 0:
+       *    - Collateral is NOT seized: Alice's COMP collateral remains untouched
+       *    - AbsorbCollateral event is NOT emitted (asset is skipped during absorption)
+       *    - User collateral balance remains unchanged (same as before absorption)
+       *    - totalsCollateral.totalSupplyAsset remains unchanged
+       *    - User principal is still updated (debt is absorbed, but no collateral value is applied)
+       *    - AbsorbDebt event is still emitted (basePaidOut is the full debt, covered by reserves)
+       *    - Total borrow base is still reduced (debt is repaid)
+       *    - Transfer event is NOT emitted (since new principal becomes 0)
+       */
+      it('liquidation factor can be updated to 0', async () => {
+        await configurator.updateAssetLiquidationFactor(cometProxyAddress, await compToken.getAddress(), exp(0, 18));
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      });
+
+      it('liquidation factor becomes 0 after upgrade', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).liquidationFactor).to.equal(0);
+      });
+
+      it('absorbs undercollateralized account with 0 liquidation factor on asset', async () => {
+        liquidationTx = await comet.connect(bob).absorb(bob.address, [alice.address]);
+
+        await expect(liquidationTx).to.not.revert(ethers);
+      });
+
+      it('does not emit AbsorbCollateral event', async () => {
+        await expect(liquidationTx).to.not.emit(comet, 'AbsorbCollateral');
+      });
+
+      it('does not affect user collateral balance', async () => {
+        expect((await comet.userCollateral(alice.address, await compToken.getAddress())).balance).to.equal(userCollateralBeforeAbsorption);
+      });
+
+      it('does not affect totals supply of the asset', async () => {
+        expect((await comet.totalsCollateral(await compToken.getAddress())).totalSupplyAsset).to.equal(totalsSupplyAssetBeforeAbsorption);
+      });
+
+      it('updates totals correctly after absorption', async () => {
+        // Expected USD value is 0 because of skipping absorption of the asset
+        expectedUsdValue = 0n;
+
+        // absorb credits the collateral value × liquidationFactor, valued at the indices it accrued to
+        const { liquidationFactor } = await comet.getAssetInfoByAddress(await compToken.getAddress());
+        const deltaBalance = divPrice(mulFactor(expectedUsdValue, liquidationFactor), basePrice, baseScale);
+        const totalsBasic = await cometExt.totalsBasic();
+        const oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsBasic.baseSupplyIndex, totalsBasic.baseBorrowIndex);
+
+        newBalance = oldBalanceAtAbsorb + deltaBalance;
+        if (newBalance < 0) newBalance = 0n;
+        newPrincipal = principalValue(newBalance, totalsBasic.baseSupplyIndex, totalsBasic.baseBorrowIndex);
+
+        // Check that user principal is updated correctly
+        expect((await comet.userBasic(alice.address)).principal).to.equal(newPrincipal);
+        // Calculate repay and supply amounts
+        // We expect that new principal is greater than old principal
+        expect(newPrincipal > oldPrincipal).to.be.true;
+        // New principal becomes zero as we check before, thus we go strongly in case `newPrincipal <= 0`
+        expect(newPrincipal <= 0).to.be.true;
+        const repayAmount = newPrincipal - oldPrincipal;
+        const supplyAmount = 0n;
+
+        const newTotalsBasic = await cometExt.totalsBasic();
+        expect(newTotalsBasic.totalSupplyBase).to.equal(totalSupplyBase + supplyAmount);
+        expect(newTotalsBasic.totalBorrowBase).to.equal(totalBorrowBase - repayAmount);
+      });
+
+      it('updates user principal correctly after absorption', async () => {
+        expect((await comet.userBasic(alice.address)).principal).to.equal(newPrincipal);
+      });
+
+      it('emits AbsorbDebt event', async () => {
+        // absorb accrues before reading the debt, so value oldPrincipal at the post-absorb indices
+        const totalsAtAbsorb = await cometExt.totalsBasic();
+        const oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsAtAbsorb.baseSupplyIndex, totalsAtAbsorb.baseBorrowIndex);
+        const basePaidOut = newBalance - oldBalanceAtAbsorb;
+        const valueOfBasePaidOut = mulPrice(basePaidOut, basePrice, baseScale);
+        await expect(liquidationTx).to.emit(comet, 'AbsorbDebt').withArgs(bob.address, alice.address, basePaidOut, valueOfBasePaidOut);
+      });
+
+      it('Transfer event is not emitted', async () => {
+        // Transfer event emits only when new principal is greater than 0
+        expect(newPrincipal).to.equal(0);
+        await expect(liquidationTx).to.not.emit(comet, 'Transfer');
+      });
+    });
+
+    describe('asset absorbs with zero value when liquidateCF = 0 and liquidationF is positive', function () {
+      /*
+       * the collateral is still seizable but treated as worthless.
+       *
+       * Key factor roles in absorption:
+       *   - LCF = 0: isLiquidatableInternal skips price fetching for this asset,
+       *              so assetPrices[i] stays 0; the asset contributes no coverage.
+       *   - LF  > 0: absorbInternal seizes the collateral but uses assetPrices[i] = 0 —
+       *              the collateral moves to reserves with zero USD value offset.
+       *   - borrowCF: governs only isBorrowCollateralized (new-borrow gate); irrelevant to
+       *               isLiquidatable and absorb.
+       *
+       * Flow:
+       *    When LCF = 0 and LF > 0:
+       *    - Collateral IS seized: Alice's COMP collateral is transferred to protocol reserves
+       *    - AbsorbCollateral event IS emitted but with usdValue = 0 (assetPrices[i] = 0 since
+       *      isLiquidatableInternal skipped price fetching for this LCF = 0 asset)
+       *    - User collateral balance is set to 0
+       *    - totalsCollateral.totalSupplyAsset is reduced to 0
+       *    - User's assetsIn is reset to 0
+       *    - User principal is not offset by collateral value — deltaBalance = 0, full debt remains
+       *    - New balance is clamped to 0; debt is fully absorbed by protocol reserves
+       *    - AbsorbDebt event is emitted (full debt absorbed by reserves)
+       *    - Total borrow base is reduced by the repay amount
+       *    - Transfer event is NOT emitted (new principal clamps to 0, no supply side created)
+       *    - Comet ERC20 collateral balance is unchanged (tokens stay locked in comet)
+       *    - Collateral reserves increase by the seized amount
+       *
+       *    COMP is repriced so that LF × collateral value exceeds the debt. Priced credit would then
+       *    leave Alice with a positive balance (supply + Transfer), so the principal and Transfer
+       *    checks prove the $0 credit on their own, not only the AbsorbCollateral usdValue.
+       */
+      let cometBaseTokenBalanceBefore: bigint;
+      let cometCompBalanceBefore: bigint;
+      let cometCompReservesBefore: bigint;
+
+      before(async () => {
+        await snapshot.restore();
+        // 1 COMP at $1,000 with LF 0.6 → $600 of priced credit against ~$150 of debt
+        await compPriceFeed.setRoundData(0, exp(1000, 8), 0, 0, 0);
+        cometBaseTokenBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
+        cometCompBalanceBefore = await compToken.balanceOf(await comet.getAddress());
+        cometCompReservesBefore = await comet.getCollateralReserves(await compToken.getAddress());
+      });
+
+      it('borrowCollateralFactor and liquidateCollateralFactor updated to 0', async () => {
+        await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, await compToken.getAddress(), 0n);
+        await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, await compToken.getAddress(), 0n);
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      });
+
+      it('liquidateCollateralFactor is 0 after upgrade', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).liquidateCollateralFactor).to.equal(0);
+      });
+
+      it('liquidationFactor remains non-zero after upgrade', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).liquidationFactor).to.be.gt(0);
+      });
+
+      it('alice is liquidatable with zero liquidateCollateralFactor', async () => {
+        expect(await comet.isLiquidatable(alice.address)).to.be.true;
+      });
+
+      it('collateral value at the liquidation factor exceeds the debt', async () => {
+        const assetInfo = await comet.getAssetInfoByAddress(await compToken.getAddress());
+        const [, price] = await compPriceFeed.latestRoundData();
+        const pricedCredit = divPrice(mulFactor(mulPrice(aliceCompSupply, price, assetInfo.scale), assetInfo.liquidationFactor), basePrice, baseScale);
+        expect(pricedCredit > -oldBalance).to.be.true;
+      });
+
+      it('absorbs undercollateralized account', async () => {
+        liquidationTx = await comet.connect(bob).absorb(bob.address, [alice.address]);
+        await expect(liquidationTx).to.not.revert(ethers);
+      });
+
+      it('emits AbsorbCollateral event with usdValue of 0', async () => {
+        // assetPrices[i] stays 0 because isLiquidatableInternal skips LCF=0 assets before calling getPrice()
+        // value = mulPrice(seizeAmount, 0, scale) = 0
+        await expect(liquidationTx).to.emit(comet, 'AbsorbCollateral').withArgs(bob.address, alice.address, await compToken.getAddress(), aliceCompSupply, 0n);
+      });
+
+      it('reduces totals supply of the asset for seized asset', async () => {
+        const totals = await comet.totalsCollateral(await compToken.getAddress());
+        expect(totals.totalSupplyAsset).to.equal(0);
+      });
+
+      it('sets user collateral balance to 0', async () => {
+        expect((await comet.userCollateral(alice.address, await compToken.getAddress())).balance).to.equal(0);
+      });
+
+      it('resets user assetsIn to 0', async () => {
+        expect((await comet.userBasic(alice.address)).assetsIn).to.equal(0);
+        expect((await comet.userBasic(alice.address))._reserved).to.equal(0);
+      });
+
+      it('alice principal is 0 after absorption', async () => {
+        // the collateral gives no credit, so the whole debt is absorbed by reserves and the balance is clamped to 0
+        expect((await comet.userBasic(alice.address)).principal).to.equal(0);
+      });
+
+      it('totalSupplyBase is unchanged after absorption', async () => {
+        const current = await cometExt.totalsBasic();
+        expect(current.totalSupplyBase).to.equal(totalSupplyBase);
+      });
+
+      it('totalBorrowBase is reduced by repay amount after absorption', async () => {
+        const current = await cometExt.totalsBasic();
+        // the whole borrow principal is repaid (oldPrincipal is negative)
+        expect(current.totalBorrowBase).to.equal(totalBorrowBase + oldPrincipal);
+      });
+
+      it('emits AbsorbDebt event', async () => {
+        // the new balance is clamped to 0, so basePaidOut = 0 - oldBalance (full debt absorbed by reserves)
+        // absorb accrues before reading the debt, so value oldPrincipal at the post-absorb indices
+        const totalsAtAbsorb = await cometExt.totalsBasic();
+        const oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsAtAbsorb.baseSupplyIndex, totalsAtAbsorb.baseBorrowIndex);
+        const basePaidOut = -oldBalanceAtAbsorb;
+        const valueOfBasePaidOut = mulPrice(basePaidOut, basePrice, baseScale);
+        await expect(liquidationTx).to.emit(comet, 'AbsorbDebt').withArgs(bob.address, alice.address, basePaidOut, valueOfBasePaidOut);
+      });
+
+      it('Transfer event is not emitted', async () => {
+        await expect(liquidationTx).to.not.emit(comet, 'Transfer');
+      });
+
+      it('alice has no base balance after absorption', async () => {
+        // priced credit would have left her with ~$450 of supply
+        expect(await comet.balanceOf(alice.address)).to.equal(0);
+      });
+
+      it('comet base token ERC20 balance is unchanged after absorption', async () => {
+        // absorb does not transfer base tokens; debt absorption is an accounting change only
+        expect(await baseToken.balanceOf(await comet.getAddress())).to.equal(cometBaseTokenBalanceBefore);
+      });
+
+      it('comet collateral token ERC20 balance is unchanged after absorption', async () => {
+        // seized tokens remain locked in the comet contract; they are reclassified to reserves, not transferred out
+        expect(await compToken.balanceOf(await comet.getAddress())).to.equal(cometCompBalanceBefore);
+      });
+
+      it('comet collateral reserves increase by the seized amount', async () => {
+        // getCollateralReserves = balanceOf(comet) - totalsCollateral.totalSupplyAsset
+        // after seizure: totalSupplyAsset = 0, balanceOf unchanged → reserves grow by aliceCompSupply
+        expect(await comet.getCollateralReserves(await compToken.getAddress())).to.equal(cometCompReservesBefore + aliceCompSupply);
+      });
+    });
+
+    describe('asset ignored during absorption when liquidateCF = 0 and liquidationF = 0', function () {
+      /*
+       * Full de-listing: both liquidateCF and liquidationFactor are zero.
+       *
+       * Key factor roles in absorption (borrowCollateralFactor plays no role here):
+       *   - LCF = 0: the asset contributes no coverage; isLiquidatableInternal skips price
+       *              fetching, so assetPrices[i] stays 0.
+       *   - LF  = 0: absorbInternal skips seizure entirely — no price lookup, no collateral
+       *              transfer; the balance remains in the user's protocol account.
+       *   - borrowCF: governs only isBorrowCollateralized (new-borrow gate); irrelevant to
+       *               isLiquidatable and absorb.
+       *
+       * Flow:
+       *    When LCF = 0 and LF = 0:
+       *    - Collateral is NOT seized: Alice's COMP collateral remains in the user's protocol account
+       *    - AbsorbCollateral event is NOT emitted (asset is skipped entirely during absorption)
+       *    - User collateral balance remains unchanged (same as before absorption)
+       *    - totalsCollateral.totalSupplyAsset remains unchanged
+       *    - User's assetsIn is reset to 0 even though collateral was not seized
+       *    - User principal is not offset by collateral value — deltaBalance = 0, full debt remains
+       *    - New balance is clamped to 0; debt is fully absorbed by protocol reserves
+       *    - AbsorbDebt event is emitted (full debt absorbed by reserves)
+       *    - Total borrow base is reduced by the repay amount
+       *    - Transfer event is NOT emitted (new principal clamps to 0, no supply side created)
+       *    - Comet ERC20 collateral balance is unchanged (tokens stay locked in comet)
+       *    - Collateral reserves unchanged (no seizure occurred)
+       */
+      let cometBaseTokenBalanceBefore: bigint;
+      let cometCompBalanceBefore: bigint;
+      let cometCompReservesBefore: bigint;
+
+      before(async () => {
+        await snapshot.restore();
+        cometBaseTokenBalanceBefore = await baseToken.balanceOf(await comet.getAddress());
+        cometCompBalanceBefore = await compToken.balanceOf(await comet.getAddress());
+        cometCompReservesBefore = await comet.getCollateralReserves(await compToken.getAddress());
+      });
+
+      it('borrowCollateralFactor, liquidateCollateralFactor and liquidationFactor can be updated to 0', async () => {
+        await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, await compToken.getAddress(), 0n);
+        await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, await compToken.getAddress(), 0n);
+        await configurator.updateAssetLiquidationFactor(cometProxyAddress, await compToken.getAddress(), 0n);
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      });
+
+      it('liquidateCollateralFactor is 0 after upgrade', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).liquidateCollateralFactor).to.equal(0);
+      });
+
+      it('liquidationFactor is 0 after upgrade', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).liquidationFactor).to.equal(0);
+      });
+
+      it('alice is liquidatable with zero liquidateCollateralFactor and zero liquidationFactor', async () => {
+        expect(await comet.isLiquidatable(alice.address)).to.be.true;
+      });
+
+      it('absorb is successful', async () => {
+        liquidationTx = await comet.connect(bob).absorb(bob.address, [alice.address]);
+        await expect(liquidationTx).to.not.revert(ethers);
+      });
+
+      it('does not emit AbsorbCollateral event', async () => {
+        await expect(liquidationTx).to.not.emit(comet, 'AbsorbCollateral');
+      });
+
+      it('does not affect user collateral balance', async () => {
+        expect((await comet.userCollateral(alice.address, await compToken.getAddress())).balance).to.equal(userCollateralBeforeAbsorption);
+      });
+
+      it('does not affect totals supply of the asset', async () => {
+        expect((await comet.totalsCollateral(await compToken.getAddress())).totalSupplyAsset).to.equal(totalsSupplyAssetBeforeAbsorption);
+      });
+
+      it('resets user assetsIn to 0 even though collateral was not seized', async () => {
+        // absorbInternal always resets assetsIn regardless of liquidationFactor
+        expect((await comet.userBasic(alice.address)).assetsIn).to.equal(0);
+        expect((await comet.userBasic(alice.address))._reserved).to.equal(0);
+      });
+
+      it('alice principal is 0 after absorption', async () => {
+        // the collateral gives no credit, so the whole debt is absorbed by reserves and the balance is clamped to 0
+        expect((await comet.userBasic(alice.address)).principal).to.equal(0);
+      });
+
+      it('totalSupplyBase is unchanged after absorption', async () => {
+        const current = await cometExt.totalsBasic();
+        expect(current.totalSupplyBase).to.equal(totalSupplyBase);
+      });
+
+      it('totalBorrowBase is reduced by repay amount after absorption', async () => {
+        const current = await cometExt.totalsBasic();
+        // the whole borrow principal is repaid (oldPrincipal is negative)
+        expect(current.totalBorrowBase).to.equal(totalBorrowBase + oldPrincipal);
+      });
+
+      it('emits AbsorbDebt event', async () => {
+        // the new balance is clamped to 0, so basePaidOut = 0 - oldBalance (full debt absorbed by reserves)
+        // absorb accrues before reading the debt, so value oldPrincipal at the post-absorb indices
+        const totalsAtAbsorb = await cometExt.totalsBasic();
+        const oldBalanceAtAbsorb = presentValue(oldPrincipal, totalsAtAbsorb.baseSupplyIndex, totalsAtAbsorb.baseBorrowIndex);
+        const basePaidOut = -oldBalanceAtAbsorb;
+        const valueOfBasePaidOut = mulPrice(basePaidOut, basePrice, baseScale);
+        await expect(liquidationTx).to.emit(comet, 'AbsorbDebt').withArgs(bob.address, alice.address, basePaidOut, valueOfBasePaidOut);
+      });
+
+      it('Transfer event is not emitted', async () => {
+        await expect(liquidationTx).to.not.emit(comet, 'Transfer');
+      });
+
+      it('comet base token ERC20 balance is unchanged after absorption', async () => {
+        // absorb does not transfer base tokens; debt absorption is an accounting change only
+        expect(await baseToken.balanceOf(await comet.getAddress())).to.equal(cometBaseTokenBalanceBefore);
+      });
+
+      it('comet collateral token ERC20 balance is unchanged after absorption', async () => {
+        // collateral was not seized; tokens remain in the protocol account, still locked in comet
+        expect(await compToken.balanceOf(await comet.getAddress())).to.equal(cometCompBalanceBefore);
+      });
+
+      it('comet collateral reserves are unchanged after absorption', async () => {
+        // no seizure occurred; getCollateralReserves = balanceOf(comet) - totalSupplyAsset remains the same
+        expect(await comet.getCollateralReserves(await compToken.getAddress())).to.equal(cometCompReservesBefore);
+      });
+    });
+
+    describe('24 collateral assets', function () {
+      for (let i = 1; i <= MAX_ASSETS; i++) {
+        it(`skips absorption of asset ${i - 1} with liquidation factor = 0 with collaterals ${i}`, async () => {
+        /**
+         * This parameterized test verifies that absorb skips assets with liquidation factor = 0.
+         * For each iteration (i = 1 to 24), it tests asset i-1 in a protocol with i total collaterals.
+         * The test: (1) supplies collateral and borrows to make the account liquidatable,
+         * (2) sets the target asset's liquidation factor to 0, (3) calls absorb, and
+         * (4) verifies that the target asset is skipped (user collateral balance and totalsCollateral totalSupplyAsset remain unchanged).
+         */
+
+          const targetSymbol = `ASSET${i - 1}`;
+          const targetToken = tokens24Assets[targetSymbol];
+          // Supply, borrow, and make liquidatable
+          const supplyAmount = exp(1, 18);
+          await targetToken.allocateTo(underwater24Assets.address, supplyAmount);
+          await targetToken.connect(underwater24Assets).approve(await comet24Assets.getAddress(), supplyAmount);
+          await comet24Assets.connect(underwater24Assets).supply(await targetToken.getAddress(), supplyAmount);
+
+          const borrowAmount = exp(150, 6);
+          await baseToken24Assets.allocateTo(await comet24Assets.getAddress(), borrowAmount);
+          await comet24Assets.connect(underwater24Assets).withdraw(await baseToken24Assets.getAddress(), borrowAmount);
+
+          // Drop price of token to make liquidatable
+          await priceFeeds24Assets[targetSymbol].setRoundData(0, 100, 0, 0, 0);
+
+          expect(await comet24Assets.isLiquidatable(underwater24Assets.address)).to.be.true;
+
+          // Step 3: Update liquidationFactor to 0 for target asset
+          await configuratorProxy24Assets.updateAssetLiquidationFactor(await comet24Assets.getAddress(), await targetToken.getAddress(), exp(0, 18));
+
+          // Upgrade proxy again after updating liquidationFactor
+          await proxyAdmin24Assets.deployAndUpgradeTo(await configuratorProxy24Assets.getAddress(), await comet24Assets.getAddress());
+
+          // Verify liquidationFactor is 0
+          expect((await comet24Assets.getAssetInfoByAddress(await targetToken.getAddress())).liquidationFactor).to.equal(0);
+
+          // Step 4: Save balances before absorb
+          const userCollateralBefore = (await comet24Assets.userCollateral(underwater24Assets.address, await targetToken.getAddress())).balance;
+          const totalsBefore = (await comet24Assets.totalsCollateral(await targetToken.getAddress())).totalSupplyAsset;
+
+          expect(userCollateralBefore).to.equal(supplyAmount);
+          expect(totalsBefore).to.equal(supplyAmount);
+
+          const principalBefore = (await comet24Assets.userBasic(underwater24Assets.address)).principal;
+          expect(principalBefore < 0n).to.be.true;
+
+          // Step 5: Absorb should skip this asset (no seizure) but still absorb the debt
+          const absorbTx = await comet24Assets.connect(absorber24Assets).absorb(absorber24Assets.address, [underwater24Assets.address]);
+
+          // Verify balances remain unchanged
+          expect((await comet24Assets.userCollateral(underwater24Assets.address, await targetToken.getAddress())).balance).to.equal(userCollateralBefore);
+          expect((await comet24Assets.totalsCollateral(await targetToken.getAddress())).totalSupplyAsset).to.equal(totalsBefore);
+
+          // No asset is seized: the target and every asset left from earlier iterations have liquidation factor = 0
+          await expect(absorbTx).to.not.emit(comet24Assets, 'AbsorbCollateral');
+
+          // The collateral gives no credit, so the whole debt is absorbed by reserves and the principal is clamped to 0
+          expect((await comet24Assets.userBasic(underwater24Assets.address)).principal).to.equal(0);
+
+          // basePaidOut = 0 - oldBalance; absorb accrues before reading the debt, so value the principal at the post-absorb indices
+          const cometExt24Assets = CometExtAssetList__factory.connect(await comet24Assets.getAddress(), comet24Assets.runner);
+          const totalsAtAbsorb = await cometExt24Assets.totalsBasic();
+          const basePaidOut = -presentValue(principalBefore, totalsAtAbsorb.baseSupplyIndex, totalsAtAbsorb.baseBorrowIndex);
+          const basePrice24Assets = await comet24Assets.getPrice(await comet24Assets.baseTokenPriceFeed());
+          const baseScale24Assets = await comet24Assets.baseScale();
+          await expect(absorbTx).to.emit(comet24Assets, 'AbsorbDebt').withArgs(absorber24Assets.address, underwater24Assets.address, basePaidOut, mulPrice(basePaidOut, basePrice24Assets, baseScale24Assets));
+        });
+      }
+    });
+
+    describe('edge cases', function () {
+      it('absorbs with mixed liquidation factors and skips zeroed assets', async () => {
+        /**
+         * This test checks that when there are five collateral assets with mixed liquidation factors,
+         * the absorb function only seizes (liquidates) those assets whose liquidationFactor is nonzero,
+         * and skips assets whose liquidationFactor is zero (leaving their balances unchanged after absorb).
+         * It sets up the protocol, configures various assets, updates some to have zero liquidation factor,
+         * and verifies that 'absorb' seizes only the correct collateral, without affecting those set to be skipped.
+         */
+
+        await snapshot.restore();
+
+        // Supply, borrow, and make liquidatable
+        const supplyAmount = exp(1, 18);
+        const targetSymbols = ['ASSET0', 'ASSET1', 'ASSET2', 'ASSET3', 'ASSET4'];
+        for (const sym of targetSymbols) {
+          const token = tokens24Assets[sym];
+          await token.allocateTo(underwater24Assets.address, supplyAmount);
+          await token.connect(underwater24Assets).approve(await comet24Assets.getAddress(), supplyAmount);
+          await comet24Assets.connect(underwater24Assets).supply(await token.getAddress(), supplyAmount);
+        }
+
+        const borrowAmount = exp(500, 6);
+        await baseToken24Assets.allocateTo(await comet24Assets.getAddress(), borrowAmount);
+        await comet24Assets.connect(underwater24Assets).withdraw(await baseToken24Assets.getAddress(), borrowAmount);
+
+        // Drop price of all tokens to make liquidatable
+        for (const sym of targetSymbols) {
+          await priceFeeds24Assets[sym].setRoundData(0, 100, 0, 0, 0);
+        }
+
+        expect(await comet24Assets.isLiquidatable(underwater24Assets.address)).to.be.true;
+
+        // Update liquidationFactor to 0 for three assets (ASSET1, ASSET3, ASSET4)
+        const zeroLfSymbols = ['ASSET1', 'ASSET3', 'ASSET4'];
+        for (const sym of zeroLfSymbols) {
+          await configuratorProxy24Assets.updateAssetLiquidationFactor(await comet24Assets.getAddress(), await tokens24Assets[sym].getAddress(), exp(0, 18));
+        }
+
+        // Upgrade proxy again after updating liquidationFactor
+        await proxyAdmin24Assets.deployAndUpgradeTo(await configuratorProxy24Assets.getAddress(), await comet24Assets.getAddress());
+
+        // Save balances before absorb for two categories
+        // - Should be seized: ASSET0, ASSET2
+        // - Should be skipped (unchanged): ASSET1, ASSET3, ASSET4
+        const userBefore: Record<string, bigint> = {};
+        const totalsBefore: Record<string, bigint> = {};
+        for (const sym of ['ASSET0', 'ASSET1', 'ASSET2', 'ASSET3', 'ASSET4']) {
+          userBefore[sym] = (await comet24Assets.userCollateral(underwater24Assets.address, await tokens24Assets[sym].getAddress())).balance;
+          totalsBefore[sym] = (await comet24Assets.totalsCollateral(await tokens24Assets[sym].getAddress())).totalSupplyAsset;
+          expect(userBefore[sym]).to.equal(supplyAmount);
+          expect(totalsBefore[sym]).to.equal(supplyAmount);
+        }
+
+        // Absorb - should skip assets with LF = 0
+        await comet24Assets.connect(absorber24Assets).absorb(absorber24Assets.address, [underwater24Assets.address]);
+
+        // Verify skipped assets remain unchanged
+        for (const sym of ['ASSET1', 'ASSET3', 'ASSET4']) {
+          expect((await comet24Assets.userCollateral(underwater24Assets.address, await tokens24Assets[sym].getAddress())).balance).to.equal(userBefore[sym]);
+          expect((await comet24Assets.totalsCollateral(await tokens24Assets[sym].getAddress())).totalSupplyAsset).to.equal(totalsBefore[sym]);
+        }
+
+        // Verify seized assets set user balance to 0 and reduce totals
+        for (const sym of ['ASSET0', 'ASSET2']) {
+          expect((await comet24Assets.userCollateral(underwater24Assets.address, await tokens24Assets[sym].getAddress())).balance).to.equal(0);
+          expect((await comet24Assets.totalsCollateral(await tokens24Assets[sym].getAddress())).totalSupplyAsset).to.equal(0);
+        }
+      });
+    });
+
+    describe('revert on price feed side', function () {
+      /*
+       * This test suite reproduces the "price feed paralysis" edge case on top of the
+       * Comet/Configurator deployment and user positions that are already set up in the
+       * outer `before` block.
+       *
+       * At the point we enter this `describe`, Alice already has a borrow position that is
+       * liquidatable under normal (non-reverting) price feeds; this suite does NOT open that
+       * position, it just reuses it.
+       *
+       * The tests then walk through the problematic sequence:
+       * 1. Assert that Alice is liquidatable with the normal COMP price feed.
+       * 2. Have governance update COMP's price feed to `PriceFeedWithRevert`, which always
+       *    reverts on `latestRoundData`, and verify that the feed address on Comet changed.
+       * 3. Show that any call that needs the COMP price (`isLiquidatable`, `isBorrowCollateralized`,
+       *    or `absorb`) now reverts with the `Reverted` custom error, effectively freezing
+       *    liquidations for that collateral.
+       * 4. Finally, revert the price feed back to the normal implementation and verify that
+       *    the same calls succeed again, demonstrating that the paralysis is solely due to
+       *    the reverting price feed.
+       *
+       * Each `it` in this `describe` advances the shared state one step on top of the common
+       * baseline snapshot: from "liquidatable and working normally" → "paralyzed by a reverting
+       * price feed" → "recovered after restoring a healthy feed".
+       */
+      let priceFeedWithRevert: PriceFeedWithRevert;
+      before(async () => {
+        // Start from the common baseline state for this suite
+        await snapshot.restore();
+
+        const [deployer] = await ethers.getSigners();
+        priceFeedWithRevert = await new PriceFeedWithRevert__factory(deployer).deploy(100, 8);
+        await priceFeedWithRevert.waitForDeployment();
+      });
+
+      it('alice is liquidatable', async () => {
+        expect(await comet.isLiquidatable(alice.address)).to.be.true;
+      });
+
+      it('governance updates price feed to reverting implementation', async () => {
+        await configurator.updateAssetPriceFeed(cometProxyAddress, await compToken.getAddress(), await priceFeedWithRevert.getAddress());
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      });
+
+      it('price feed updated to reverting implementation', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).priceFeed).to.equal(await priceFeedWithRevert.getAddress());
+      });
+
+      it('isLiquidatable now reverts due to reverting price feed', async () => {
+        await expect(comet.isLiquidatable(alice.address)).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+      });
+
+      it('isBorrowCollateralized now reverts due to reverting price feed', async () => {
+        await expect(comet.isBorrowCollateralized(alice.address)).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+      });
+
+      it('absorb reverts when collateral price cannot be fetched', async () => {
+        await expect(
+          comet.connect(bob).absorb(bob.address, [alice.address])
+        ).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+      });
+
+      it('governance updates price feed to normal implementation', async () => {
+        await configurator.updateAssetPriceFeed(cometProxyAddress, await compToken.getAddress(), await compPriceFeed.getAddress());
+        await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+      });
+
+      it('price feed updated to normal implementation', async () => {
+        expect((await comet.getAssetInfoByAddress(await compToken.getAddress())).priceFeed).to.equal(await compPriceFeed.getAddress());
+      });
+
+      it('isLiquidatable now does not revert', async () => {
+        await expect(comet.isLiquidatable(alice.address)).to.not.revert(ethers);
+      });
+
+      it('isBorrowCollateralized now does not revert', async () => {
+        await expect(comet.isBorrowCollateralized(alice.address)).to.not.revert(ethers);
+      });
+
+      it('absorb does not revert', async () => {
+        await expect(comet.connect(bob).absorb(bob.address, [alice.address])).to.not.revert(ethers);
+      });
+    });
+  });
+
+  /**
+   * @title What happens to LF = 0 collateral after an absorb
+   * @notice absorbInternal skips collateral with liquidationFactor == 0 (it stays on the account), but still resets
+   *  the whole `assetsIn` bitmap to 0. The skipped collateral is then orphaned: its balance is still there, but no
+   *  `assetsIn` bit points at it, so isBorrowCollateralized and isLiquidatable ignore it. updateAssetsIn only sets
+   *  the bit when the balance goes from 0 to non-zero, so topping it up does not bring it back; only withdrawing
+   *  all of it and supplying again does. This flow walks that lifecycle.
+   *
+   *  Setup: alice lends 10,000 USDC; WETH $3,000 with LF = 0 (BCF 0.8, LCF 0.85),
+   *  WBTC $41,000 with LF 0.9 (BCF 0.7, LCF 0.75). bob borrows 2,000 against 1 WETH and 0.01 WBTC.
+   */
+  describe('absorb: LF = 0 collateral after the absorb', function () {
+    const USDC_SCALE = exp(1, 6);
+
+    let comet: CometHarnessInterfaceExtendedAssetList;
+    let usdc: FaucetToken;
+    let weth: FaucetToken;
+    let wbtc: FaucetToken;
+    let wethPriceFeed: SimplePriceFeed;
+    let wethIndex: bigint;
+    let alice: SignerWithAddress;
+    let bob: SignerWithAddress;
+    let charles: SignerWithAddress;
+    let fixture: SnapshotRestorer;
+
+    before(async function () {
+      const protocol = await makeProtocol({
+        base: 'USDC',
+        assets: {
+          USDC: { decimals: 6 },
+          WETH: { decimals: 18, initialPrice: 3000, borrowCF: exp(0.8, 18), liquidateCF: exp(0.85, 18), liquidationFactor: 0n },
+          WBTC: { decimals: 8, initialPrice: 41000, borrowCF: exp(0.7, 18), liquidateCF: exp(0.75, 18), liquidationFactor: exp(0.9, 18) },
+        },
+      });
+      comet = protocol.cometWithExtendedAssetList;
+      usdc = protocol.tokens.USDC as FaucetToken;
+      weth = protocol.tokens.WETH as FaucetToken;
+      wbtc = protocol.tokens.WBTC as FaucetToken;
+      wethPriceFeed = protocol.priceFeeds.WETH;
+      wethIndex = (await comet.getAssetInfoByAddress(await weth.getAddress())).offset;
+      [alice, bob, charles] = protocol.users;
+
+      await usdc.allocateTo(alice.address, 10_000n * USDC_SCALE);
+      await usdc.connect(alice).approve(await comet.getAddress(), MaxUint256);
+      await comet.connect(alice).supply(await usdc.getAddress(), 10_000n * USDC_SCALE);
+
+      await weth.allocateTo(bob.address, exp(3, 18));
+      await wbtc.allocateTo(bob.address, exp(0.01, 8));
+      await weth.connect(bob).approve(await comet.getAddress(), MaxUint256);
+      await wbtc.connect(bob).approve(await comet.getAddress(), MaxUint256);
+      await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+      await comet.connect(bob).supply(await wbtc.getAddress(), exp(0.01, 8));
+      await comet.connect(bob).withdraw(await usdc.getAddress(), 2_000n * USDC_SCALE);
+
+      fixture = await takeSnapshot();
+    });
+
+    after(async function () {
+      await fixture.restore();
+    });
+
+    describe('orphaned collateral lifecycle', function () {
+      before(async function () {
+        await fixture.restore();
+        // WETH to $1,500: liquidation value 1 × 1,500 × 0.85 + 0.01 × 41,000 × 0.75 = 1,582.5 < 2,000
+        await wethPriceFeed.setRoundData(0, exp(1500, 8), 0, 0, 0);
+      });
+
+      it('bob is liquidatable', async function () {
+        expect(await comet.isLiquidatable(bob.address)).to.be.true;
+      });
+
+      it('absorb seizes the WBTC, leaves the LF = 0 WETH on bob\'s account and resets assetsIn', async function () {
+        await comet.connect(charles).absorb(charles.address, [bob.address]);
+        expect(await comet.collateralBalanceOf(bob.address, await wbtc.getAddress())).to.equal(0);
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(exp(1, 18));
+        // WBTC is worth 410 × 0.9 = 369 < the 2,000 debt, so nothing is credited back
+        expect((await comet.userBasic(bob.address)).principal).to.equal(0);
+        expect((await comet.userBasic(bob.address)).assetsIn).to.equal(0);
+      });
+
+      it('even after the WETH price recovers, the leftover WETH does not back a borrow', async function () {
+        await wethPriceFeed.setRoundData(0, exp(3000, 8), 0, 0, 0);
+        await expect(comet.connect(bob).withdraw(await usdc.getAddress(), 100n * USDC_SCALE))
+          .to.be.revertedWithCustomError(comet, 'NotCollateralized');
+      });
+
+      it('topping up the WETH does not put it back into assetsIn', async function () {
+        await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(exp(2, 18));
+        expect((await comet.userBasic(bob.address)).assetsIn).to.equal(0);
+        // 2 WETH = $4,800 of borrowing power on paper, but none of it counts
+        await expect(comet.connect(bob).withdraw(await usdc.getAddress(), 100n * USDC_SCALE))
+          .to.be.revertedWithCustomError(comet, 'NotCollateralized');
+      });
+
+      it('the orphaned WETH can still be withdrawn in full', async function () {
+        const walletBefore = (await weth.balanceOf(bob.address));
+        await comet.connect(bob).withdraw(await weth.getAddress(), exp(2, 18));
+        expect(await weth.balanceOf(bob.address)).to.equal(walletBefore + exp(2, 18));
+        expect(await comet.collateralBalanceOf(bob.address, await weth.getAddress())).to.equal(0);
+      });
+
+      it('supplying it again from 0 sets the assetsIn bit, and it backs a borrow again', async function () {
+        await comet.connect(bob).supply(await weth.getAddress(), exp(1, 18));
+        expect((await comet.userBasic(bob.address)).assetsIn).to.equal(1n << wethIndex);
+        await comet.connect(bob).withdraw(await usdc.getAddress(), 100n * USDC_SCALE);
+        expect(await comet.borrowBalanceOf(bob.address)).to.equal(100n * USDC_SCALE);
+      });
+    });
+  });
+
 });
 
 // Preserve the existing exact-accounting and asset-list regression coverage.
@@ -1280,7 +2358,8 @@ describe('absorb accounting regressions', function () {
   it('reverts if total borrows underflows', async () => {
     const { cometWithExtendedAssetList : comet, users: [absorber, underwater] } = await makeProtocol();
 
-    const _f0 = await comet.setBasePrincipal(underwater.address, -100);
+    await comet.setBasePrincipal(underwater.address, -100);
+    expect((await comet.totalsBasic()).totalBorrowBase).to.equal(0n);
     await expect(comet.absorb(absorber.address, [underwater.address])).to.be.revertedWithPanic(0x11);
   });
 

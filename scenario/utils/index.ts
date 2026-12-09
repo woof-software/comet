@@ -45,7 +45,8 @@ import {
   setNextBaseFeeToZero,
   setNextBlockTimestamp,
 } from './hreUtils';
-import { BaseBridgeReceiver, CometInterface } from '../../build/types';
+import type { BaseBridgeReceiver, CometInterface, FaucetToken } from '../../build/types';
+import { FaucetToken__factory } from '../../build/types';
 import CometActor from './../context/CometActor';
 import { isBridgeProposal } from './isBridgeProposal';
 import { getHardhatEthers } from '../../plugins/deployment_manager/hardhat3/runtime';
@@ -248,6 +249,20 @@ export function getExpectedBaseBalance(
   return baseBalanceOf;
 }
 
+// A supplier's balance at a given supply index, computed from their stored principal.
+// Read the principal before a transaction and apply the index from after it: the transaction
+// accrues interest before it moves any funds, so a balance read beforehand misses the interest
+// earned in the block the transaction lands in.
+export function presentValueSupply(principal: bigint, baseSupplyIndex: bigint, baseIndexScale: bigint): bigint {
+  return (principal * baseSupplyIndex) / baseIndexScale;
+}
+
+// A borrower's debt at a given borrow index, computed from their stored (negative) principal.
+// Same idea as presentValueSupply: read the principal before a transaction, apply the index from after it.
+export function presentValueBorrow(principal: bigint, baseBorrowIndex: bigint, baseIndexScale: bigint): bigint {
+  return (-principal * baseBorrowIndex) / baseIndexScale;
+}
+
 export function getInterest(balance: bigint, rate: bigint, seconds: bigint) {
   return (balance * rate * seconds) / 10n ** 18n;
 }
@@ -396,6 +411,34 @@ export async function isValidAssetIndex(
   return true;
 }
 
+export async function isAssetDelisted(
+  ctx: CometContext,
+  assetNum: number
+): Promise<boolean> {
+  const comet = await ctx.getComet();
+  const assetInfo = await comet.getAssetInfo(assetNum);
+  return assetInfo.borrowCollateralFactor === 0n;
+}
+
+/// Finds the index of the first collateral asset that can back a borrow in the bulker scenarios.
+/// The wrapped native token is skipped, since it is supplied and withdrawn through the native token actions,
+/// and so are delisted assets, which have a zero borrow collateral factor. Returns -1 if there is none.
+export async function getBulkerCollateralIndex(ctx: CometContext): Promise<number> {
+  const bulker = await ctx.getBulker();
+  if (bulker == null) return -1;
+
+  const comet = await ctx.getComet();
+  const wrappedNativeToken = (await bulker.wrappedNativeToken()).toLowerCase();
+  const numAssets = await comet.numAssets();
+  for (let i = 0; i < numAssets; i++) {
+    const { asset } = await comet.getAssetInfo(i);
+    if (asset.toLowerCase() === wrappedNativeToken) continue;
+    if (await isAssetDelisted(ctx, i)) continue;
+    return i;
+  }
+  return -1;
+}
+
 export async function isTriviallySourceable(
   ctx: CometContext,
   assetNum: number,
@@ -466,8 +509,63 @@ export async function isRewardSupported(ctx: CometContext): Promise<boolean> {
   return true;
 }
 
+export async function usesAssetList(ctx: CometContext): Promise<boolean> {
+  const comet = await ctx.getComet();
+  return await comet.maxAssets() === BigInt(MAX_ASSETS);
+}
+
 export function isBridgedDeployment(ctx: CometContext): boolean {
   return ctx.world.auxiliaryDeploymentManager !== undefined;
+}
+
+async function supportsCometFunction(ctx: CometContext, signature: string): Promise<boolean> {
+  const comet = await ctx.getComet();
+  const { provider } = await getHardhatEthers(ctx.world.deploymentManager.hre);
+  const to = await comet.getAddress();
+  try {
+    const result = await provider.call({
+      to,
+      data: id(signature).slice(0, 10),
+    });
+    return result !== '0x';
+  } catch (e) {
+    // Hardhat's simulated provider surfaces an empty revert as a SolidityError.
+    if (e?.code === 'CALL_EXCEPTION' || (e?.name === 'SolidityError' && e?.code === 3 && e?.data === '0x')) {
+      return false;
+    }
+    throw e;
+  }
+}
+
+export async function supportUtilizationLimit(ctx: CometContext): Promise<boolean> {
+  return supportsCometFunction(ctx, 'MAX_SUPPORTED_UTILIZATION()');
+}
+
+/**
+ * @notice Checks if the market is fresh (no supplies and no borrows)
+ * @dev A fresh market has totalSupplyBase == 0 and totalBorrowBase == 0
+ *      This is used to filter scenarios that should only run on new/empty markets
+ */
+export async function isFreshMarket(ctx: CometContext): Promise<boolean> {
+  try {
+    const comet = await ctx.getComet();
+    const totals = await comet.totalsBasic();
+    return totals.totalSupplyBase === 0n && totals.totalBorrowBase === 0n;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @notice Deploys an ERC20 token that is not listed in the market, for scenarios that expect Comet to reject it
+ */
+export async function deployUnsupportedAsset(ctx: CometContext): Promise<FaucetToken> {
+  const token = await ctx.world.deploymentManager.deploy(
+    'unsupportedAsset',
+    'test/FaucetToken.sol',
+    [0, 'Unsupported Asset', 18, 'UNSUPPORTED']
+  );
+  return FaucetToken__factory.connect(await token.getAddress(), token.runner);
 }
 
 export async function fetchLogs(
@@ -1127,7 +1225,6 @@ async function simulateBundle(
 
     results.push(simResult);
   }
-
   return results;
 }
 
@@ -1910,4 +2007,69 @@ export async function supportsMarketAdminPermissionChecker(ctx: CometContext): P
   } catch {
     return false;
   }
+}
+
+/**
+ * Check if Comet supports extended pause functionality
+ * @param ctx The Comet context
+ * @returns true if Comet supports extended pause functions, false otherwise
+ */
+export async function supportsExtendedPause(ctx: CometContext): Promise<boolean> {
+  return supportsCometFunction(ctx, 'isLendersWithdrawPaused()');
+}
+
+// returns indices of collaterals that have a supply cap and all collateral factors above zero.
+// pass `amount` to get only the first N of them, omit it to get all.
+export async function getUsableCollateralIndices(ctx: CometContext, amount?: number): Promise<number[]> {
+  const comet = await ctx.getComet();
+  const numAssets = await comet.numAssets();
+  const indices: number[] = [];
+
+  for (let i = 0; i < numAssets; i++) {
+    if (amount !== undefined && indices.length >= amount) break;
+
+    const info = await comet.getAssetInfo(i);
+
+    // We skip assets with a supply cap of 0
+    if (info.supplyCap === 0n) continue;
+
+    // We skip assets with a borrow collateral factor, liquidate collateral factor, or liquidation factor of 0
+    if (info.borrowCollateralFactor === 0n || info.liquidateCollateralFactor === 0n || info.liquidationFactor === 0n) continue;
+
+    indices.push(i);
+  }
+  return indices;
+}
+
+// returns asset of collateral, supply amount, and borrow amount
+// borrow amount is 1.5 times the market's minimum borrow, or $100 of base when that minimum is worth less than $10.
+export async function getMinimumBorrowAmounts(context: CometContext, collateralIndex: number) {
+  const comet = await context.getComet();
+  const baseScale = await comet.baseScale();
+  const basePrice = await comet.getPrice(await comet.baseTokenPriceFeed());
+  const priceScale = await comet.priceScale();
+  const factorScale = await comet.factorScale();
+
+  // baseBorrowMin is an amount of the base token, not USD. Some markets set it to almost nothing (1 wei of USDC),
+  // which makes a meaningless borrow, so below $10 borrow $100 worth of base instead.
+  const baseBorrowMin = await comet.baseBorrowMin();
+  const baseBorrowMinUsd = (baseBorrowMin * basePrice) / baseScale;
+  const borrowAmount = baseBorrowMinUsd < 10n * priceScale
+    ? (100n * priceScale * baseScale) / basePrice
+    : (baseBorrowMin * 3n) / 2n;
+
+  const {
+    asset: collateralAddress,
+    priceFeed: collateralPriceFeed,
+    scale: collateralScale,
+    borrowCollateralFactor
+  } = await comet.getAssetInfo(collateralIndex);
+  const collateralAsset = context.getAssetByAddress(collateralAddress);
+  const collateralPrice = await comet.getPrice(collateralPriceFeed);
+
+  let supplyAmount = (borrowAmount * basePrice * collateralScale) / (baseScale * collateralPrice);
+  supplyAmount = (supplyAmount * factorScale) / borrowCollateralFactor;
+  supplyAmount = (supplyAmount * 11n) / 10n;
+
+  return { collateralAsset, supplyAmount, borrowAmount };
 }

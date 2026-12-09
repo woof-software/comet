@@ -30,6 +30,7 @@ import type {
   CometHarnessInterfaceExtendedAssetList as Comet,
   CometHarnessInterfaceExtendedAssetList as CometWithExtendedAssetList,
   CometInterface,
+  CometMainInterface,
   CometProxyAdmin,
   CometRewards,
   Configurator,
@@ -43,6 +44,7 @@ import type {
 import type { ICometData as CometStorage } from '../build/types/test/CometHarnessExtendedAssetList';
 import { takeSnapshot } from './helpers/snapshot';
 import type { SnapshotRestorer } from './helpers/snapshot';
+import { mulFactor, mulPrice } from './helpers/math';
 
 type TotalsBasicStructOutput = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['totalsBasic']>>;
 type TotalsCollateralStructOutput = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['totalsCollateral']>>;
@@ -153,10 +155,7 @@ export type BulkerInfo = {
 };
 
 export type UserBasic = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['userBasic']>>;
-
-
-export const oneDay = 24 * 60 * 60;
-export const oneMonth = 30 * oneDay;
+export type UserCollateral = Awaited<ReturnType<CometHarnessInterfaceExtendedAssetList['userCollateral']>>;
 
 export function dfn<T>(x: T | undefined | null, dflt: T): T {
   return x == undefined ? dflt : x;
@@ -195,33 +194,53 @@ export function toYears(seconds: number, secondsPerYear = 31536000): number {
 
 export function defaultAssets(overrides = {}, perAssetOverrides = {}) {
   return {
-    COMP: Object.assign({
-      initial: 1e7,
-      decimals: 18,
-      initialPrice: 175,
-    }, overrides, perAssetOverrides['COMP'] || {}),
-    USDC: Object.assign({
-      initial: 1e6,
-      decimals: 6,
-    }, overrides, perAssetOverrides['USDC'] || {}),
-    WETH: Object.assign({
-      initial: 1e4,
-      decimals: 18,
-      initialPrice: 3000,
-    }, overrides, perAssetOverrides['WETH'] || {}),
-    WBTC: Object.assign({
-      initial: 1e3,
-      decimals: 8,
-      initialPrice: 41000,
-    }, overrides, perAssetOverrides['WBTC'] || {}),
+    COMP: Object.assign(
+      {
+        initial: 1e7,
+        decimals: 18,
+        initialPrice: 175,
+      },
+      overrides,
+      perAssetOverrides['COMP'] || {}
+    ),
+    USDC: Object.assign(
+      {
+        initial: 1e6,
+        decimals: 6,
+      },
+      overrides,
+      perAssetOverrides['USDC'] || {}
+    ),
+    WETH: Object.assign(
+      {
+        initial: 1e4,
+        decimals: 18,
+        initialPrice: 3000,
+      },
+      overrides,
+      perAssetOverrides['WETH'] || {}
+    ),
+    WBTC: Object.assign(
+      {
+        initial: 1e3,
+        decimals: 8,
+        initialPrice: 41000,
+      },
+      overrides,
+      perAssetOverrides['WBTC'] || {}
+    ),
   };
 }
 
+export const oneDay = 24 * 60 * 60;
+export const oneMonth = 30 * oneDay;
 export const factorDecimals = 18;
 export const factorScale = factor(1);
 export const ONE = factorScale;
 export const ZERO = factor(0);
+export const DEFAULT_PRICEFEED_DECIMALS = 8;
 export const MAX_ASSETS = 24;
+export const MAX_SUPPORTED_UTILIZATION = exp(2, 18);
 export const ZERO_ADDRESS = ZeroAddress;
 export const BASE_INDEX_SCALE = BigInt(1e15);
 
@@ -238,6 +257,24 @@ export async function fastForward(seconds: number, ethers_ = ethers): Promise<Bl
   const block = await getBlock();
   await ethers_.provider.send('evm_setNextBlockTimestamp', [block.timestamp + seconds]);
   return block;
+}
+
+/** True when Hardhat runs the tests with coverage enabled. */
+export function isCoverageRun(): boolean {
+  return hre.globalOptions.coverage === true;
+}
+
+/**
+ * Upper bound for a gas assertion. Exact under `yarn test`; disabled under coverage,
+ * where instrumented bytecode makes gas numbers meaningless.
+ */
+export function gasLimit(limit: number): number {
+  return isCoverageRun() ? Number.MAX_SAFE_INTEGER : limit;
+}
+
+/** Ensures a nonzero base fee for gas accounting assertions during coverage. */
+export async function nonZeroBaseFeeUnderCoverage(): Promise<void> {
+  if (isCoverageRun()) await ethers.provider.send('hardhat_setNextBlockBaseFeePerGas', ['0x1']);
 }
 
 export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
@@ -317,7 +354,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
         borrowCollateralFactor: dfn(assetConfig.borrowCF, ONE - 1n),
         liquidateCollateralFactor: dfn(assetConfig.liquidateCF, ONE),
         liquidationFactor: dfn(assetConfig.liquidationFactor, ONE),
-        supplyCap: dfn(assetConfig.supplyCap, exp(100, dfn(assetConfig.decimals, 18))),
+        supplyCap: dfn(assetConfig.supplyCap, exp(150000, dfn(assetConfig.decimals, 18))),
       });
     }
   }
@@ -429,7 +466,7 @@ export async function getConfigurationForConfigurator(
         borrowCollateralFactor: dfn(assetConfig.borrowCF, ONE - 1n),
         liquidateCollateralFactor: dfn(assetConfig.liquidateCF, ONE),
         liquidationFactor: dfn(assetConfig.liquidationFactor, ONE),
-        supplyCap: dfn(assetConfig.supplyCap, exp(100, dfn(assetConfig.decimals, 18))),
+        supplyCap: dfn(assetConfig.supplyCap, exp(150000, dfn(assetConfig.decimals, 18))),
       });
     }
   }
@@ -596,7 +633,7 @@ export async function makeRewards(opts: RewardsOpts = {}): Promise<Rewards> {
   return {
     opts,
     governor,
-    rewards
+    rewards,
   };
 }
 
@@ -612,7 +649,7 @@ export async function makeBulker(opts: BulkerOpts): Promise<BulkerInfo> {
 
   return {
     opts,
-    bulker
+    bulker,
   };
 }
 export async function bumpTotalsCollateral(cometWithExtendedAssetList: CometHarnessInterfaceExtendedAssetList, token: FaucetToken | NonStandardFaucetFeeToken, delta: bigint): Promise<TotalsCollateralStructOutput> {
@@ -648,6 +685,53 @@ export async function setTotalsBasic(
   return cometWithExtendedAssetList.totalsBasic();
 }
 
+export async function updateAssetBorrowCollateralFactor(
+  configurator: Configurator,
+  cometProxyAdmin: CometProxyAdmin,
+  cometAddress: string,
+  assetAddress: string,
+  borrowCF: bigint,
+  governor: SignerWithAddress
+) {
+  await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometAddress, assetAddress, borrowCF);
+  await cometProxyAdmin.connect(governor).deployAndUpgradeTo(await configurator.getAddress(), cometAddress);
+}
+
+export async function updateAssetLiquidateCollateralFactor(
+  configurator: Configurator,
+  cometProxyAdmin: CometProxyAdmin,
+  cometAddress: string,
+  assetAddress: string,
+  liquidateCF: bigint,
+  governor: SignerWithAddress
+) {
+  await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometAddress, assetAddress, liquidateCF);
+  await cometProxyAdmin.connect(governor).deployAndUpgradeTo(await configurator.getAddress(), cometAddress);
+}
+
+export async function getLiquidity(
+  comet: CometWithExtendedAssetList,
+  token: FaucetToken | NonStandardFaucetFeeToken,
+  amount: bigint
+): Promise<bigint> {
+  const assetInfo = await comet.getAssetInfoByAddress(await token.getAddress());
+  const priceUSD = mulPrice(amount, await comet.getPrice(assetInfo.priceFeed), assetInfo.scale);
+  return mulFactor(priceUSD, assetInfo.borrowCollateralFactor);
+}
+
+export async function getLiquidityWithLiquidateCF(
+  comet: CometMainInterface,
+  token: FaucetToken | NonStandardFaucetFeeToken,
+  amount: bigint
+): Promise<bigint> {
+  const assetInfo = await comet.getAssetInfoByAddress(await token.getAddress());
+  if (assetInfo.liquidateCollateralFactor === 0n) {
+    return 0n;
+  }
+  const priceUSD = mulPrice(amount, await comet.getPrice(assetInfo.priceFeed), assetInfo.scale);
+  return mulFactor(priceUSD, assetInfo.liquidateCollateralFactor);
+}
+
 export function objectify(arrayObject) {
   if (typeof arrayObject.toObject === 'function') {
     return arrayObject.toObject();
@@ -679,7 +763,7 @@ type Portfolio = {
   external: {
     [symbol: string]: bigint;
   };
-}
+};
 
 type TotalsAndReserves = {
   totals: {
@@ -688,7 +772,7 @@ type TotalsAndReserves = {
   reserves: {
     [symbol: string]: bigint;
   };
-}
+};
 
 export async function portfolio({ cometWithExtendedAssetList, base, tokens }, account): Promise<Portfolio> {
   const internal = { [base]: await baseBalanceOf(cometWithExtendedAssetList, account) };
@@ -719,9 +803,7 @@ export async function totalsAndReserves({ cometWithExtendedAssetList, base, toke
 
 export type TransactionResponseExt = TransactionResponse & { receipt: TransactionReceipt };
 
-export async function wait(
-  tx: TransactionResponse | Promise<TransactionResponse>
-): Promise<TransactionResponseExt> {
+export async function wait(tx: TransactionResponse | Promise<TransactionResponse>): Promise<TransactionResponseExt> {
   const tx_ = await tx;
   const receipt = await tx_.wait();
   if (receipt === null) {

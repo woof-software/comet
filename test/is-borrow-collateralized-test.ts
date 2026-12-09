@@ -1,8 +1,8 @@
 import { encodeBytes32String } from 'ethers';
 import type { Signer } from 'ethers';
-import { CometHarnessInterfaceExtendedAssetList__factory, Configurator__factory, CometExtAssetList__factory, CometFactoryWithExtendedAssetList__factory, PriceFeedWithRevert__factory, FaucetToken__factory } from '../build/types';
-import type { CometHarnessInterfaceExtendedAssetList, CometProxyAdmin, Configurator, FaucetToken, NonStandardFaucetFeeToken, SimplePriceFeed, PriceFeedWithRevert } from '../build/types';
-import { expect, exp, ethers, MAX_ASSETS, presentValue, mulPrice, mulFactor, makeConfigurator, makeProtocol, takeSnapshot } from './helpers';
+import { CometExt__factory, CometHarnessInterfaceExtendedAssetList__factory, Configurator__factory, CometExtAssetList__factory, CometFactoryWithExtendedAssetList__factory, PriceFeedWithRevert__factory, FaucetToken__factory } from '../build/types';
+import type { CometExt, CometHarnessInterfaceExtendedAssetList, CometProxyAdmin, Configurator, FaucetToken, NonStandardFaucetFeeToken, SimplePriceFeed, PriceFeedWithRevert } from '../build/types';
+import { expect, exp, ethers, MAX_ASSETS, presentValue, mulPrice, mulFactor, makeConfigurator, makeProtocol, takeSnapshot, updateAssetBorrowCollateralFactor, getLiquidity } from './helpers';
 import type { SignerWithAddress, SnapshotRestorer } from './helpers';
 describe('isBorrowCollateralized', function () {
   // Constants
@@ -85,7 +85,7 @@ describe('isBorrowCollateralized', function () {
       expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
     });
   });
-  // Base token supply affects on user's principal , in case of supply
+  // Base token supply affects on user's principal, in case of supply
   // principal should be increased and should have positive impact on collateralized status (including accrue
   // and principal already >= 0 and time passed)
   describe('base token supply increases principal and affects positively on collateralized status, user remains collateralized', function () {
@@ -1411,6 +1411,462 @@ describe('isBorrowCollateralized', function () {
           // Even after all 24 collaterals, liquidity is still negative
           const liquidity = debtUSD + cumulativeWeighted;
           expect(liquidity).to.be.lessThan(0n);
+        });
+      });
+    });
+  });
+
+  /**
+   * This test suite was written after the USDM incident, when a token price feed was removed from Chainlink.
+   * The incident revealed that when a price feed becomes unavailable, the protocol cannot calculate the USD value
+   * of collateral (e.g., during absorption when trying to getPrice() for a delisted asset).
+   *
+   * Flow tested:
+   * The `isBorrowCollateralized` function iterates through a user's collateral assets to calculate their total liquidity.
+   * When an asset's `borrowCollateralFactor` is set to 0, the contract skips that asset in the liquidity calculation
+   * (see the `borrowCollateralFactor == 0` check in CometWithExtendedAssetList.isBorrowCollateralized), effectively excluding it from contributing to the user's
+   * collateralization. This prevents the protocol from calling `getPrice()` on unavailable price feeds.
+   *
+   * Test scenarios:
+   * 1. Positions with positive borrowCF are properly collateralized and can borrow
+   * 2. When borrowCF is set to 0 (simulating a price feed becoming unavailable), the collateral is excluded
+   *    from liquidity calculations, causing positions to become undercollateralized and preventing further borrowing
+   * 3. Mixed scenarios where some assets have borrowCF=0 and others have positive values - only assets with
+   *    positive borrowCF contribute to liquidity
+   * 4. All assets individually tested to ensure each can be excluded when borrowCF=0
+   *
+   * This mitigation allows governance to set borrowCF to 0 for assets with unavailable price feeds, preventing
+   * protocol paralysis while ensuring users cannot borrow against collateral that cannot be properly valued.
+   * Unlike `isLiquidatable` which uses `liquidateCollateralFactor`, this function determines whether a user
+   * can initiate new borrows, making it critical for preventing new positions from being opened with
+   * unpriceable collateral.
+   */
+  describe('isBorrowCollateralized semantics across borrowCollateralFactor values', function () {
+    let snapshot: SnapshotRestorer;
+
+    // Configurator and protocol
+    let configurator: Configurator;
+    let configuratorProxyAddress: string;
+    let proxyAdmin: CometProxyAdmin;
+    let cometProxyAddress: string;
+    let comet: CometHarnessInterfaceExtendedAssetList;
+    let priceFeedWithRevert: PriceFeedWithRevert;
+
+    // Tokens
+    let baseSymbol: string;
+    let baseToken: FaucetToken | NonStandardFaucetFeeToken;
+    let collateralToken: FaucetToken | NonStandardFaucetFeeToken;
+    let tokens: Record<string, FaucetToken | NonStandardFaucetFeeToken>;
+
+    // Users
+    let alice: SignerWithAddress;
+    let governor: SignerWithAddress;
+    let pauseGuardian: SignerWithAddress;
+
+    // Values
+    let supplyAmount: bigint;
+    let borrowAmount: bigint;
+
+    before(async () => {
+      const collaterals = Object.fromEntries(
+        Array.from({ length: MAX_ASSETS }, (_, j) => [
+          `ASSET${j}`,
+          {
+            decimals: 18,
+            initialPrice: 200,
+            borrowCF: exp(0.75, 18),
+            liquidateCF: exp(0.8, 18),
+          },
+        ])
+      );
+      const protocol = await makeConfigurator({ assets: { USDC: { decimals: 6, initialPrice: 1 }, ...collaterals }});
+
+      configurator = protocol.configurator;
+      configuratorProxyAddress = await protocol.configuratorProxy.getAddress();
+      proxyAdmin = protocol.proxyAdmin;
+      cometProxyAddress = await protocol.cometProxyWithExtendedAssetList.getAddress();
+      comet = CometHarnessInterfaceExtendedAssetList__factory.connect(cometProxyAddress, protocol.cometWithExtendedAssetList.runner);
+      tokens = protocol.tokens;
+
+      baseSymbol = protocol.base;
+      baseToken = protocol.tokens[baseSymbol];
+      collateralToken = protocol.tokens['ASSET0'];
+      alice = protocol.users[0];
+      governor = protocol.governor;
+      pauseGuardian = protocol.pauseGuardian;
+
+      // Upgrade proxy to extended asset list implementation to support many assets
+      const assetListFactory = protocol.assetListFactory;
+      configurator = Configurator__factory.connect(configuratorProxyAddress, governor);
+      const CometExtAssetList = await new CometExtAssetList__factory(governor).deploy(
+        {
+          name32: encodeBytes32String('Compound Comet'),
+          symbol32: encodeBytes32String('BASE'),
+        },
+        await assetListFactory.getAddress()
+      );
+      await CometExtAssetList.waitForDeployment();
+      await configurator.setExtensionDelegate(cometProxyAddress, await CometExtAssetList.getAddress());
+      const CometFactoryWithExtendedAssetList = await new CometFactoryWithExtendedAssetList__factory(governor).deploy();
+      await CometFactoryWithExtendedAssetList.waitForDeployment();
+      await configurator.setFactory(cometProxyAddress, await CometFactoryWithExtendedAssetList.getAddress());
+      await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+
+      // Deploy a price feed that always reverts on latestRoundData
+      priceFeedWithRevert = await new PriceFeedWithRevert__factory(governor).deploy(100, 8);
+
+      snapshot = await takeSnapshot();
+
+      // Supply collateral and borrow base
+      supplyAmount = exp(10, 18);
+      borrowAmount = exp(5, 6);
+
+      await collateralToken.allocateTo(alice.address, supplyAmount);
+      await collateralToken.connect(alice).approve(cometProxyAddress, supplyAmount);
+      await comet.connect(alice).supply(await collateralToken.getAddress(), supplyAmount);
+
+      await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+      await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+
+      // With positive borrowCF, position is collateralized
+      expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+    });
+
+    it('liquidity calculation includes collateral with positive borrowCF', async () => {
+      const liquidity = await getLiquidity(comet, collateralToken, supplyAmount);
+      expect(liquidity).to.be.greaterThan(0);
+    });
+
+    it('borrowCF can be updated to 0', async () => {
+      await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, await collateralToken.getAddress(), 0n, governor);
+    });
+
+    it('borrowCF becomes 0 after upgrade', async () => {
+      expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).borrowCollateralFactor).to.equal(0);
+    });
+
+    it('liquidity calculation excludes collateral with zero borrowCF', async () => {
+      const liquidity = await getLiquidity(comet, collateralToken, supplyAmount);
+      expect(liquidity).to.eq(0);
+    });
+
+    it('collateralization becomes false when borrowCF is set to 0', async () => {
+      expect(await comet.isBorrowCollateralized(alice.address)).to.be.false;
+
+      await snapshot.restore();
+    });
+
+    it('isBorrowCollateralized with mixed borrow factors counts only positive CF assets', async () => {
+      /**
+       * This test verifies that when some assets have
+       * borrowCollateralFactor set to 0, they contribute zero liquidity and
+       * are ignored by isBorrowCollateralized, while assets with positive
+       * borrowCF still count toward collateralization.
+       */
+
+      // Supply equal collateral in all 5 assets
+      const supplyAmount = exp(1, 18);
+      const symbols = ['ASSET0', 'ASSET1', 'ASSET2', 'ASSET3', 'ASSET4'];
+      for (const sym of symbols) {
+        const token = tokens[sym];
+        await token.allocateTo(alice.address, supplyAmount);
+        await token.connect(alice).approve(cometProxyAddress, supplyAmount);
+        await comet.connect(alice).supply(await token.getAddress(), supplyAmount);
+      }
+
+      // Borrow base against the collateral
+      // With 5 assets at price 200, borrowCF 0.75: each asset contributes 150 USDC liquidity
+      // Total liquidity: 5 * 150 = 750 USDC. Borrow 400 to stay well collateralized initially.
+      // After zeroing 3 assets, only 2 contribute (300 total) < 400 borrowed, so undercollateralized.
+      const borrowAmount = exp(400, 6);
+      await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+      await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+
+      // Verify collateralized initially
+      expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+
+      // Zero borrowCF for three assets: ASSET1, ASSET3, ASSET4
+      const zeroBcfSymbols = ['ASSET1', 'ASSET3', 'ASSET4'];
+      for (const sym of zeroBcfSymbols) {
+        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, await tokens[sym].getAddress(), 0n, governor);
+      }
+
+      // Verify borrowCF=0 excludes those assets from liquidity
+      const liquidityByAsset: Record<string, bigint> = {};
+      for (const sym of symbols) {
+        liquidityByAsset[sym] = await getLiquidity(comet, tokens[sym], supplyAmount);
+      }
+
+      for (const sym of zeroBcfSymbols) {
+        expect(liquidityByAsset[sym]).to.equal(0n);
+      }
+      for (const sym of ['ASSET0', 'ASSET2']) {
+        expect(liquidityByAsset[sym]).to.be.greaterThan(0n);
+      }
+
+      // With only two assets contributing (price 200, borrowCF 0.75),
+      // each contributes 150 USDC liquidity, total 300 USDC vs 400 borrowed
+      // Position should be undercollateralized
+      expect(await comet.isBorrowCollateralized(alice.address)).to.be.false;
+
+      await snapshot.restore();
+    });
+
+    for (let i = 1; i <= MAX_ASSETS; i++) {
+      it(`skips liquidity of asset ${i - 1} with borrowCF=0`, async () => {
+        const supplyAmount = exp(1, 18);
+        const targetSymbol = `ASSET${i - 1}`;
+        const targetToken = tokens[targetSymbol];
+        await targetToken.allocateTo(alice.address, supplyAmount);
+        await targetToken.connect(alice).approve(cometProxyAddress, supplyAmount);
+        await comet.connect(alice).supply(await targetToken.getAddress(), supplyAmount);
+
+        // Borrow an amount collateralized by the single supplied asset (200 * 0.75 = 150 USDC liquidity)
+        const borrowAmount = exp(150, 6);
+        await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+        await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+
+        // Initially collateralized with single asset active
+        expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+
+        // Zero borrowCF for the target asset (the only supplied asset)
+        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, await targetToken.getAddress(), 0n, governor);
+
+        // Verify target asset liquidity is zero
+        const liq = await getLiquidity(comet, targetToken, supplyAmount);
+        expect(liq).to.equal(0);
+
+        // After zeroing the only supplied asset's borrowCF, position should be undercollateralized
+        expect(await comet.isBorrowCollateralized(alice.address)).to.equal(false);
+
+        await snapshot.restore();
+      });
+    }
+
+    describe('edge cases', function () {
+      /*
+       * Tests three resolution paths for price-feed paralysis in isBorrowCollateralized: restoring
+       * the original feed, setting borrowCF to 0, and deactivating the collateral via the pause
+       * guardian. Each path removes the external Reverted error from the broken feed: restoring the
+       * feed or zeroing borrowCF lets isBorrowCollateralized return normally, while deactivation makes
+       * it revert with the protocol-controlled TokenIsDeactivated error instead.
+       */
+      describe('revert on price feed side', function () {
+        let originalPriceFeed: string;
+
+        before(async () => {
+          // Restore to the common baseline for this semantics suite
+          await snapshot.restore();
+
+          // Make Alice's position (collateral supply and base borrow)
+          supplyAmount = exp(10, 18);
+          borrowAmount = exp(5, 6);
+          await collateralToken.allocateTo(alice.address, supplyAmount);
+          await collateralToken.connect(alice).approve(cometProxyAddress, supplyAmount);
+          await comet.connect(alice).supply(await collateralToken.getAddress(), supplyAmount);
+          await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+          await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+
+          // Capture the current (normal) price feed for the collateral token
+          originalPriceFeed = (await comet.getAssetInfoByAddress(await collateralToken.getAddress())).priceFeed;
+        });
+
+        it('sanity check: isBorrowCollateralized works with the normal price feed', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+        });
+
+        it('governance updates collateral price feed to a reverting implementation', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await collateralToken.getAddress(), await priceFeedWithRevert.getAddress());
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('price feed for collateral asset is now the reverting implementation', async () => {
+          expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).priceFeed).to.equal(await priceFeedWithRevert.getAddress());
+        });
+
+        it('isBorrowCollateralized reverts when collateral price feed reverts', async () => {
+          await expect(
+            comet.isBorrowCollateralized(alice.address)
+          ).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+        });
+
+        it('governance restores the normal collateral price feed', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await collateralToken.getAddress(), originalPriceFeed);
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('price feed for collateral asset is restored to the normal implementation', async () => {
+          expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).priceFeed).to.equal(originalPriceFeed);
+        });
+
+        it('isBorrowCollateralized works again after restoring the normal price feed', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+        });
+      });
+
+      /*
+       * Demonstrates that setting borrowCollateralFactor to 0 resolves price-feed paralysis:
+       * once governance zeros a reverting asset's borrowCF, isBorrowCollateralized skips that
+       * asset's getPrice() call entirely and returns normally instead of reverting.
+       */
+      describe('zero borrowCF resolves price feed paralysis in isBorrowCollateralized', function () {
+        before(async () => {
+          await snapshot.restore();
+
+          supplyAmount = exp(10, 18);
+          borrowAmount = exp(5, 6);
+          await collateralToken.allocateTo(alice.address, supplyAmount);
+          await collateralToken.connect(alice).approve(cometProxyAddress, supplyAmount);
+          await comet.connect(alice).supply(await collateralToken.getAddress(), supplyAmount);
+          await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+          await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+        });
+
+        it('isBorrowCollateralized works with the normal price feed', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+        });
+
+        it('governance updates collateral price feed to a reverting implementation', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await collateralToken.getAddress(), await priceFeedWithRevert.getAddress());
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('price feed for collateral asset is now the reverting implementation', async () => {
+          expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).priceFeed).to.equal(await priceFeedWithRevert.getAddress());
+        });
+
+        it('isBorrowCollateralized reverts when collateral price feed reverts', async () => {
+          await expect(comet.isBorrowCollateralized(alice.address)).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+        });
+
+        it('governance sets borrowCollateralFactor to 0 for the affected asset', async () => {
+          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, await collateralToken.getAddress(), 0n, governor);
+        });
+
+        it('borrowCollateralFactor is 0 after upgrade', async () => {
+          expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).borrowCollateralFactor).to.equal(0);
+        });
+
+        it('isBorrowCollateralized succeeds and position is undercollateralized after borrowCF is set to 0', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.false;
+        });
+      });
+
+      /*
+       * Demonstrates that deactivating a collateral via the pause guardian resolves price-feed
+       * paralysis: the deactivation check in isBorrowCollateralized runs before any getPrice()
+       * call, so the function now reverts with the protocol-controlled TokenIsDeactivated error
+       * instead of the uncontrolled external Reverted error from the broken price feed.
+       */
+      describe('token deactivation resolves price feed paralysis in isBorrowCollateralized', function () {
+        let cometExt: CometExt;
+        let collateralAssetIndex: bigint;
+
+        before(async () => {
+          await snapshot.restore();
+
+          supplyAmount = exp(10, 18);
+          borrowAmount = exp(5, 6);
+          await collateralToken.allocateTo(alice.address, supplyAmount);
+          await collateralToken.connect(alice).approve(cometProxyAddress, supplyAmount);
+          await comet.connect(alice).supply(await collateralToken.getAddress(), supplyAmount);
+          await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+          await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+
+          collateralAssetIndex = (await comet.getAssetInfoByAddress(await collateralToken.getAddress())).offset;
+          cometExt = CometExt__factory.connect(cometProxyAddress, comet.runner);
+        });
+
+        it('isBorrowCollateralized works with the normal price feed', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+        });
+
+        it('governance updates collateral price feed to a reverting implementation', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await collateralToken.getAddress(), await priceFeedWithRevert.getAddress());
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('price feed for collateral asset is now the reverting implementation', async () => {
+          expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).priceFeed).to.equal(await priceFeedWithRevert.getAddress());
+        });
+
+        it('isBorrowCollateralized reverts when collateral price feed reverts', async () => {
+          await expect(comet.isBorrowCollateralized(alice.address)).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+        });
+
+        it('pause guardian deactivates the affected collateral', async () => {
+          await expect(cometExt.connect(pauseGuardian).deactivateCollateral(collateralAssetIndex)).to.not.revert(ethers);
+        });
+
+        it('collateral is marked as deactivated', async () => {
+          expect(await comet.isCollateralDeactivated(collateralAssetIndex)).to.be.true;
+        });
+
+        it('isBorrowCollateralized reverts with TokenIsDeactivated instead of Reverted', async () => {
+          await expect(comet.isBorrowCollateralized(alice.address)).to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(await collateralToken.getAddress());
+        });
+      });
+
+      /*
+       * Demonstrates the two-step mitigation sequence: zeroing borrowCF first stops the
+       * external price-feed revert in isBorrowCollateralized, then deactivating the token
+       * re-reverts the function but with the protocol-controlled TokenIsDeactivated error
+       * instead of the uncontrolled external Reverted error from the broken price feed.
+       */
+      describe('zero borrowCF unblocks price feed paralysis, then deactivation re-reverts with TokenIsDeactivated', function () {
+        let cometExt: CometExt;
+        let collateralAssetIndex: bigint;
+
+        before(async () => {
+          await snapshot.restore();
+
+          supplyAmount = exp(10, 18);
+          borrowAmount = exp(5, 6);
+          await collateralToken.allocateTo(alice.address, supplyAmount);
+          await collateralToken.connect(alice).approve(cometProxyAddress, supplyAmount);
+          await comet.connect(alice).supply(await collateralToken.getAddress(), supplyAmount);
+          await baseToken.allocateTo(cometProxyAddress, borrowAmount);
+          await comet.connect(alice).withdraw(await baseToken.getAddress(), borrowAmount);
+
+          collateralAssetIndex = (await comet.getAssetInfoByAddress(await collateralToken.getAddress())).offset;
+          cometExt = CometExt__factory.connect(cometProxyAddress, comet.runner);
+        });
+
+        it('isBorrowCollateralized works with the normal price feed', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
+        });
+
+        it('governance updates collateral price feed to a reverting implementation', async () => {
+          await configurator.updateAssetPriceFeed(cometProxyAddress, await collateralToken.getAddress(), await priceFeedWithRevert.getAddress());
+          await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
+        });
+
+        it('isBorrowCollateralized reverts when collateral price feed reverts', async () => {
+          await expect(comet.isBorrowCollateralized(alice.address)).to.be.revertedWithCustomError(priceFeedWithRevert, 'Reverted');
+        });
+
+        it('governance sets borrowCollateralFactor to 0 for the affected asset', async () => {
+          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, await collateralToken.getAddress(), 0n, governor);
+        });
+
+        it('borrowCollateralFactor is 0 after upgrade', async () => {
+          expect((await comet.getAssetInfoByAddress(await collateralToken.getAddress())).borrowCollateralFactor).to.equal(0);
+        });
+
+        it('isBorrowCollateralized no longer reverts after borrowCF is zeroed', async () => {
+          expect(await comet.isBorrowCollateralized(alice.address)).to.be.false;
+        });
+
+        it('pause guardian deactivates the affected collateral', async () => {
+          await expect(cometExt.connect(pauseGuardian).deactivateCollateral(collateralAssetIndex)).to.not.revert(ethers);
+        });
+
+        it('collateral is marked as deactivated', async () => {
+          expect(await comet.isCollateralDeactivated(collateralAssetIndex)).to.be.true;
+        });
+
+        it('isBorrowCollateralized reverts with TokenIsDeactivated after deactivation', async () => {
+          await expect(comet.isBorrowCollateralized(alice.address)).to.be.revertedWithCustomError(comet, 'TokenIsDeactivated').withArgs(await collateralToken.getAddress());
         });
       });
     });
