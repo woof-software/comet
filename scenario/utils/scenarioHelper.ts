@@ -51,7 +51,7 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationBase1 = 500;
     config.liquidationAsset = 100;
     config.liquidationBotAsset = 5000;
-    config.rewardsAsset = 2000000;
+    config.rewardsAsset = 100;
     config.rewardsBase = 10;
     config.transferBase = 100;
     config.transferAsset = 500;
@@ -64,7 +64,7 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationBase1 = 1000;
     config.liquidationAsset = 100;
     config.liquidationBotAsset = 5000;
-    config.rewardsAsset = 300000;
+    config.rewardsAsset = 100;
     config.rewardsBase = 20;
     config.liquidationDenominator = 84;
     config.interestSeconds = 70;
