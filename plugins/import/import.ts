@@ -129,9 +129,8 @@ async function getSourcifyApiData(network: string, address: string): Promise<Eth
     compiler: compilation.compilerVersion,
     optimized: metadata.settings?.optimizer?.enabled ?? false,
     optimizationRuns: metadata.settings?.optimizer?.runs ?? 0,
-    // Sourcify's creation-time constructor args aren't fetched here, so contractCreationCode
-    // won't get its constructor-args suffix stripped for this fallback path — a minor
-    // completeness gap, not a correctness one (bin just retains that trailing data).
+    // Sourcify rarely knows the constructor args. They aren't needed to strip the creation code
+    // either: pullContractCreationCodeFromSourcify returns it without them.
     constructorArgs: '',
   };
 }
@@ -208,8 +207,31 @@ async function pullContractCreationCodeFromBlockscoutV2(network: string, address
   return contractCreationCode.slice(2);
 }
 
+// Sourcify's recompiled bytecode is the compiler's own output, so unlike the code in the creation
+// transaction it has no constructor args at the end. Deploying a copy needs it that way: the
+// constructor would read the original's args and ignore the new ones appended after them.
+async function pullContractCreationCodeFromSourcify(network: string, address: string) {
+  const chainId = sourcifyChainIds[network];
+  if (!chainId) {
+    throw new Error(`Sourcify is not used for ${network}`);
+  }
+  const url = `https://sourcify.dev/server/v2/contract/${chainId}/${address}`;
+
+  debug(`Attempting to pull Contract Creation code from ${url}`);
+  const result = await get(url, { fields: 'creationBytecode' });
+
+  const contractCreationCode = result?.creationBytecode?.recompiledBytecode;
+  // Code that still needs library addresses has placeholders in it, so it isn't valid hex
+  if (!/^0x[0-9a-f]+$/i.test(contractCreationCode)) {
+    throw new Error(`Unable to find Contract Creation code at ${url}`);
+  }
+  debug(`Creation Code found at ${url}`);
+  return contractCreationCode.slice(2);
+}
+
 async function getContractCreationCodeFromBlockscout(network: string, address: string) {
   const strategies = [
+    pullContractCreationCodeFromSourcify,
     pullContractCreationCodeFromBlockscoutV2,
     pullFirstTransactionForContractFromBlockscout,
   ];
