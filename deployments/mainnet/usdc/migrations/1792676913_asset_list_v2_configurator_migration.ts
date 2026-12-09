@@ -239,9 +239,10 @@ Further detailed information can be found on the corresponding [proposal pull re
 
 ### Audit
 
-The Service Patch V2 update has been audited by Certora and full reports can be found here:
+The Service Patch V2 update and the Bytecode Repository Update have been audited by Certora and full reports can be found here:
 
-- [Certora Comet Service Patch V2 Audit](<>)
+- [Certora Comet Service Patch V2 Audit](https://certora.cdn.prismic.io/certora/tdgONoeH6hjany_f_Certora-CompoundSP2Updates-FinalReport.pdf)
+- [Certora Bytecode Repository Update Audit](https://certora.cdn.prismic.io/certora/UmlJY_o6uqaFL_KM_Certora-CompoundBytecodeRepo-PR%2312-FinalReport.pdf)
 
 
 ## Proposal Actions
