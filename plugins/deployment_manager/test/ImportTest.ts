@@ -115,6 +115,41 @@ describe('Import', () => {
     expect(importResult).to.eql(fiatTokenBuildFile);
   });
 
+  it('imports creation code without constructor args from Sourcify', async () => {
+    const address = '0x5D173813B4505701e79E654b36A95E6c1FAD4448';
+    const { bin, constructorArgs } =
+      fiatTokenBuildFile.contracts['contracts/FiatTokenProxy.sol:FiatTokenProxy'];
+
+    nock('https://explorer.roninchain.com')
+      .get('/api')
+      .query({ module: 'contract', action: 'getsourcecode', address })
+      .reply(200, { status: '1', message: 'OK', result: [{ ABI: 'Contract source code not verified' }] });
+
+    // Blockscout has the code from the creation transaction, which ends with constructor args
+    nock('https://explorer.roninchain.com')
+      .get(`/api/v2/smart-contracts/${address}`)
+      .reply(200, { creation_bytecode: `0x${bin}${constructorArgs}` });
+
+    nock('https://sourcify.dev')
+      .get(`/server/v2/contract/2020/${address}`)
+      .query({ fields: 'abi,compilation,metadata,sources' })
+      .reply(200, {
+        abi: JSON.parse(apiTestResult.result[0].ABI),
+        compilation: { name: 'FiatTokenProxy', compilerVersion: '0.6.12+commit.27d51765' },
+        metadata: { language: 'Solidity', settings: {} },
+        sources: { 'contracts/FiatTokenProxy.sol': { content: '' } },
+      });
+
+    nock('https://sourcify.dev')
+      .get(`/server/v2/contract/2020/${address}`)
+      .query({ fields: 'creationBytecode' })
+      .reply(200, { creationBytecode: { recompiledBytecode: `0x${bin}` } });
+
+    const { contracts } = await importContract('ronin', address, 0);
+    expect(contracts['contracts/FiatTokenProxy.sol:FiatTokenProxy'].bin).to.equal(bin);
+    nock.cleanAll(); // the Blockscout code must stay unused
+  });
+
   it('loads from cache', async () => {
     let cache = new Cache('test-network', 'test-deployment');
     await storeBuildFile(cache, 'mainnet', '0x0000000000000000000000000000000000000001', fiatTokenBuildFile);

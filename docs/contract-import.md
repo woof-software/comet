@@ -57,7 +57,9 @@ Bytecode is fetched separately from source. On the Blockscout path `getContractC
 - Blockscout says `Contract source code not verified` → go straight to Sourcify.
 - Blockscout returns an otherwise incomplete record → for a network *with* a Sourcify entry, go straight to Sourcify; such records have consistently turned out to be permanent rather than transient, so retrying only burns time. For a network *without* one, retry Blockscout (3×, 2s backing off to 10s) and then fail.
 
-The response is reshaped to match the Etherscan path, including double-wrapping multi-file sources the way Etherscan's `SourceCode` field does. One known gap: Sourcify's creation-time constructor arguments aren't fetched, so on this path the creation code keeps its trailing constructor-args suffix instead of having it stripped. Stored bytecode only - ABI and source are unaffected.
+The response is reshaped to match the Etherscan path, including double-wrapping multi-file sources the way Etherscan's `SourceCode` field does.
+
+For networks in `sourcifyChainIds`, creation code also comes from Sourcify first (`recompiledBytecode`), whichever source the ABI came from. It has no constructor arguments at the end, so there is nothing to strip. If Sourcify doesn't have it, the Blockscout lookups are used.
 
 ## Retries and failures
 
