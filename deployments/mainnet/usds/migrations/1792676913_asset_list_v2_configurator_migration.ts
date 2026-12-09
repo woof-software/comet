@@ -77,70 +77,30 @@ const MARKETS = [
 ];
 
 export default migration('1792676913_asset_list_v2_configurator_migration', {
-  async prepare(deploymentManager: DeploymentManager) {
-    const ethers = deploymentManager.hre.ethers;
-    const { configurator } = await deploymentManager.getContracts();
-
-    // Contracts are already deployed, so they are only registered under their aliases
-    const register = async (alias: string, artifact: string, address: string) => {
-      const contract = await ethers.getContractAt(artifact, address);
-      await deploymentManager.putAlias(alias, contract);
-      return contract;
-    };
-
-    // Configurator
-    await register('configuratorIntermediate', 'ConfiguratorIntermediate', CONFIGURATOR_INTERMEDIATE);
-    await register('configurator:implementation', 'Configurator', CONFIGURATOR_IMPLEMENTATION);
-
-    // Factories
-    await register('assetListFactory', 'AssetListFactory', ASSET_LIST_FACTORY);
-    await register('cometFactory', 'CometFactoryWithExtendedAssetList', COMET_FACTORY);
-
-    // New CometProxyAdmin, owned by the Timelock
-    await register('cometAdmin', 'CometProxyAdmin', COMET_PROXY_ADMIN);
-
-    // Asset lists and CometExts
-    const assetLists: Record<string, string> = {};
-    const cometExts: Record<string, string> = {};
-    for (const market of MARKETS) {
-      await register(market.assetListAlias, 'AssetList', market.assetList);
-      await register(market.cometExtAlias, 'CometExt', market.cometExt);
-
-      assetLists[market.comet] = market.assetList;
-      cometExts[market.comet] = market.cometExt;
-    }
-
-    // Switch the alias to the new Configurator ABI for enact, verify and scenarios
-    await deploymentManager.putAlias(
-      'configurator',
-      await ethers.getContractAt('Configurator', configurator.address)
-    );
-
-    return {
-      configuratorIntermediate: CONFIGURATOR_INTERMEDIATE,
-      configuratorImplementation: CONFIGURATOR_IMPLEMENTATION,
-      assetListFactory: ASSET_LIST_FACTORY,
-      cometFactory: COMET_FACTORY,
-      cometAdmin: COMET_PROXY_ADMIN,
-      assetLists,
-      cometExts,
-    };
+  async prepare() {
+    return {};
   },
 
-  async enact(deploymentManager: DeploymentManager, _,
-    {
-      configuratorIntermediate: configuratorIntermediateAddress,
-      configuratorImplementation: configuratorImplementationAddress,
-      assetListFactory: assetListFactoryAddress,
-      cometFactory: cometFactoryAddress,
-      cometAdmin: cometAdminAddress,
-      assetLists,
-      cometExts,
-    }
-  ) {
+  async enact(deploymentManager: DeploymentManager) {
     const trace = deploymentManager.tracer();
     const ethers = deploymentManager.hre.ethers;
     const { governor, configurator } = await deploymentManager.getContracts();
+
+    // Contracts are already deployed, so they are only registered under their aliases for verify and scenarios
+    const register = async (alias: string, artifact: string, address: string) => {
+      await deploymentManager.putAlias(alias, await ethers.getContractAt(artifact, address));
+    };
+    await register('configuratorIntermediate', 'ConfiguratorIntermediate', CONFIGURATOR_INTERMEDIATE);
+    await register('configurator:implementation', 'Configurator', CONFIGURATOR_IMPLEMENTATION);
+    await register('assetListFactory', 'AssetListFactory', ASSET_LIST_FACTORY);
+    await register('cometFactory', 'CometFactoryWithExtendedAssetList', COMET_FACTORY);
+    await register('cometAdmin', 'CometProxyAdmin', COMET_PROXY_ADMIN);
+    for (const market of MARKETS) {
+      await register(market.assetListAlias, 'AssetList', market.assetList);
+      await register(market.cometExtAlias, 'CometExt', market.cometExt);
+    }
+    // The new Configurator ABI
+    await register('configurator', 'Configurator', configurator.address);
 
     // The cometAdmin alias already points to the new admin, so the current one is read from the proxy
     const oldCometAdmin = await ethers.getContractAt(
@@ -156,13 +116,13 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
     const configurationFields = newConfigurator.interface.getFunction('setConfiguration').inputs[1].components
       .map(({ name }) => name);
     const configurations: Record<string, Record<string, unknown>> = {};
-    for (const { comet } of MARKETS) {
+    for (const { comet, assetList, cometExt } of MARKETS) {
       const configurationV1 = await oldConfigurator.getConfiguration(comet);
       configurations[comet] = {
         ...Object.fromEntries(configurationFields.map((field) => [field, configurationV1[field]])),
-        extensionDelegate: cometExts[comet],
+        extensionDelegate: cometExt,
         maxSupportedUtilization: MAX_SUPPORTED_UTILIZATION,
-        assetList: assetLists[comet],
+        assetList,
       };
     }
 
@@ -171,7 +131,7 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorIntermediateAddress],
+        args: [configurator.address, CONFIGURATOR_INTERMEDIATE],
       },
       // 2. Move the asset configs of every Comet on this Configurator to the new storage
       {
@@ -183,25 +143,25 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorImplementationAddress],
+        args: [configurator.address, CONFIGURATOR_IMPLEMENTATION],
       },
       // 4. Move the Configurator to the new CometProxyAdmin
       {
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [configurator.address, cometAdminAddress],
+        args: [configurator.address, COMET_PROXY_ADMIN],
       },
       // 5-10. Move every Comet to the new CometProxyAdmin
       ...MARKETS.map(({ comet }) => ({
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [comet, cometAdminAddress],
+        args: [comet, COMET_PROXY_ADMIN],
       })),
       // 11-16. Set the asset list factory of every Comet
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setAssetListFactory(address,address)',
-        args: [comet, assetListFactoryAddress],
+        args: [comet, ASSET_LIST_FACTORY],
       })),
       // 17-22. Set the configuration of every Comet with its new asset list and CometExt
       ...MARKETS.map(({ comet }) => ({
@@ -213,7 +173,7 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setFactory(address,address)',
-        args: [comet, cometFactoryAddress],
+        args: [comet, COMET_FACTORY],
       })),
     ];
 
