@@ -15,7 +15,7 @@ import {
   SimpleTimelock,
   TransparentUpgradeableProxy__factory,
 } from './../../build/types';
-import { makeProtocol, getConfigurationForConfigurator } from './../helpers';
+import { makeProtocol } from './../helpers';
 import { ethers } from 'hardhat';
 
 describe('MarketUpdateDeployment', function() {
@@ -351,30 +351,14 @@ describe('MarketUpdateDeployment', function() {
     originalSigner: SignerWithAddress;
   }) {
     const { governorTimelockSigner } = input;
-    const opts: any = {};
 
     const {
+      config,
       governor,
-      pauseGuardian,
-      extensionDelegateAssetList: extensionDelegate,
-      base,
       cometWithExtendedAssetList: comet,
-      tokens,
-      priceFeeds,
     } = await makeProtocol({
       governor: governorTimelockSigner,
     });
-
-    const configuration = await getConfigurationForConfigurator(
-      opts,
-      comet,
-      governor,
-      pauseGuardian,
-      extensionDelegate,
-      tokens,
-      base,
-      priceFeeds
-    );
 
     // Deploy ProxyAdmin
     const ProxyAdmin = (await ethers.getContractFactory('CometProxyAdminOld')) as CometProxyAdminOld__factory;
@@ -384,8 +368,6 @@ describe('MarketUpdateDeployment', function() {
     const CometProxy = (await ethers.getContractFactory('TransparentUpgradeableProxy')) as TransparentUpgradeableProxy__factory;
     const cometBehindProxy = await CometProxy.connect(governorTimelockSigner).deploy(comet.address, proxyAdmin.address, (await comet.populateTransaction.initializeStorage()).data);
     await cometBehindProxy.deployed();
-
-    // Derive the rest of the Configurator configuration values
 
     // Deploy CometFactory
     const CometFactoryFactory = (await ethers.getContractFactory('CometFactoryWithExtendedAssetList')) as CometFactoryWithExtendedAssetList__factory;
@@ -405,7 +387,7 @@ describe('MarketUpdateDeployment', function() {
 
     // Set the initial factory and configuration for Comet in Configurator
     const configuratorBehindProxy = configurator.attach(configuratorProxyContract.address);
-    await configuratorBehindProxy.connect(governorTimelockSigner).setConfiguration(cometBehindProxy.address, configuration);
+    await configuratorBehindProxy.connect(governorTimelockSigner).setConfiguration(cometBehindProxy.address, config);
     await configuratorBehindProxy.connect(governorTimelockSigner).setFactory(cometBehindProxy.address, cometFactory.address);
 
     return {
