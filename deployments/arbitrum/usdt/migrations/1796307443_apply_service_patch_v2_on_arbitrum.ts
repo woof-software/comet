@@ -27,97 +27,49 @@ const WETH_COMET = '0x6f7D514bbD4aFf3BcD1140B7344b32f063dEe486';
 const ARB = '0x912CE59144191C1204E64559FE8253a0e49E6548';
 const USDCE_ARB_BORROW_COLLATERAL_FACTOR = utils.parseUnits('0.55', 18);
 
+// Deployed on Arbitrum ahead of the proposal, from the Bytecode Repository where available
+const CONFIGURATOR_INTERMEDIATE = '0x9f4001c75295049Dc5D566acfB27054D1fa1af35';
+const CONFIGURATOR_IMPLEMENTATION = '0x2529f183b387A8D127961f9e48d2D6336Eb1C043';
+const ASSET_LIST_FACTORY = '0x1D073c96b43fa429f9CA37996A04F4a46b23526b';
+const COMET_FACTORY = '0xB534bd08A60173F7783037ed79bEA90121197128';
+const COMET_PROXY_ADMIN = '0x1b23428AF3E726d941a5a8b7b9D4336C761517CF';
+
 // The USDC market lives in this deployment, so it keeps the default aliases
 const MARKETS = [
   {
     comet: USDC_COMET,
+    assetList: '0xd0f513BB3067C76affcAeb65f48365AA3e3bE615',
+    cometExt: '0x1e64ECB8CBF3Fc642aE76ca1D5c5F6Ddd6eF9497',
     assetListAlias: 'assetList',
     cometExtAlias: 'comet:implementation:implementation',
   },
   {
     comet: USDCE_COMET,
+    assetList: '0x28fd9FA6C8E6e1bBcB09B2845D464F4772b45e09',
+    cometExt: '0xFCE0E10173c64C08ccFe5a52197081c60Eaf63aE',
     assetListAlias: 'usdceAssetList',
     cometExtAlias: 'usdceCometExt',
   },
   {
     comet: USDT_COMET,
+    assetList: '0x40fCEe8Cdda01522846D197df9d9C1199B1CB1D3',
+    cometExt: '0xa95891B44cE208F80d5d9d4DC435f8f956aFb799',
     assetListAlias: 'usdtAssetList',
     cometExtAlias: 'usdtCometExt',
   },
   {
     comet: WETH_COMET,
+    assetList: '0x3A36cddCE90BF28d40180F23729b01AB69C67d00',
+    cometExt: '0x3eB48218bD3C0b6C89592d79f6F63dD243D4ca9B',
     assetListAlias: 'wethAssetList',
     cometExtAlias: 'wethCometExt',
   },
 ];
 
-// Bytecode Repository on Arbitrum. Bytecodes are bridged from Mainnet in prepare
+// The factories deploy from the Arbitrum L2DeployManager of the Bytecode Repository
 const L2_DEPLOY_MANAGER = '0x373D6c8b977DFD1346b7e30C4A727F3B65a35bAE';
-
-// Sends the hash of an audited bytecode to Arbitrum through CCIP. The deployer must be a repository developer on Mainnet
-const L1_DEPLOY_MANAGER = '0x1edf6791ba3a3b2caf0f0DB456d168DFe1ed762e';
-const VERSION_CONTROLLER = '0x40F1bbcbbD9351E477a68225D544476DADAE4733';
-const ARBITRUM_CHAIN_ID = 42161;
-// The L2DeployManager only records the hash, which takes ~30k gas
-const CCIP_GAS_LIMIT = 100_000;
-// GenericExtraArgsV2 tag of the CCIP client library
-const CCIP_GENERIC_EXTRA_ARGS_V2_TAG = '0x181dcf10';
-// L2DeployManager message types
-const SEND_BYTECODE = 0;
-const BECOME_DEVELOPER = 1;
-
-// Deployed separately from the Bytecode Repository (AssetListFactoryV2 1.0.0 and CometFactoryV2 1.0.3)
-const ASSET_LIST_FACTORY = '0x1D073c96b43fa429f9CA37996A04F4a46b23526b';
-const COMET_FACTORY = '0xB534bd08A60173F7783037ed79bEA90121197128';
-
-type BytecodeVersion = {
-  contractType: string;
-  version: { version: { major: number, minor: number, patch: number }, alternative: string };
-};
-
-function bytecodeVersion(contractType: string, major: number, minor: number, patch: number): BytecodeVersion {
-  return {
-    contractType: utils.formatBytes32String(contractType),
-    version: { version: { major, minor, patch }, alternative: '' },
-  };
-}
-
-// The same versions as on Mainnet
-const CONFIGURATOR_VERSION = bytecodeVersion('Configurator', 1, 0, 0);
-const COMET_PROXY_ADMIN_VERSION = bytecodeVersion('CometProxyAdmin', 1, 0, 0);
-const ASSET_LIST_VERSION = bytecodeVersion('AssetList', 2, 0, 0);
-const COMET_EXT_VERSION = bytecodeVersion('CometExtWithAssetList', 1, 2, 2);
-// Deployed by the Comet factory on upgrade
-const COMET_VERSION = bytecodeVersion('CometWithAssetList', 1, 2, 2);
-
-const BYTECODE_VERSION_TYPE = 'tuple(bytes32 contractType, tuple(tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative) version)';
-const VERSION_WITH_ALTERNATIVE_TYPE = 'tuple(tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative)';
-
-const L2_DEPLOY_MANAGER_ABI = [
-  `function deploy(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes32 salt, bytes constructorParams) payable returns (address)`,
-  `function computeAddress(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes32 salt, bytes constructorParams, address deployer) view returns (address)`,
-  `function uploadBytecode(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes initCode)`,
-  `function versionExists(${BYTECODE_VERSION_TYPE} version) view returns (bool)`,
-  'function bytecodeRequested(bytes32 bytecodeHash) view returns (bytes32)',
-  'function isDeveloper(address account) view returns (bool)',
-];
-
-const L1_DEPLOY_MANAGER_ABI = [
-  `function sendBytecodeToOtherChain(${BYTECODE_VERSION_TYPE} bytecodeVersion, uint256 chainId, uint256 gasLimit) payable`,
-  'function becomeDeveloperOnOtherChain(uint256 chainId, uint256 gasLimit) payable',
-  'function isVersionSentToChain(uint256 chainId, bytes32 bytecodeHash) view returns (bool)',
-  'function chainConfigs(uint256 chainId) view returns (address l2DeployManager, uint64 destinationChainSelector)',
-  'function routerClient() view returns (address)',
-];
-
-const VERSION_CONTROLLER_ABI = [
-  `function computeBytecodeHash(bytes32 contractType, ${VERSION_WITH_ALTERNATIVE_TYPE} version) view returns (bytes32)`,
-  `function getVerifiedBytecode(${BYTECODE_VERSION_TYPE} version) view returns (bytes)`,
-];
-
-const CCIP_ROUTER_ABI = [
-  'function getFee(uint64 destinationChainSelector, tuple(bytes receiver, bytes data, tuple(address token, uint256 amount)[] tokenAmounts, address feeToken, bytes extraArgs) message) view returns (uint256)',
-];
+const ASSET_LIST_VERSION = { version: { major: 2, minor: 0, patch: 0 }, alternative: '' };
+const COMET_VERSION = { version: { major: 1, minor: 2, patch: 2 }, alternative: '' };
 
 // The factories come from the Bytecode Repository, so they have no artifact here
 const REPOSITORY_FACTORY_ABI = [
@@ -143,249 +95,39 @@ function encodeL2Proposal(actions: L2Action[]): string {
   );
 }
 
-// CCIP delivery takes ~20 minutes
-const CCIP_POLL_INTERVAL = 30_000;
-const CCIP_TIMEOUT = 60 * 60_000;
-
-async function waitForCcip(description: string, delivered: () => Promise<boolean>) {
-  const deadline = Date.now() + CCIP_TIMEOUT;
-  while (!(await delivered())) {
-    if (Date.now() > deadline) throw new Error(`${description} is not delivered to Arbitrum after ${CCIP_TIMEOUT / 60_000} minutes`);
-    await new Promise((resolve) => setTimeout(resolve, CCIP_POLL_INTERVAL));
-  }
-}
-
-// The fee is paid from the L1DeployManager balance, which the sent value tops up
-async function getCcipFee(l1DeployManager: Contract, data: string): Promise<BigNumber> {
-  const { l2DeployManager, destinationChainSelector } = await l1DeployManager.chainConfigs(ARBITRUM_CHAIN_ID);
-  const ccipRouter = new Contract(await l1DeployManager.routerClient(), CCIP_ROUTER_ABI, l1DeployManager.provider);
-  return ccipRouter.getFee(destinationChainSelector, {
-    receiver: utils.defaultAbiCoder.encode(['address'], [l2DeployManager]),
-    data,
-    tokenAmounts: [],
-    feeToken: constants.AddressZero,
-    extraArgs: utils.hexConcat([
-      CCIP_GENERIC_EXTRA_ARGS_V2_TAG,
-      utils.defaultAbiCoder.encode(['uint256', 'bool'], [CCIP_GAS_LIMIT, true]),
-    ]),
-  });
-}
-
-// L1 sends the hash of each bytecode through CCIP, then anyone uploads the matching init code on Arbitrum.
-// The deployer also gets developer access on Arbitrum, which deploying through the L2DeployManager needs
-async function bridgeBytecodes(
-  deploymentManager: DeploymentManager,
-  govDeploymentManager: DeploymentManager,
-  l2DeployManager: Contract,
-  versions: BytecodeVersion[]
-) {
-  const trace = deploymentManager.tracer();
-  const govSigner = await govDeploymentManager.getSigner();
-  const l1DeployManager = new Contract(L1_DEPLOY_MANAGER, L1_DEPLOY_MANAGER_ABI, govSigner);
-  const versionController = new Contract(VERSION_CONTROLLER, VERSION_CONTROLLER_ABI, govSigner);
-
-  const pending: { label: string, version: BytecodeVersion, bytecodeHash: string, initCode: string }[] = [];
-  for (const version of versions) {
-    if (await l2DeployManager.versionExists(version)) continue;
-    const label = `${utils.parseBytes32String(version.contractType)} ${Object.values(version.version.version).join('.')}`;
-    const bytecodeHash = await versionController.computeBytecodeHash(version.contractType, version.version);
-    const initCode = await versionController.getVerifiedBytecode(version);
-    pending.push({ label, version, bytecodeHash, initCode });
-
-    if (await l1DeployManager.isVersionSentToChain(ARBITRUM_CHAIN_ID, bytecodeHash)) continue;
-    const fee = await getCcipFee(l1DeployManager, utils.defaultAbiCoder.encode(
-      ['uint8', 'bytes32', 'bytes32'],
-      [SEND_BYTECODE, bytecodeHash, utils.keccak256(initCode)]
-    ));
-    await govDeploymentManager.retry(async () =>
-      (await l1DeployManager.sendBytecodeToOtherChain(version, ARBITRUM_CHAIN_ID, CCIP_GAS_LIMIT, { value: fee })).wait()
-    );
-    trace(`Sent ${label} to Arbitrum`);
-  }
-
-  const deployer = await deploymentManager.getSigner();
-  if (!(await l2DeployManager.isDeveloper(deployer.address))) {
-    const fee = await getCcipFee(l1DeployManager, utils.defaultAbiCoder.encode(['uint8', 'address'], [BECOME_DEVELOPER, deployer.address]));
-    await govDeploymentManager.retry(async () =>
-      (await l1DeployManager.becomeDeveloperOnOtherChain(ARBITRUM_CHAIN_ID, CCIP_GAS_LIMIT, { value: fee })).wait()
-    );
-    trace(`Requested developer access on Arbitrum for ${deployer.address}`);
-  }
-
-  for (const { label, version, bytecodeHash, initCode } of pending) {
-    await waitForCcip(label, async () =>
-      (await l2DeployManager.bytecodeRequested(bytecodeHash)) !== constants.HashZero || l2DeployManager.versionExists(version)
-    );
-    if (await l2DeployManager.versionExists(version)) continue;
-    await deploymentManager.retry(async () => (await l2DeployManager.uploadBytecode(version, initCode)).wait());
-    trace(`Uploaded ${label} to Arbitrum`);
-  }
-  await waitForCcip('Developer access', () => l2DeployManager.isDeveloper(deployer.address));
-}
-
-// CREATE2 through the L2DeployManager: the address only depends on the deployer, salt and arguments, so an existing deployment is reused
-async function deployFromRepository(
-  deploymentManager: DeploymentManager,
-  l2DeployManager: Contract,
-  alias: string,
-  artifact: string,
-  version: BytecodeVersion,
-  constructorParams: string
-): Promise<Contract> {
-  const ethers = deploymentManager.hre.ethers;
-  const deployer = await deploymentManager.getSigner();
-  const salt = utils.id(alias);
-  const address = await l2DeployManager.computeAddress(version, salt, constructorParams, deployer.address);
-  if ((await ethers.provider.getCode(address)) === '0x') {
-    await deploymentManager.retry(async () =>
-      (await l2DeployManager.connect(deployer).deploy(version, salt, constructorParams)).wait()
-    );
-  }
-  const contract = await ethers.getContractAt(artifact, address);
-  await deploymentManager.putAlias(alias, contract);
-  return contract;
-}
-
 export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
-  async prepare(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
-    const ethers = deploymentManager.hre.ethers;
-    const {
-      configurator,
-      timelock
-    } = await deploymentManager.getContracts();
-    const l2DeployManager = new Contract(L2_DEPLOY_MANAGER, L2_DEPLOY_MANAGER_ABI, await deploymentManager.getSigner());
-    const encodeDeploy = async (artifact: string, args: unknown[]) =>
-      (await ethers.getContractFactory(artifact)).interface.encodeDeploy(args);
-
-    // The factories are deployed separately, the Comet bytecode is deployed by the Comet factory on upgrade
-    await bridgeBytecodes(deploymentManager, govDeploymentManager, l2DeployManager, [
-      CONFIGURATOR_VERSION,
-      COMET_PROXY_ADMIN_VERSION,
-      ASSET_LIST_VERSION,
-      COMET_EXT_VERSION,
-      COMET_VERSION,
-    ]);
-
-    // Not in the Bytecode Repository, only used during the migration. Forced, so the alias always points to a fresh contract
-    const configuratorIntermediate = await deploymentManager.deploy(
-      'configuratorIntermediate',
-      'migration/ConfiguratorIntermediate.sol',
-      [],
-      true
-    );
-
-    // Configurator
-    const configuratorImplementation = await deployFromRepository(
-      deploymentManager,
-      l2DeployManager,
-      'configurator:implementation',
-      'Configurator',
-      CONFIGURATOR_VERSION,
-      '0x'
-    );
-
-    // Factories are already deployed, so they are only registered under their aliases for verify and scenarios
-    const assetListFactory = await ethers.getContractAt('AssetListFactory', ASSET_LIST_FACTORY);
-    await deploymentManager.putAlias('assetListFactory', assetListFactory);
-    const cometFactory = await ethers.getContractAt('CometFactoryWithExtendedAssetList', COMET_FACTORY);
-    await deploymentManager.putAlias('cometFactory', cometFactory);
-
-    // New CometProxyAdmin, owned by the local Timelock
-    const cometAdmin = await deployFromRepository(
-      deploymentManager,
-      l2DeployManager,
-      'cometAdmin',
-      'CometProxyAdmin',
-      COMET_PROXY_ADMIN_VERSION,
-      await encodeDeploy('CometProxyAdmin', [timelock.address])
-    );
-
-    // Asset lists are built from the current configs: immutable part in the implementation, storage part in initialize
-    const oldConfigurator = (await ethers.getContractAt('ConfiguratorV1', configurator.address)) as ConfiguratorV1;
-    const assetLists: Record<string, string> = {};
-    const cometExts: Record<string, string> = {};
-    for (const market of MARKETS) {
-      const { assetConfigs } = await oldConfigurator.getConfiguration(market.comet);
-      const comet = await ethers.getContractAt('CometInterface', market.comet);
-
-      const assetListImplementation = await deployFromRepository(
-        deploymentManager,
-        l2DeployManager,
-        `${market.assetListAlias}:implementation`,
-        'AssetList',
-        ASSET_LIST_VERSION,
-        await encodeDeploy('AssetList', [assetConfigs.map(({ asset, priceFeed }) => ({ asset, priceFeed })), configurator.address])
-      );
-      // Not in the Bytecode Repository
-      const assetList = await deploymentManager.deploy(
-        market.assetListAlias,
-        'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
-        [
-          assetListImplementation.address,
-          cometAdmin.address,
-          assetListImplementation.interface.encodeFunctionData('initialize', [
-            assetConfigs.map(({ borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }) => (
-              { borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }
-            )),
-          ]),
-        ],
-        true
-      );
-      const cometExt = await deployFromRepository(
-        deploymentManager,
-        l2DeployManager,
-        market.cometExtAlias,
-        'CometExt',
-        COMET_EXT_VERSION,
-        await encodeDeploy('CometExt', [{
-          name32: utils.formatBytes32String(await comet.name()),
-          symbol32: utils.formatBytes32String(await comet.symbol()),
-        }])
-      );
-
-      assetLists[market.comet] = assetList.address;
-      cometExts[market.comet] = cometExt.address;
-    }
-
-    // Switch the alias to the new Configurator ABI for enact, verify and scenarios
-    await deploymentManager.putAlias(
-      'configurator',
-      await ethers.getContractAt('Configurator', configurator.address)
-    );
-
-    return {
-      configuratorIntermediate: configuratorIntermediate.address,
-      configuratorImplementation: configuratorImplementation.address,
-      assetListFactory: assetListFactory.address,
-      cometFactory: cometFactory.address,
-      cometAdmin: cometAdmin.address,
-      assetLists,
-      cometExts,
-    };
+  async prepare() {
+    return {};
   },
 
-  async enact(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager,
-    {
-      configuratorIntermediate: configuratorIntermediateAddress,
-      configuratorImplementation: configuratorImplementationAddress,
-      assetListFactory: assetListFactoryAddress,
-      cometFactory: cometFactoryAddress,
-      cometAdmin: cometAdminAddress,
-      assetLists,
-      cometExts,
-    }
-  ) {
+  async enact(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
     const trace = deploymentManager.tracer();
     const ethers = deploymentManager.hre.ethers;
     const { bridgeReceiver, configurator, timelock: l2Timelock } = await deploymentManager.getContracts();
     const { governor, timelock, arbitrumInbox } = await govDeploymentManager.getContracts();
+
+    // Contracts are already deployed, so they are only registered under their aliases for verify and scenarios
+    const register = async (alias: string, artifact: string, address: string) => {
+      await deploymentManager.putAlias(alias, await ethers.getContractAt(artifact, address));
+    };
+    await register('configuratorIntermediate', 'ConfiguratorIntermediate', CONFIGURATOR_INTERMEDIATE);
+    await register('configurator:implementation', 'Configurator', CONFIGURATOR_IMPLEMENTATION);
+    await register('assetListFactory', 'AssetListFactory', ASSET_LIST_FACTORY);
+    await register('cometFactory', 'CometFactoryWithExtendedAssetList', COMET_FACTORY);
+    await register('cometAdmin', 'CometProxyAdmin', COMET_PROXY_ADMIN);
+    for (const market of MARKETS) {
+      await register(market.assetListAlias, 'AssetList', market.assetList);
+      await register(market.cometExtAlias, 'CometExt', market.cometExt);
+    }
+    // The new Configurator ABI
+    await register('configurator', 'Configurator', configurator.address);
 
     // The cometAdmin alias already points to the new admin, so the current one is read from the proxy
     const oldCometAdmin = await ethers.getContractAt(
       'CometProxyAdmin',
       utils.getAddress(utils.hexDataSlice(await ethers.provider.getStorageAt(configurator.address, ADMIN_SLOT), 12))
     );
-    const newCometAdmin = await ethers.getContractAt('CometProxyAdmin', cometAdminAddress);
+    const newCometAdmin = await ethers.getContractAt('CometProxyAdmin', COMET_PROXY_ADMIN);
     const configuratorIntermediate = await ethers.getContractAt('ConfiguratorIntermediate', configurator.address);
     const newConfigurator = await ethers.getContractAt('Configurator', configurator.address);
     const oldConfigurator = (await ethers.getContractAt('ConfiguratorV1', configurator.address)) as ConfiguratorV1;
@@ -395,13 +137,13 @@ export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
     const configurationFields = newConfigurator.interface.getFunction('setConfiguration').inputs[1].components
       .map(({ name }) => name);
     const configurations: Record<string, Record<string, unknown>> = {};
-    for (const { comet } of MARKETS) {
+    for (const { comet, assetList, cometExt } of MARKETS) {
       const configurationV1 = await oldConfigurator.getConfiguration(comet);
       configurations[comet] = {
         ...Object.fromEntries(configurationFields.map((field) => [field, configurationV1[field as keyof typeof configurationV1]])),
-        extensionDelegate: cometExts[comet],
+        extensionDelegate: cometExt,
         maxSupportedUtilization: MAX_SUPPORTED_UTILIZATION,
-        assetList: assetLists[comet],
+        assetList,
       };
     }
 
@@ -410,7 +152,7 @@ export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorIntermediateAddress],
+        args: [configurator.address, CONFIGURATOR_INTERMEDIATE],
       },
       {
         contract: configuratorIntermediate,
@@ -420,22 +162,22 @@ export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorImplementationAddress],
+        args: [configurator.address, CONFIGURATOR_IMPLEMENTATION],
       },
       {
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [configurator.address, cometAdminAddress],
+        args: [configurator.address, COMET_PROXY_ADMIN],
       },
       ...MARKETS.map(({ comet }) => ({
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [comet, cometAdminAddress],
+        args: [comet, COMET_PROXY_ADMIN],
       })),
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setAssetListFactory(address,address)',
-        args: [comet, assetListFactoryAddress],
+        args: [comet, ASSET_LIST_FACTORY],
       })),
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
@@ -450,7 +192,7 @@ export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setFactory(address,address)',
-        args: [comet, cometFactoryAddress],
+        args: [comet, COMET_FACTORY],
       })),
     ];
 
@@ -536,7 +278,7 @@ The new Configurator implementation, CometProxyAdmin, factories, asset list impl
 
 This proposal takes the governance steps recommended and necessary to update Compound III markets. Simulations have confirmed the market's readiness, as much as possible, using the [Comet scenario suite](https://github.com/compound-finance/comet/tree/main/scenario).
 
-Further detailed information can be found on the corresponding [proposal pull request](<>) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
+Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/44) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
 
 ### Audit
 
@@ -639,8 +381,8 @@ The third action sends a message to Arbitrum to deploy and upgrade cUSDTv3 and c
       const { version, alternative } = await factory.version();
       expect(await factory.bytecodeProvider()).to.equal(L2_DEPLOY_MANAGER);
       expect(await factory.timelock()).to.equal(timelock.address);
-      expect([version.major, version.minor, version.patch].map(Number)).to.deep.equal(Object.values(deployedVersion.version.version));
-      expect(alternative).to.equal(deployedVersion.version.alternative);
+      expect([version.major, version.minor, version.patch].map(Number)).to.deep.equal(Object.values(deployedVersion.version));
+      expect(alternative).to.equal(deployedVersion.alternative);
     }
 
     for (const market of MARKETS) {
