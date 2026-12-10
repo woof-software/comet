@@ -1893,36 +1893,47 @@ scenario(
   }
 );
 
+// ERC-20 requires a zero-value transfer to succeed, so it only emits Transfer and leaves every balance as it was
 scenario(
-  'Comet#transfer > reverts on zero amount',
+  'Comet#transfer > zero amount emits Transfer and moves no balance',
   {
     filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
   },
   async ({ comet, actors }) => {
     const { albert, betty } = actors;
+    const albertPrincipalBefore = (await comet.userBasic(albert.address)).principal;
+    const bettyPrincipalBefore = (await comet.userBasic(betty.address)).principal;
 
     await expect(
       comet.connect(albert.signer).transfer(betty.address, 0)
-    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+    ).to.emit(comet, 'Transfer').withArgs(albert.address, betty.address, 0);
+
+    expect((await comet.userBasic(albert.address)).principal).to.equal(albertPrincipalBefore);
+    expect((await comet.userBasic(betty.address)).principal).to.equal(bettyPrincipalBefore);
   }
 );
 
 scenario(
-  'Comet#transferFrom > reverts on zero amount',
+  'Comet#transferFrom > zero amount emits Transfer and moves no balance',
   {
     filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
   },
   async ({ comet, actors }) => {
     const { albert, betty } = actors;
+    const albertPrincipalBefore = (await comet.userBasic(albert.address)).principal;
+    const bettyPrincipalBefore = (await comet.userBasic(betty.address)).principal;
 
     await expect(
       comet.connect(albert.signer).transferFrom(albert.address, betty.address, 0)
-    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+    ).to.emit(comet, 'Transfer').withArgs(albert.address, betty.address, 0);
+
+    expect((await comet.userBasic(albert.address)).principal).to.equal(albertPrincipalBefore);
+    expect((await comet.userBasic(betty.address)).principal).to.equal(bettyPrincipalBefore);
   }
 );
 
 scenario(
-  'Comet#transfer > reverts on max amount without balance',
+  'Comet#transfer > max amount without balance emits Transfer of zero',
   {
     filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
   },
@@ -1933,7 +1944,7 @@ scenario(
 
     await expect(
       comet.connect(albert.signer).transfer(betty.address, UINT256_MAX)
-    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+    ).to.emit(comet, 'Transfer').withArgs(albert.address, betty.address, 0);
   }
 );
 
