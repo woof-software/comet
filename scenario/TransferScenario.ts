@@ -566,7 +566,10 @@ scenario(
     const baseScale = (await comet.baseScale()).toBigInt();
     const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
     const basePrice = (await comet.getPrice(await comet.baseTokenPriceFeed())).toBigInt();
-    const borrowAmount = 2n * (await comet.baseBorrowMin()).toBigInt();
+    // A debt of a few wei is worth nothing after rounding and never becomes undercollateralized
+    const doubleBorrowMin = 2n * (await comet.baseBorrowMin()).toBigInt();
+    const minBorrowAmount = baseScale / 10000n;
+    const borrowAmount = doubleBorrowMin > minBorrowAmount ? doubleBorrowMin : minBorrowAmount;
 
     // Allow betty to transfer collateral on behalf of albert
     await albert.allow(betty, true);
