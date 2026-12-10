@@ -51,6 +51,81 @@ const MARKETS = [
   },
 ];
 
+// Bytecode Repository on Arbitrum. Bytecodes are bridged from Mainnet in prepare
+const L2_DEPLOY_MANAGER = '0x373D6c8b977DFD1346b7e30C4A727F3B65a35bAE';
+
+// Sends the hash of an audited bytecode to Arbitrum through CCIP. The deployer must be a repository developer on Mainnet
+const L1_DEPLOY_MANAGER = '0x1edf6791ba3a3b2caf0f0DB456d168DFe1ed762e';
+const VERSION_CONTROLLER = '0x40F1bbcbbD9351E477a68225D544476DADAE4733';
+const ARBITRUM_CHAIN_ID = 42161;
+// The L2DeployManager only records the hash, which takes ~30k gas
+const CCIP_GAS_LIMIT = 100_000;
+// GenericExtraArgsV2 tag of the CCIP client library
+const CCIP_GENERIC_EXTRA_ARGS_V2_TAG = '0x181dcf10';
+// L2DeployManager message types
+const SEND_BYTECODE = 0;
+const BECOME_DEVELOPER = 1;
+
+// Deployed separately from the Bytecode Repository (AssetListFactoryV2 1.0.0 and CometFactoryV2 1.0.3)
+const ASSET_LIST_FACTORY = '0x1D073c96b43fa429f9CA37996A04F4a46b23526b';
+const COMET_FACTORY = '0xB534bd08A60173F7783037ed79bEA90121197128';
+
+type BytecodeVersion = {
+  contractType: string;
+  version: { version: { major: number, minor: number, patch: number }, alternative: string };
+};
+
+function bytecodeVersion(contractType: string, major: number, minor: number, patch: number): BytecodeVersion {
+  return {
+    contractType: utils.formatBytes32String(contractType),
+    version: { version: { major, minor, patch }, alternative: '' },
+  };
+}
+
+// The same versions as on Mainnet
+const CONFIGURATOR_VERSION = bytecodeVersion('Configurator', 1, 0, 0);
+const COMET_PROXY_ADMIN_VERSION = bytecodeVersion('CometProxyAdmin', 1, 0, 0);
+const ASSET_LIST_VERSION = bytecodeVersion('AssetList', 2, 0, 0);
+const COMET_EXT_VERSION = bytecodeVersion('CometExtWithAssetList', 1, 2, 2);
+// Deployed by the Comet factory on upgrade
+const COMET_VERSION = bytecodeVersion('CometWithAssetList', 1, 2, 2);
+
+const BYTECODE_VERSION_TYPE = 'tuple(bytes32 contractType, tuple(tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative) version)';
+const VERSION_WITH_ALTERNATIVE_TYPE = 'tuple(tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative)';
+
+const L2_DEPLOY_MANAGER_ABI = [
+  `function deploy(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes32 salt, bytes constructorParams) payable returns (address)`,
+  `function computeAddress(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes32 salt, bytes constructorParams, address deployer) view returns (address)`,
+  `function uploadBytecode(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes initCode)`,
+  `function versionExists(${BYTECODE_VERSION_TYPE} version) view returns (bool)`,
+  'function bytecodeRequested(bytes32 bytecodeHash) view returns (bytes32)',
+  'function isDeveloper(address account) view returns (bool)',
+];
+
+const L1_DEPLOY_MANAGER_ABI = [
+  `function sendBytecodeToOtherChain(${BYTECODE_VERSION_TYPE} bytecodeVersion, uint256 chainId, uint256 gasLimit) payable`,
+  'function becomeDeveloperOnOtherChain(uint256 chainId, uint256 gasLimit) payable',
+  'function isVersionSentToChain(uint256 chainId, bytes32 bytecodeHash) view returns (bool)',
+  'function chainConfigs(uint256 chainId) view returns (address l2DeployManager, uint64 destinationChainSelector)',
+  'function routerClient() view returns (address)',
+];
+
+const VERSION_CONTROLLER_ABI = [
+  `function computeBytecodeHash(bytes32 contractType, ${VERSION_WITH_ALTERNATIVE_TYPE} version) view returns (bytes32)`,
+  `function getVerifiedBytecode(${BYTECODE_VERSION_TYPE} version) view returns (bytes)`,
+];
+
+const CCIP_ROUTER_ABI = [
+  'function getFee(uint64 destinationChainSelector, tuple(bytes receiver, bytes data, tuple(address token, uint256 amount)[] tokenAmounts, address feeToken, bytes extraArgs) message) view returns (uint256)',
+];
+
+// The factories come from the Bytecode Repository, so they have no artifact here
+const REPOSITORY_FACTORY_ABI = [
+  'function version() view returns (tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative)',
+  'function bytecodeProvider() view returns (address)',
+  'function timelock() view returns (address)',
+];
+
 const SET_CONFIGURATION_SIGNATURE = 'setConfiguration(address,(address,address,address,address,address,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint104,uint104,uint104,uint64,address))';
 
 type L2Action = { contract: Contract, signature: string, args: unknown[] };
@@ -68,50 +143,161 @@ function encodeL2Proposal(actions: L2Action[]): string {
   );
 }
 
+// CCIP delivery takes ~20 minutes
+const CCIP_POLL_INTERVAL = 30_000;
+const CCIP_TIMEOUT = 60 * 60_000;
+
+async function waitForCcip(description: string, delivered: () => Promise<boolean>) {
+  const deadline = Date.now() + CCIP_TIMEOUT;
+  while (!(await delivered())) {
+    if (Date.now() > deadline) throw new Error(`${description} is not delivered to Arbitrum after ${CCIP_TIMEOUT / 60_000} minutes`);
+    await new Promise((resolve) => setTimeout(resolve, CCIP_POLL_INTERVAL));
+  }
+}
+
+// The fee is paid from the L1DeployManager balance, which the sent value tops up
+async function getCcipFee(l1DeployManager: Contract, data: string): Promise<BigNumber> {
+  const { l2DeployManager, destinationChainSelector } = await l1DeployManager.chainConfigs(ARBITRUM_CHAIN_ID);
+  const ccipRouter = new Contract(await l1DeployManager.routerClient(), CCIP_ROUTER_ABI, l1DeployManager.provider);
+  return ccipRouter.getFee(destinationChainSelector, {
+    receiver: utils.defaultAbiCoder.encode(['address'], [l2DeployManager]),
+    data,
+    tokenAmounts: [],
+    feeToken: constants.AddressZero,
+    extraArgs: utils.hexConcat([
+      CCIP_GENERIC_EXTRA_ARGS_V2_TAG,
+      utils.defaultAbiCoder.encode(['uint256', 'bool'], [CCIP_GAS_LIMIT, true]),
+    ]),
+  });
+}
+
+// L1 sends the hash of each bytecode through CCIP, then anyone uploads the matching init code on Arbitrum.
+// The deployer also gets developer access on Arbitrum, which deploying through the L2DeployManager needs
+async function bridgeBytecodes(
+  deploymentManager: DeploymentManager,
+  govDeploymentManager: DeploymentManager,
+  l2DeployManager: Contract,
+  versions: BytecodeVersion[]
+) {
+  const trace = deploymentManager.tracer();
+  const govSigner = await govDeploymentManager.getSigner();
+  const l1DeployManager = new Contract(L1_DEPLOY_MANAGER, L1_DEPLOY_MANAGER_ABI, govSigner);
+  const versionController = new Contract(VERSION_CONTROLLER, VERSION_CONTROLLER_ABI, govSigner);
+
+  const pending: { label: string, version: BytecodeVersion, bytecodeHash: string, initCode: string }[] = [];
+  for (const version of versions) {
+    if (await l2DeployManager.versionExists(version)) continue;
+    const label = `${utils.parseBytes32String(version.contractType)} ${Object.values(version.version.version).join('.')}`;
+    const bytecodeHash = await versionController.computeBytecodeHash(version.contractType, version.version);
+    const initCode = await versionController.getVerifiedBytecode(version);
+    pending.push({ label, version, bytecodeHash, initCode });
+
+    if (await l1DeployManager.isVersionSentToChain(ARBITRUM_CHAIN_ID, bytecodeHash)) continue;
+    const fee = await getCcipFee(l1DeployManager, utils.defaultAbiCoder.encode(
+      ['uint8', 'bytes32', 'bytes32'],
+      [SEND_BYTECODE, bytecodeHash, utils.keccak256(initCode)]
+    ));
+    await govDeploymentManager.retry(async () =>
+      (await l1DeployManager.sendBytecodeToOtherChain(version, ARBITRUM_CHAIN_ID, CCIP_GAS_LIMIT, { value: fee })).wait()
+    );
+    trace(`Sent ${label} to Arbitrum`);
+  }
+
+  const deployer = await deploymentManager.getSigner();
+  if (!(await l2DeployManager.isDeveloper(deployer.address))) {
+    const fee = await getCcipFee(l1DeployManager, utils.defaultAbiCoder.encode(['uint8', 'address'], [BECOME_DEVELOPER, deployer.address]));
+    await govDeploymentManager.retry(async () =>
+      (await l1DeployManager.becomeDeveloperOnOtherChain(ARBITRUM_CHAIN_ID, CCIP_GAS_LIMIT, { value: fee })).wait()
+    );
+    trace(`Requested developer access on Arbitrum for ${deployer.address}`);
+  }
+
+  for (const { label, version, bytecodeHash, initCode } of pending) {
+    await waitForCcip(label, async () =>
+      (await l2DeployManager.bytecodeRequested(bytecodeHash)) !== constants.HashZero || l2DeployManager.versionExists(version)
+    );
+    if (await l2DeployManager.versionExists(version)) continue;
+    await deploymentManager.retry(async () => (await l2DeployManager.uploadBytecode(version, initCode)).wait());
+    trace(`Uploaded ${label} to Arbitrum`);
+  }
+  await waitForCcip('Developer access', () => l2DeployManager.isDeveloper(deployer.address));
+}
+
+// CREATE2 through the L2DeployManager: the address only depends on the deployer, salt and arguments, so an existing deployment is reused
+async function deployFromRepository(
+  deploymentManager: DeploymentManager,
+  l2DeployManager: Contract,
+  alias: string,
+  artifact: string,
+  version: BytecodeVersion,
+  constructorParams: string
+): Promise<Contract> {
+  const ethers = deploymentManager.hre.ethers;
+  const deployer = await deploymentManager.getSigner();
+  const salt = utils.id(alias);
+  const address = await l2DeployManager.computeAddress(version, salt, constructorParams, deployer.address);
+  if ((await ethers.provider.getCode(address)) === '0x') {
+    await deploymentManager.retry(async () =>
+      (await l2DeployManager.connect(deployer).deploy(version, salt, constructorParams)).wait()
+    );
+  }
+  const contract = await ethers.getContractAt(artifact, address);
+  await deploymentManager.putAlias(alias, contract);
+  return contract;
+}
+
 export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
-  async prepare(deploymentManager: DeploymentManager) {
+  async prepare(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
     const ethers = deploymentManager.hre.ethers;
     const {
       configurator,
       timelock
     } = await deploymentManager.getContracts();
+    const l2DeployManager = new Contract(L2_DEPLOY_MANAGER, L2_DEPLOY_MANAGER_ABI, await deploymentManager.getSigner());
+    const encodeDeploy = async (artifact: string, args: unknown[]) =>
+      (await ethers.getContractFactory(artifact)).interface.encodeDeploy(args);
 
-    // Forced, so aliases always point to fresh contracts
+    // The factories are deployed separately, the Comet bytecode is deployed by the Comet factory on upgrade
+    await bridgeBytecodes(deploymentManager, govDeploymentManager, l2DeployManager, [
+      CONFIGURATOR_VERSION,
+      COMET_PROXY_ADMIN_VERSION,
+      ASSET_LIST_VERSION,
+      COMET_EXT_VERSION,
+      COMET_VERSION,
+    ]);
 
-    // Configurator
+    // Not in the Bytecode Repository, only used during the migration. Forced, so the alias always points to a fresh contract
     const configuratorIntermediate = await deploymentManager.deploy(
       'configuratorIntermediate',
       'migration/ConfiguratorIntermediate.sol',
       [],
       true
     );
-    const configuratorImplementation = await deploymentManager.deploy(
+
+    // Configurator
+    const configuratorImplementation = await deployFromRepository(
+      deploymentManager,
+      l2DeployManager,
       'configurator:implementation',
-      'Configurator.sol',
-      [],
-      true
+      'Configurator',
+      CONFIGURATOR_VERSION,
+      '0x'
     );
 
-    // Factories
-    const assetListFactory = await deploymentManager.deploy(
-      'assetListFactory',
-      'test/assetList/AssetListFactory.sol',
-      [configurator.address],
-      true
-    );
-    const cometFactory = await deploymentManager.deploy(
-      'cometFactory',
-      'test/CometFactoryWithExtendedAssetList.sol',
-      [],
-      true
-    );
+    // Factories are already deployed, so they are only registered under their aliases for verify and scenarios
+    const assetListFactory = await ethers.getContractAt('AssetListFactory', ASSET_LIST_FACTORY);
+    await deploymentManager.putAlias('assetListFactory', assetListFactory);
+    const cometFactory = await ethers.getContractAt('CometFactoryWithExtendedAssetList', COMET_FACTORY);
+    await deploymentManager.putAlias('cometFactory', cometFactory);
 
     // New CometProxyAdmin, owned by the local Timelock
-    const cometAdmin = await deploymentManager.deploy(
+    const cometAdmin = await deployFromRepository(
+      deploymentManager,
+      l2DeployManager,
       'cometAdmin',
-      'CometProxyAdmin.sol',
-      [timelock.address],
-      true
+      'CometProxyAdmin',
+      COMET_PROXY_ADMIN_VERSION,
+      await encodeDeploy('CometProxyAdmin', [timelock.address])
     );
 
     // Asset lists are built from the current configs: immutable part in the implementation, storage part in initialize
@@ -122,12 +308,15 @@ export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
       const { assetConfigs } = await oldConfigurator.getConfiguration(market.comet);
       const comet = await ethers.getContractAt('CometInterface', market.comet);
 
-      const assetListImplementation = await deploymentManager.deploy(
+      const assetListImplementation = await deployFromRepository(
+        deploymentManager,
+        l2DeployManager,
         `${market.assetListAlias}:implementation`,
-        'AssetList.sol',
-        [assetConfigs.map(({ asset, priceFeed }) => ({ asset, priceFeed })), configurator.address],
-        true
+        'AssetList',
+        ASSET_LIST_VERSION,
+        await encodeDeploy('AssetList', [assetConfigs.map(({ asset, priceFeed }) => ({ asset, priceFeed })), configurator.address])
       );
+      // Not in the Bytecode Repository
       const assetList = await deploymentManager.deploy(
         market.assetListAlias,
         'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
@@ -142,14 +331,16 @@ export default migration('1796307443_apply_service_patch_v2_on_arbitrum', {
         ],
         true
       );
-      const cometExt = await deploymentManager.deploy(
+      const cometExt = await deployFromRepository(
+        deploymentManager,
+        l2DeployManager,
         market.cometExtAlias,
-        'CometExt.sol',
-        [{
+        'CometExt',
+        COMET_EXT_VERSION,
+        await encodeDeploy('CometExt', [{
           name32: utils.formatBytes32String(await comet.name()),
           symbol32: utils.formatBytes32String(await comet.symbol()),
-        }],
-        true
+        }])
       );
 
       assetLists[market.comet] = assetList.address;
@@ -341,15 +532,18 @@ The new Configurator keeps the asset configs of each market apart from the rest 
 
 The asset configs of every market are copied as they are. The proposal sends three messages to Arbitrum. The first one upgrades the Configurator, moves the Configurator and all Comets to a new CometProxyAdmin, and sets the new asset list, factories and extension delegate for each market. The second and third ones deploy the new Comet implementation for each market and upgrade it. The upgrades are split over two messages, so that each execution on Arbitrum stays under the transaction gas limit.
 
+The new Configurator implementation, CometProxyAdmin, factories, asset list implementations and extension delegates are deployed from the audited bytecodes of the Bytecode Repository through the Arbitrum L2DeployManager. The new factories also take the asset list and Comet bytecodes from it, so the new Comet implementation is deployed from the CometWithAssetList 1.2.2 bytecode.
+
 This proposal takes the governance steps recommended and necessary to update Compound III markets. Simulations have confirmed the market's readiness, as much as possible, using the [Comet scenario suite](https://github.com/compound-finance/comet/tree/main/scenario).
 
-Further detailed information can be found on the corresponding [proposal pull request](<>) and [forum discussion](<>).
+Further detailed information can be found on the corresponding [proposal pull request](<>) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
 
 ### Audit
 
-The Service Patch V2 update has been audited by Certora and full reports can be found here:
+The Service Patch V2 update and the Bytecode Repository Update have been audited by Certora and full reports can be found here:
 
-- [Certora Comet Service Patch V2 Audit](<>)
+- [Certora Comet Service Patch V2 Audit](https://certora.cdn.prismic.io/certora/tdgONoeH6hjany_f_Certora-CompoundSP2Updates-FinalReport.pdf)
+- [Certora Bytecode Repository Update Audit](https://certora.cdn.prismic.io/certora/UmlJY_o6uqaFL_KM_Certora-CompoundBytecodeRepo-PR%2312-FinalReport.pdf)
 
 
 ## Proposal Actions
@@ -435,6 +629,19 @@ The third action sends a message to Arbitrum to deploy and upgrade cUSDTv3 and c
     expect(await cometAdmin.getProxyImplementation(configurator.address)).to.equal(configuratorImplementation.address);
     expect(await newConfigurator.governor()).to.equal(await oldConfigurator.governor(preMigrationBlockTag));
     expect(await assetListFactory.configurator()).to.equal(configurator.address);
+
+    // Factories deploy from the Bytecode Repository
+    for (const [factoryAddress, deployedVersion] of [
+      [assetListFactory.address, ASSET_LIST_VERSION],
+      [cometFactory.address, COMET_VERSION],
+    ] as const) {
+      const factory = new Contract(factoryAddress, REPOSITORY_FACTORY_ABI, signer);
+      const { version, alternative } = await factory.version();
+      expect(await factory.bytecodeProvider()).to.equal(L2_DEPLOY_MANAGER);
+      expect(await factory.timelock()).to.equal(timelock.address);
+      expect([version.major, version.minor, version.patch].map(Number)).to.deep.equal(Object.values(deployedVersion.version.version));
+      expect(alternative).to.equal(deployedVersion.version.alternative);
+    }
 
     for (const market of MARKETS) {
       const assetList = await ethers.getContractAt('AssetList', contracts[market.assetListAlias].address);
