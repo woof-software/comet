@@ -184,6 +184,22 @@ export function getPoolConfig(tokenAddress: string) {
         uniswapPoolFee: 3000
       }
     },
+    [addresses.mainnet.USDC.toLowerCase()]: {
+      ...defaultPoolConfig,
+      ...{
+        exchange: Exchange.Uniswap,
+        swapViaWeth: true,
+        uniswapPoolFee: 500
+      }
+    },
+    [addresses.mainnet.USDT.toLowerCase()]: {
+      ...defaultPoolConfig,
+      ...{
+        exchange: Exchange.Uniswap,
+        swapViaWeth: true,
+        uniswapPoolFee: 500
+      }
+    },
     [addresses.mainnet.CB_ETH.toLowerCase()]: {
       ...defaultPoolConfig,
       ...{
