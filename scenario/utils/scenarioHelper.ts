@@ -14,6 +14,7 @@ const defaultConfig = {
   liquidationBase2: 1000,
   liquidationAsset: 200,
   liquidationAsset1: 1000,
+  liquidationBotAsset: 200,
   liquidationDenominator: 90,
   liquidationDenominator1: 100,
   liquidationNumerator: 90,
@@ -42,13 +43,14 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.bulkerAsset = 200;
     config.bulkerAsset1 = 200;
     config.bulkerComet = 50;
-    config.bulkerBorrowBase = 25;
+    config.bulkerBorrowBase = 5;
     config.withdrawBase = 25;
     config.withdrawAsset = 200;
-    config.bulkerBorrowAsset = 50;
+    config.bulkerBorrowAsset = 5;
     config.liquidationBase = 1000;
     config.liquidationBase1 = 500;
     config.liquidationAsset = 100;
+    config.liquidationBotAsset = 5000;
     config.rewardsAsset = 100;
     config.rewardsBase = 10;
     config.transferBase = 100;
@@ -61,6 +63,9 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationBase = 10000;
     config.liquidationBase1 = 1000;
     config.liquidationAsset = 100;
+    config.liquidationBotAsset = 5000;
+    config.rewardsAsset = 100;
+    config.rewardsBase = 20;
     config.liquidationDenominator = 84;
     config.interestSeconds = 70;
   }

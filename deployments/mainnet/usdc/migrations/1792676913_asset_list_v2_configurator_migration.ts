@@ -2,7 +2,6 @@ import { expect } from 'chai';
 import { DeploymentManager } from '../../../../plugins/deployment_manager/DeploymentManager';
 import { migration } from '../../../../plugins/deployment_manager/Migration';
 import { proposal, ProposalAction } from '../../../../src/deploy';
-import { AssetConfigStruct } from '../../../../build/types/Configurator';
 import { BigNumber, constants, Contract, utils } from 'ethers';
 
 // EIP-1967 admin slot
@@ -12,10 +11,19 @@ const ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b
 // 200% keeps the limit the service patch Comets have as a constant
 const MAX_SUPPORTED_UTILIZATION = utils.parseUnits('2', 18);
 
+// Deployed on Mainnet ahead of the proposal
+const CONFIGURATOR_INTERMEDIATE = '0x6fb4D4872aF841eE9e220cB616E4e59951546C49';
+const CONFIGURATOR_IMPLEMENTATION = '0x342C72E043aFB92E2425b6FDdB847eC1F4087097';
+const ASSET_LIST_FACTORY = '0x854155AdF086D49Bc3ED5cdd3845E08BC48d3ebd';
+const COMET_FACTORY = '0x53f65B6F9c02beE75d674A007ED51Ea6230a59E1';
+const COMET_PROXY_ADMIN = '0x6eAB7C2e26333037754C5EB53230CC15F2Fa6ff0';
+
 // The USDC market lives in this deployment, so it keeps the default aliases
 const MARKETS = [
   {
     comet: '0xc3d688B66703497DAA19211EEdff47f25384cdc3',
+    assetList: '0xB30Fe8b38ffF9576Bd4a2d6dc790F71158f598C7',
+    cometExt: '0x7B70C0E9d2A06Df7fa79B4FF6650349b8add6013',
     name: 'Compound USDC',
     symbol: 'cUSDCv3',
     assetListAlias: 'assetList',
@@ -23,6 +31,8 @@ const MARKETS = [
   },
   {
     comet: '0x5D409e56D886231aDAf00c8775665AD0f9897b56',
+    assetList: '0xF6Be9b283aa5fc00dbC6beF56842C7e7AE0C761d',
+    cometExt: '0x218C02cDBcb1F5dcF3945D58Ffc4565190fa5274',
     name: 'Compound USDS',
     symbol: 'cUSDSv3',
     assetListAlias: 'usdsAssetList',
@@ -30,6 +40,8 @@ const MARKETS = [
   },
   {
     comet: '0x3Afdc9BCA9213A35503b077a6072F3D0d5AB0840',
+    assetList: '0xE2A14EDdeA86A3763a8B6e503C511f521A82a5Db',
+    cometExt: '0x45d297b74B78d5Ea4951824F3C536256A827D3CD',
     name: 'Compound USDT',
     symbol: 'cUSDTv3',
     assetListAlias: 'usdtAssetList',
@@ -37,6 +49,8 @@ const MARKETS = [
   },
   {
     comet: '0xe85Dc543813B8c2CFEaAc371517b925a166a9293',
+    assetList: '0xD1BAb300A0ee5Df7f3eDd274955fCC461Cb0d8A3',
+    cometExt: '0x7903344fB8fe6dAdeE36bdb8d3A2bBa6cfb342f6',
     name: 'Compound WBTC',
     symbol: 'cWBTCv3',
     assetListAlias: 'wbtcAssetList',
@@ -44,6 +58,8 @@ const MARKETS = [
   },
   {
     comet: '0xA17581A9E3356d9A858b789D68B4d866e593aE94',
+    assetList: '0x07C1810921cB823aB4bd2835E7Ab98eeef64adc6',
+    cometExt: '0xD2dF6CeC6E010ADA7a3CAd88aeb70627A092be9c',
     name: 'Compound WETH',
     symbol: 'cWETHv3',
     assetListAlias: 'wethAssetList',
@@ -51,6 +67,8 @@ const MARKETS = [
   },
   {
     comet: '0x3D0bb1ccaB520A66e607822fC55BC921738fAFE3',
+    assetList: '0xeDf40d91fEDF221bCC812E520c2695bc0764569b',
+    cometExt: '0x594e15283111708bC367778e14831b7Ae42B9911',
     name: 'Compound wstETH',
     symbol: 'cWstETHv3',
     assetListAlias: 'wstethAssetList',
@@ -59,121 +77,30 @@ const MARKETS = [
 ];
 
 export default migration('1792676913_asset_list_v2_configurator_migration', {
-  async prepare(deploymentManager: DeploymentManager) {
-    const {
-      configurator,
-      timelock
-    } = await deploymentManager.getContracts();
-
-    // Forced, so aliases always point to fresh contracts
-
-    // Configurator
-    const configuratorIntermediate = await deploymentManager.deploy(
-      'configuratorIntermediate',
-      'migration/ConfiguratorIntermediate.sol',
-      [],
-      true
-    );
-    const configuratorImplementation = await deploymentManager.deploy(
-      'configurator:implementation',
-      'Configurator.sol',
-      [],
-      true
-    );
-
-    // Factories
-    const assetListFactory = await deploymentManager.deploy(
-      'assetListFactory',
-      'test/assetList/AssetListFactory.sol',
-      [configurator.address],
-      true
-    );
-    const cometFactory = await deploymentManager.deploy(
-      'cometFactory',
-      'test/CometFactoryWithExtendedAssetList.sol',
-      [],
-      true
-    );
-
-    // New CometProxyAdmin, owned by the Timelock
-    const cometAdmin = await deploymentManager.deploy(
-      'cometAdmin',
-      'CometProxyAdmin.sol',
-      [timelock.address],
-      true
-    );
-
-    // Asset lists are built from the current configs: immutable part in the implementation, storage part in initialize
-    const assetLists: Record<string, string> = {};
-    const cometExts: Record<string, string> = {};
-    for (const market of MARKETS) {
-      const assetConfigs: AssetConfigStruct[] = (await configurator.getConfiguration(market.comet)).assetConfigs;
-
-      const assetListImplementation = await deploymentManager.deploy(
-        `${market.assetListAlias}:implementation`,
-        'AssetList.sol',
-        [assetConfigs.map(({ asset, priceFeed }) => ({ asset, priceFeed })), configurator.address],
-        true
-      );
-      const assetList = await deploymentManager.deploy(
-        market.assetListAlias,
-        'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
-        [
-          assetListImplementation.address,
-          cometAdmin.address,
-          assetListImplementation.interface.encodeFunctionData('initialize', [
-            assetConfigs.map(({ borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }) => (
-              { borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }
-            )),
-          ]),
-        ],
-        true
-      );
-      const cometExt = await deploymentManager.deploy(
-        market.cometExtAlias,
-        'CometExt.sol',
-        [{
-          name32: utils.formatBytes32String(market.name),
-          symbol32: utils.formatBytes32String(market.symbol),
-        }],
-        true
-      );
-
-      assetLists[market.comet] = assetList.address;
-      cometExts[market.comet] = cometExt.address;
-    }
-
-    // Switch the alias to the new Configurator ABI for enact, verify and scenarios
-    await deploymentManager.putAlias(
-      'configurator',
-      await deploymentManager.hre.ethers.getContractAt('Configurator', configurator.address)
-    );
-
-    return {
-      configuratorIntermediate: configuratorIntermediate.address,
-      configuratorImplementation: configuratorImplementation.address,
-      assetListFactory: assetListFactory.address,
-      cometFactory: cometFactory.address,
-      cometAdmin: cometAdmin.address,
-      assetLists,
-      cometExts,
-    };
+  async prepare() {
+    return {};
   },
 
-  async enact(deploymentManager: DeploymentManager, _,
-    {
-      configuratorIntermediate: configuratorIntermediateAddress,
-      configuratorImplementation: configuratorImplementationAddress,
-      assetListFactory: assetListFactoryAddress,
-      cometFactory: cometFactoryAddress,
-      cometAdmin: cometAdminAddress,
-      assetLists,
-      cometExts,
-    }
-  ) {
+  async enact(deploymentManager: DeploymentManager) {
     const trace = deploymentManager.tracer();
     const ethers = deploymentManager.hre.ethers;
     const { governor, configurator } = await deploymentManager.getContracts();
+
+    // Contracts are already deployed, so they are only registered under their aliases for verify and scenarios
+    const register = async (alias: string, artifact: string, address: string) => {
+      await deploymentManager.putAlias(alias, await ethers.getContractAt(artifact, address));
+    };
+    await register('configuratorIntermediate', 'ConfiguratorIntermediate', CONFIGURATOR_INTERMEDIATE);
+    await register('configurator:implementation', 'Configurator', CONFIGURATOR_IMPLEMENTATION);
+    await register('assetListFactory', 'AssetListFactory', ASSET_LIST_FACTORY);
+    await register('cometFactory', 'CometFactoryWithExtendedAssetList', COMET_FACTORY);
+    await register('cometAdmin', 'CometProxyAdmin', COMET_PROXY_ADMIN);
+    for (const market of MARKETS) {
+      await register(market.assetListAlias, 'AssetList', market.assetList);
+      await register(market.cometExtAlias, 'CometExt', market.cometExt);
+    }
+    // The new Configurator ABI
+    await register('configurator', 'Configurator', configurator.address);
 
     // The cometAdmin alias already points to the new admin, so the current one is read from the proxy
     const oldCometAdmin = await ethers.getContractAt(
@@ -189,13 +116,13 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
     const configurationFields = newConfigurator.interface.getFunction('setConfiguration').inputs[1].components
       .map(({ name }) => name);
     const configurations: Record<string, Record<string, unknown>> = {};
-    for (const { comet } of MARKETS) {
+    for (const { comet, assetList, cometExt } of MARKETS) {
       const configurationV1 = await oldConfigurator.getConfiguration(comet);
       configurations[comet] = {
         ...Object.fromEntries(configurationFields.map((field) => [field, configurationV1[field]])),
-        extensionDelegate: cometExts[comet],
+        extensionDelegate: cometExt,
         maxSupportedUtilization: MAX_SUPPORTED_UTILIZATION,
-        assetList: assetLists[comet],
+        assetList,
       };
     }
 
@@ -204,7 +131,7 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorIntermediateAddress],
+        args: [configurator.address, CONFIGURATOR_INTERMEDIATE],
       },
       // 2. Move the asset configs of every Comet on this Configurator to the new storage
       {
@@ -216,25 +143,25 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorImplementationAddress],
+        args: [configurator.address, CONFIGURATOR_IMPLEMENTATION],
       },
       // 4. Move the Configurator to the new CometProxyAdmin
       {
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [configurator.address, cometAdminAddress],
+        args: [configurator.address, COMET_PROXY_ADMIN],
       },
       // 5-10. Move every Comet to the new CometProxyAdmin
       ...MARKETS.map(({ comet }) => ({
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [comet, cometAdminAddress],
+        args: [comet, COMET_PROXY_ADMIN],
       })),
       // 11-16. Set the asset list factory of every Comet
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setAssetListFactory(address,address)',
-        args: [comet, assetListFactoryAddress],
+        args: [comet, ASSET_LIST_FACTORY],
       })),
       // 17-22. Set the configuration of every Comet with its new asset list and CometExt
       ...MARKETS.map(({ comet }) => ({
@@ -246,7 +173,7 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setFactory(address,address)',
-        args: [comet, cometFactoryAddress],
+        args: [comet, COMET_FACTORY],
       })),
     ];
 
@@ -264,15 +191,18 @@ The new Configurator keeps the asset configs of each market apart from the rest 
 
 The asset configs of every market are copied as they are. This proposal upgrades the Configurator, moves the Configurator and all Comets to a new CometProxyAdmin, and sets the new asset list, factories and extension delegate for each market. The markets keep running on their current Comet implementation until a follow-up proposal deploys and upgrades them.
 
+The configuration of every market also gets a max supported utilization of 200%. It caps how far borrows can grow over supplies: a withdrawal or transfer that would take utilization above it reverts. The current Comets have the same 200% limit as a constant, so markets behave as they do today; the new field only makes the limit adjustable per market, and takes effect with the follow-up upgrade.
+
 This proposal takes the governance steps recommended and necessary to update Compound III markets. Simulations have confirmed the market's readiness, as much as possible, using the [Comet scenario suite](https://github.com/compound-finance/comet/tree/main/scenario).
 
-Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/37) and [forum discussion](<>).
+Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/37) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
 
 ### Audit
 
-The Service Patch V2 update has been audited by Certora and full reports can be found here:
+The Service Patch V2 update and the Bytecode Repository Update have been audited by Certora and full reports can be found here:
 
-- [Certora Comet Service Patch V2 Audit](<>)
+- [Certora Comet Service Patch V2 Audit](https://certora.cdn.prismic.io/certora/tdgONoeH6hjany_f_Certora-CompoundSP2Updates-FinalReport.pdf)
+- [Certora Bytecode Repository Update Audit](https://certora.cdn.prismic.io/certora/UmlJY_o6uqaFL_KM_Certora-CompoundBytecodeRepo-PR%2312-FinalReport.pdf)
 
 
 ## Proposal Actions
@@ -287,11 +217,11 @@ The fourth action moves the Configurator to a new CometProxyAdmin, owned by the 
 
 The 5th - 10th actions move cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the new CometProxyAdmin.
 
-The 11th - 16th actions set the asset list factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the newly deployed factory.
+The 11th - 16th actions set the asset list factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the AssetListFactoryV2.
 
 The 17th - 22nd actions set the configurations of cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 with the newly deployed asset lists and extension delegates, and a max supported utilization of 200%. The other configuration values are kept as they are.
 
-The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the newly deployed factory.
+The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, cWETHv3 and cWstETHv3 to the CometFactoryV2.
 `;
     const txn = await deploymentManager.retry(async () =>
       trace(
@@ -323,6 +253,10 @@ The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, 
     } = contracts;
     const signer = await deploymentManager.getSigner();
     const preMigrationBlockTag = { blockTag: preMigrationBlockNumber };
+
+    // Sanity check
+    expect(assetListFactory.address).to.equal(ASSET_LIST_FACTORY);
+    expect(cometFactory.address).to.equal(COMET_FACTORY);
 
     const cometExtAbi = [
       'function name() external view returns (string)',

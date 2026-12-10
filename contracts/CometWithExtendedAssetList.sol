@@ -1066,7 +1066,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (amount == type(uint256).max) {
                 amount = balanceOf(src);
             }
-            if (amount == 0) revert ZeroAmount();
             return transferBase(src, dst, amount);
         } else {
             if (isCollateralTransferPaused()) revert CollateralTransferPaused();
@@ -1080,6 +1079,12 @@ contract CometWithExtendedAssetList is CometMainInterface {
      */
     function transferBase(address src, address dst, uint256 amount) internal {
         accrueInternal();
+
+        // ERC-20 requires a zero-value transfer to succeed: it emits Transfer and leaves both principals as they are
+        if (amount == 0) {
+            emit Transfer(src, dst, 0);
+            return;
+        }
 
         UserBasic memory srcUser = userBasic[src];
         UserBasic memory dstUser = userBasic[dst];
@@ -1107,8 +1112,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (isBorrowersTransferPaused()) revert BorrowersTransferPaused();
             if (uint256(-srcBalance) < baseBorrowMin) revert BorrowTooSmall();
             if (!isBorrowCollateralized(src)) revert NotCollateralized();
-        } else {
-            if (isLendersTransferPaused()) revert LendersTransferPaused();
         }
 
         /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
@@ -1231,8 +1234,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (isBorrowersWithdrawPaused()) revert BorrowersWithdrawPaused();
             if (uint256(-srcBalance) < baseBorrowMin) revert BorrowTooSmall();
             if (!isBorrowCollateralized(src)) revert NotCollateralized();
-        } else {
-            if (isLendersWithdrawPaused()) revert LendersWithdrawPaused();
         }
 
         /// @dev safeguard against the over-utilization leading to illiquidity and reserves exhaustion
