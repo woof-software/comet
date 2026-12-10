@@ -8,7 +8,7 @@ contract CometExt is CometExtInterface {
     /** Public constants **/
 
     /// @notice The major version of this contract
-    string public override constant version = "0";
+    string public override constant version = "1.2.2";
 
     /** Internal constants **/
 
@@ -66,7 +66,6 @@ contract CometExt is CometExtInterface {
     function baseIndexScale() override external pure returns (uint64) { return BASE_INDEX_SCALE; }
     function factorScale() override external pure returns (uint64) { return FACTOR_SCALE; }
     function priceScale() override external pure returns (uint64) { return PRICE_SCALE; }
-    function maxAssets() override virtual external pure returns (uint8) { return MAX_ASSETS; }
 
     /**
      * @notice Aggregate variables tracked for the entire market
