@@ -146,4 +146,53 @@ describe('Spider', () => {
       spot: 'spot',
     });
   });
+
+  it('builds upon a previous crawl', async () => {
+    const cache = new Cache('test-network', 'test-deployment');
+    const { finn, finnImpl, molly } = await setupContracts(cache, hre);
+    const relationConfig: RelationConfigMap = {
+      finn: {
+        delegates: {
+          field: {
+            slot: '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc',
+          },
+        },
+      },
+      molly: {
+        relations: {
+          // reads what the previous crawl found
+          grandfather: {
+            field: async (_, context) => context.finn[0].address,
+            alias: 'father',
+          },
+        },
+      },
+    };
+
+    const previous = await spider(cache, 'test-network', hre, relationConfig, new Map([['finn', finn.address]]));
+    const trace: string[] = [];
+    const { roots, aliases, contracts } = await spider(
+      cache,
+      'test-network',
+      hre,
+      relationConfig,
+      new Map([['molly', molly.address]]),
+      (msg) => trace.push(String(msg)),
+      previous
+    );
+
+    expect(objectFromMap(roots)).to.eql({ finn: finn.address, molly: molly.address });
+    expect(objectFromMap(aliases)).to.eql({
+      finn: finn.address,
+      'finn:implementation': finnImpl.address,
+      molly: molly.address,
+      father: finn.address,
+    });
+    expect([...contracts.keys()]).to.have.members(['finn', 'finn:implementation', 'molly', 'father']);
+
+    // the previous contracts are not crawled again, and the previous result is left alone
+    expect(trace).to.have.lengthOf(2);
+    expect([...previous.aliases.keys()]).to.eql(['finn', 'finn:implementation']);
+    expect(Object.keys(previous.context)).to.have.members(['finn', 'finn:implementation']);
+  });
 });

@@ -86,6 +86,44 @@ export async function getProposalBridgeNetworks(
 
 const existingBridgeManagers: Record<string, DeploymentManager> = {};
 
+// Forks and spiders the network, unless that's been done already
+async function getBridgeManager(
+  governanceDeploymentManager: DeploymentManager,
+  bridgeNetwork: string,
+  openProposal: OpenProposal
+): Promise<DeploymentManager> {
+  for (const cachedDm of governanceDeploymentManager.bridgedDeploymentManagers.values()) {
+    if (cachedDm.network === bridgeNetwork) return cachedDm;
+  }
+
+  // default deployment token is USDC for all networks except Ronin (WETH) and Mantle (USDE)
+  let deploymentToken: string;
+  switch (bridgeNetwork) {
+    case 'arbitrum':
+    case 'polygon':
+    case 'base':
+    case 'linea':
+    case 'optimism':
+    case 'unichain':
+    case 'scroll':
+      deploymentToken = 'usdc';
+      break;
+    case 'mantle':
+      deploymentToken = 'usde';
+      break;
+    case 'ronin':
+      deploymentToken = 'weth';
+      break;
+    default: {
+      const tag = `[${governanceDeploymentManager.network} -> ${bridgeNetwork}]`;
+      throw new Error(`${tag} Unable to determine whether to relay Proposal ${openProposal.id}`);
+    }
+  }
+
+  const hre = await forkedHreForBase({ name: '', network: bridgeNetwork, deployment: '' });
+  return governanceDeploymentManager.addBridgedDeploymentManager(bridgeNetwork, deploymentToken, hre);
+}
+
 export async function isBridgeProposal(
   governanceDeploymentManager: DeploymentManager,
   bridgeDeploymentManager: DeploymentManager,
@@ -93,63 +131,17 @@ export async function isBridgeProposal(
 ) {
   const bridgeNetworks = await getProposalBridgeNetworks(governanceDeploymentManager, openProposal);
   const otherBridgeNetworks = bridgeNetworks.filter(n => n !== bridgeDeploymentManager.network);
-  const bridgeManagers = [bridgeDeploymentManager];
   if (!existingBridgeManagers[bridgeDeploymentManager.network]) {
     existingBridgeManagers[bridgeDeploymentManager.network] = bridgeDeploymentManager;
   }
   if (!existingBridgeManagers[governanceDeploymentManager.network]) {
     existingBridgeManagers[governanceDeploymentManager.network] = governanceDeploymentManager;
   }
-  for(const bridgeNetwork of otherBridgeNetworks) {
-    if (existingBridgeManagers[bridgeNetwork]) {
-      bridgeManagers.push(existingBridgeManagers[bridgeNetwork]);
-      continue;
-    }
-    
-    let deploymentToken: string;
 
-    let dm: DeploymentManager;
-    let existingBridgedDm: DeploymentManager | undefined;
-    for (const cachedDm of governanceDeploymentManager.bridgedDeploymentManagers.values()) {
-      if (cachedDm.network === bridgeNetwork) {
-        existingBridgedDm = cachedDm;
-        break;
-      }
-    }
-
-    if (existingBridgedDm) {
-      dm = existingBridgedDm;
-    } else {
-      // default deployment token is USDC for all networks except Ronin (WETH) and Mantle (USDE)
-      switch (bridgeNetwork) {
-        case 'arbitrum':
-        case 'polygon':
-        case 'base':
-        case 'linea':
-        case 'optimism':
-        case 'unichain':
-        case 'scroll':
-          deploymentToken = 'usdc';
-          break;
-        case 'mantle':
-          deploymentToken = 'usde';
-          break;
-        case 'ronin':
-          deploymentToken = 'weth';
-          break;
-        default: {
-          const tag = `[${governanceDeploymentManager.network} -> ${bridgeNetwork}]`;
-          throw new Error(`${tag} Unable to determine whether to relay Proposal ${openProposal.id}`);
-        }
-      }
-
-      const hre = await forkedHreForBase({ name: '', network: bridgeNetwork, deployment: '' });
-      dm = await governanceDeploymentManager.addBridgedDeploymentManager(bridgeNetwork, deploymentToken, hre);
-    }
-    
-    existingBridgeManagers[bridgeNetwork] = dm;
-    bridgeManagers.push(dm);
-  }
-  return bridgeManagers;
+  // Each network is a fork of its own, so they can be set up at the same time
+  const otherBridgeManagers = await Promise.all(otherBridgeNetworks.map(async (bridgeNetwork) => {
+    existingBridgeManagers[bridgeNetwork] ??= await getBridgeManager(governanceDeploymentManager, bridgeNetwork, openProposal);
+    return existingBridgeManagers[bridgeNetwork];
+  }));
+  return [bridgeDeploymentManager, ...otherBridgeManagers];
 }
-

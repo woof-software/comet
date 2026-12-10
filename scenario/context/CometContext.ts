@@ -281,8 +281,8 @@ export class CometContext {
     }
 
     if (amountRemaining != 0n) {
-      // Source from logs (expensive, in terms of node API limits)
-      debug('Source Tokens: sourcing from logs...', amountRemaining, cometAsset.address);
+      // Set the balance in storage, or else find a holder in the logs (expensive, in terms of node API limits)
+      debug('Source Tokens: sourcing from storage or logs...', amountRemaining, cometAsset.address);
       await sourceTokens({
         dm: this.world.deploymentManager,
         amount: amountRemaining,

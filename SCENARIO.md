@@ -30,6 +30,16 @@ You can write the JSON report somewhere other than the default `scenario-results
 
 `npx hardhat scenario --bases mainnet --output results/mainnet.json`
 
+## Fork Blocks
+
+Each network is forked a fixed number of blocks behind its head, set in `FORK_BLOCK_ROLLBACK` (`plugins/scenario/utils/forkBlock.ts`). Hardhat only caches the state it downloads for blocks at least 32 behind the head on mainnet, 128 elsewhere; forking any closer makes scenarios several times slower, while forking further back only makes prices and balances older.
+
+Within a run, all bases of a network fork the same block, so they reuse the state cached in `cache/hardhat-network-fork`. To choose the blocks yourself, e.g. to reproduce a failure, set `SCENARIO_FORK_BLOCKS`:
+
+`SCENARIO_FORK_BLOCKS='{"mainnet":26573378}' yarn scenario --bases mainnet`
+
+Multistream and CI use the same variable to share blocks between processes. Note that re-running the failed jobs of a CI run therefore forks that run's original blocks; start a new run to test against the current state.
+
 ## Running Scenarios in Parallel (multistream)
 
 `scenario` works through its bases one after another. `scenario:multistream` splits them into groups and runs each group as its own `yarn scenario` child process, in parallel:

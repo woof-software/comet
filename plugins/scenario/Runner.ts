@@ -197,14 +197,14 @@ export async function runScenarios(bases: ForkSpec[], glob: string = 'scenario/*
       const world = new World(base);
       await world.initialize(base);
       const dm = world.deploymentManager;
-      await dm.loadContractsFromExistingCache();
-      const delta = await dm.runDeployScript({ allMissing: true });
+      // the auxiliary network is a fork of its own, so it can be crawled at the same time
+      const [delta] = await Promise.all([
+        dm.runDeployScript({ allMissing: true }),
+        world.auxiliaryDeploymentManager?.spider(),
+      ]);
       console.log(`[${base.name}] Deployed ${dm.counter} contracts, spent ${dm.spent} to initialize world 🗺`);
       console.log(`[${base.name}]\n${dm.diffDelta(delta)}`);
 
-      if (world.auxiliaryDeploymentManager) {
-        await world.auxiliaryDeploymentManager.spider();
-      }
       runner = new Runner(base, world);
     });
 

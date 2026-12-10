@@ -1,6 +1,6 @@
 import { DeploymentManager } from '../../plugins/deployment_manager';
 import { BridgedProposalState, OpenBridgedProposal } from '../context/Gov';
-import { fetchLogs } from '../utils';
+import { fetchLogs } from '../../plugins/scenario/utils/fetchLogs';
 import { setNextBaseFeeToZero, setNextBlockTimestamp } from './hreUtils';
 
 export async function getOpenBridgedProposals(
@@ -12,16 +12,14 @@ export async function getOpenBridgedProposals(
   const searchBlocks = timelockBuf;
   const block = await deploymentManager.hre.ethers.provider.getBlockNumber();
   const filter = receiver.filters.ProposalCreated();
-  const logs = await fetchLogs(receiver, filter, block - searchBlocks, block);
+  const allLogs = await fetchLogs(deploymentManager.hre, receiver, filter, block - searchBlocks, block);
+  const logs = allLogs.filter((log) => log.args !== undefined);
+  const states = await Promise.all(logs.map(({ args: [, id] }) => receiver.state(id)));
   const proposals: OpenBridgedProposal[] = [];
-  if (logs) {
-    for (let log of logs) {
-      if (log.args === undefined) continue;
-      const [, id, , , , , eta] = log.args;
-      const state = await receiver.state(id);
-      if ([BridgedProposalState.Queued].includes(state)) {
-        proposals.push({ id, eta });
-      }
+  for (const [i, log] of logs.entries()) {
+    const [, id, , , , , eta] = log.args;
+    if ([BridgedProposalState.Queued].includes(states[i])) {
+      proposals.push({ id, eta });
     }
   }
   return proposals;

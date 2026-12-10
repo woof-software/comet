@@ -7,7 +7,6 @@ import {
   ContractReceipt,
   ContractTransaction,
   Event,
-  EventFilter,
   constants,
   utils,
 } from 'ethers';
@@ -565,24 +564,6 @@ export async function deployUnsupportedAsset(ctx: CometContext): Promise<FaucetT
     'test/FaucetToken.sol',
     [0, 'Unsupported Asset', 18, 'UNSUPPORTED']
   ) as FaucetToken;
-}
-
-export async function fetchLogs(
-  contract: Contract,
-  filter: EventFilter,
-  fromBlock: number,
-  toBlock: number,
-  BLOCK_SPAN = 2047
-): Promise<Event[]> {
-  if (toBlock - fromBlock > BLOCK_SPAN) {
-    const midBlock = fromBlock + BLOCK_SPAN;
-    const logs = await contract.queryFilter(filter, fromBlock, midBlock);
-    return logs.concat(
-      await fetchLogs(contract, filter, midBlock + 1, toBlock)
-    );
-  } else {
-    return contract.queryFilter(filter, fromBlock, toBlock);
-  }
 }
 
 async function redeployRenzoOracle(dm: DeploymentManager) {
