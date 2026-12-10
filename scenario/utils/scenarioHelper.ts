@@ -34,6 +34,7 @@ const defaultConfig = {
   supplyCollateral: 100,
   supplyBase: 1000,
   reservesBase: 5000,
+  allowBySigCollateralIndex: 1,
 };
 
 export function getConfigForScenario(ctx: CometContext, i?: number) {
@@ -118,6 +119,8 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
   if (ctx.world.base.network === 'base' && ctx.world.base.deployment === 'usds') {
     config.liquidationBase2 = 100;
     config.liquidationAsset1 = 99;
+    // cbBTC has a 0.1 supply cap
+    config.allowBySigCollateralIndex = 0;
   }
 
   if (ctx.world.base.network === 'base' && ctx.world.base.deployment === 'weth') {

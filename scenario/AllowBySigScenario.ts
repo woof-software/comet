@@ -795,19 +795,24 @@ scenario(
 scenario(
   'Comet#allowBySig > authorized manager can supplyFrom collateral on behalf of owner',
   {
-    filter: async (ctx) => await isValidAssetIndex(ctx, 1) && await isTriviallySourceable(ctx, 1, getConfigForScenario(ctx, 1).supplyCollateral),
-    tokenBalances: async (ctx) => (
-      {
-        albert: { $asset1: getConfigForScenario(ctx, 1).supplyCollateral }
-      }
-    ),
+    filter: async (ctx) => {
+      const { allowBySigCollateralIndex: index } = getConfigForScenario(ctx);
+      return await isValidAssetIndex(ctx, index) && await isTriviallySourceable(ctx, index, getConfigForScenario(ctx, index).supplyCollateral);
+    },
+    tokenBalances: async (ctx) => {
+      const { allowBySigCollateralIndex: index } = getConfigForScenario(ctx);
+      return {
+        albert: { [`$asset${index}`]: getConfigForScenario(ctx, index).supplyCollateral }
+      };
+    },
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty } = actors;
-    const { asset: assetAddress, scale: scaleBN } = await comet.getAssetInfo(1);
+    const { allowBySigCollateralIndex: index } = getConfigForScenario(context);
+    const { asset: assetAddress, scale: scaleBN } = await comet.getAssetInfo(index);
     const collateralAsset = context.getAssetByAddress(assetAddress);
     const scale = scaleBN.toBigInt();
-    const toSupply = BigInt(getConfigForScenario(context, 1).supplyCollateral) * scale;
+    const toSupply = BigInt(getConfigForScenario(context, index).supplyCollateral) * scale;
 
     expect(await collateralAsset.balanceOf(albert.address)).to.be.equal(toSupply);
     expect(await comet.collateralBalanceOf(betty.address, collateralAsset.address)).to.be.equal(0n);
