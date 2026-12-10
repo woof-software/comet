@@ -34,7 +34,7 @@ scenario(
       await world.increaseTime(timeBeforeLiquidation);
     }
 
-    await betty.withdrawAsset({ asset: baseToken, amount: BigInt(getConfigForScenario(context).liquidationBase) / 100n * baseScale.toBigInt() }); // force accrue
+    await betty.withdrawAsset({ asset: baseToken, amount: BigInt(getConfigForScenario(context).liquidationBase) * baseScale.toBigInt() / 100n }); // force accrue
 
     expect(await comet.isLiquidatable(albert.address)).to.be.true;
   }
