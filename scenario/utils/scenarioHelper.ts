@@ -244,6 +244,7 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationBase = 100000;
     config.liquidationBase1 = 50000;
     config.liquidationAsset = 10000;
+    config.liquidationBotAsset = 5000;
   }
 
   if (ctx.world.base.network === 'arbitrum' && ctx.world.base.deployment === 'weth') {
@@ -251,7 +252,8 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationAsset = 10;
     config.bulkerBorrowBase = 100;
     config.withdrawBase = 2;
-    config.rewardsAsset = 10;
+    config.rewardsAsset = 150;
+    config.rewardsBase = 100;
     if(i == 7) { // ezETH
       config.withdrawBase = 10;
       config.supplyCollateral = 2;
