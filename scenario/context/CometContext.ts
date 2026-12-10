@@ -35,6 +35,7 @@ import {
 } from '../../build/types';
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 import { sourceTokens } from '../../plugins/scenario/utils/TokenSourcer';
+import { addTokenBalance, hasWritableBalanceSlot } from '../utils/erc20Balance';
 import { ProtocolConfiguration, deployComet, COMP_WHALES, WHALES } from '../../src/deploy';
 import { AddressLike, getAddressFromNumber, resolveAddress } from './Address';
 import {
@@ -309,6 +310,16 @@ export class CometContext {
       }
       if (amountRemaining <= 0n)
         break;
+    }
+
+    // The balance of a registry token is written directly, which also covers tokens without recent transfers to find
+    if (amountRemaining != 0n && hasWritableBalanceSlot(world.deploymentManager.network, cometAsset.address)) {
+      try {
+        await addTokenBalance(this, cometAsset.address, recipientAddress, amountRemaining);
+        amountRemaining = 0n;
+      } catch (error) {
+        debug('Source Tokens: writing the balance failed, sourcing from logs', cometAsset.address, error);
+      }
     }
 
     if (amountRemaining != 0n) {

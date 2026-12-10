@@ -2094,6 +2094,16 @@ export async function rejectsZeroAmounts(ctx: CometContext): Promise<boolean> {
 
 // returns indices of collaterals that have a supply cap and all collateral factors above zero.
 // pass `amount` to get only the first N of them, omit it to get all.
+/// The first collateral with a non-zero borrow collateral factor. Supply caps aren't checked, they are bumped when supplying
+export async function getFirstBorrowableCollateralIndex(ctx: CometContext): Promise<number> {
+  const comet = await ctx.getComet();
+  const numAssets = await comet.numAssets();
+  for (let index = 0; index < numAssets; index++) {
+    if (!(await comet.getAssetInfo(index)).borrowCollateralFactor.isZero()) return index;
+  }
+  throw new Error('No collateral can back a borrow');
+}
+
 export async function getUsableCollateralIndices(ctx: CometContext, amount?: number): Promise<number[]> {
   const comet = await ctx.getComet();
   const numAssets = await comet.numAssets();

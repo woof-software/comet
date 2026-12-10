@@ -1,7 +1,7 @@
 import { CometContext, CometProperties, scenario } from './context/CometContext';
 import { expect } from 'chai';
 import { exp } from '../test/helpers';
-import { isRewardSupported, matchesDeployment } from './utils';
+import { getFirstBorrowableCollateralIndex, isRewardSupported, matchesDeployment } from './utils';
 import { Contract, ContractReceipt } from 'ethers';
 import { CometRewards, ERC20__factory } from '../build/types';
 import {World} from '../plugins/scenario';
@@ -153,11 +153,12 @@ scenario(
   'Comet#rewards > can claim borrow rewards for self',
   {
     filter: async (ctx) => await isRewardSupported(ctx),
-    tokenBalances: async (ctx) => (
-      {
-        albert: { $asset0: ` == ${getConfigForScenario(ctx).rewardsAsset}` }, // in units of asset, not wei
-      }
-    ),
+    tokenBalances: async (ctx) => {
+      const collateralIndex = await getFirstBorrowableCollateralIndex(ctx);
+      return {
+        albert: { [`$asset${collateralIndex}`]: ` == ${getConfigForScenario(ctx).rewardsAsset}` }, // in units of asset, not wei
+      };
+    },
     cometBalances: async (ctx) => (
       {
         charles: { $base: ` >= ${getConfigForScenario(ctx).rewardsBase} ` }
@@ -166,7 +167,8 @@ scenario(
   },
   async ({ comet, rewards, actors }, context, world) => {
     const { albert } = actors;
-    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(0);
+    const collateralIndex = await getFirstBorrowableCollateralIndex(context);
+    const { asset: collateralAssetAddress, scale: scaleBN } = await comet.getAssetInfo(collateralIndex);
     const collateralAsset = context.getAssetByAddress(collateralAssetAddress);
     const scale = scaleBN.toBigInt();
     const toSupply = BigInt(getConfigForScenario(context).rewardsAsset) * scale;

@@ -20,6 +20,9 @@ contract AssetList is IAssetList, IConfigHash, Initializable {
                          CONSTANTS / IMMUTABLES
     //////////////////////////////////////////////////////////////*/
 
+    /// @notice The version of this contract
+    string public constant version = "2.0.0";
+
     /// @dev Required by IConfigHash library. Determines the type of the config.
     /// @dev Update if new immutable config types are added.
     bytes32 public constant TYPEHASH =
