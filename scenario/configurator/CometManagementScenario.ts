@@ -1519,7 +1519,12 @@ scenario(
     await expect(configurator.connect(admin.signer).setConfiguration(newCometProxy, emptyConfiguration))
       .to.be.revertedWithCustomError(configurator, 'InvalidAddress');
 
-    const configuration = { ...emptyConfiguration, assetList: await newComet.assetList() };
+    // ...and its base token
+    const configurationWithoutBaseToken = { ...emptyConfiguration, assetList: await newComet.assetList() };
+    await expect(configurator.connect(admin.signer).setConfiguration(newCometProxy, configurationWithoutBaseToken))
+      .to.be.revertedWithCustomError(configurator, 'ZeroBaseTokenAddress');
+
+    const configuration = { ...configurationWithoutBaseToken, baseToken: await newComet.baseToken() };
     await configurator.connect(admin.signer).setConfiguration(newCometProxy, configuration);
 
     expect(normalizeStructOutput(await configurator.getConfiguration(newCometProxy))).to.be.deep.equal(configuration);

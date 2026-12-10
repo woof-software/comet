@@ -5,13 +5,14 @@ import { AssetList } from "../../AssetList.sol";
 import { IAssetListStructs } from "../../interfaces/assetList/IAssetListStructs.sol";
 
 /**
- * @dev AssetList with the same storage and TYPEHASH, plus version(), so a proxy upgraded to it shows the new code
+ * @dev AssetList with the same storage and TYPEHASH, plus isV2Mock(), so its code differs from AssetList while it is
+ *      built from the same configs
  */
 contract AssetListV2Mock is AssetList {
     constructor(ImmutableAssetConfig[] memory assetConfigs, address configurator) AssetList(assetConfigs, configurator) {}
 
-    function version() external pure returns (uint256) {
-        return 2;
+    function isV2Mock() external pure returns (bool) {
+        return true;
     }
 }
 
