@@ -10,6 +10,8 @@ import { IAssetListStructs } from "./IAssetListStructs.sol";
  * @author Compound
  */
 interface IAssetList is IAssetListErrors, IAssetListStructs {
+    function version() external view returns (string memory);
+
     function numAssets() external view returns (uint8);
     
     function MAX_ASSETS() external view returns (uint8);

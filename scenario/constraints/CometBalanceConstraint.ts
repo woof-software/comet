@@ -4,16 +4,15 @@ import CometActor from '../context/CometActor';
 import { expect } from 'chai';
 import { Requirements } from './Requirements';
 import { baseBalanceOf, exp, factorScale } from '../../test/helpers';
-import { ComparativeAmount, ComparisonOp, getAssetFromName, parseAmount, getExpectedBaseBalance, getToTransferAmount } from '../utils';
+import { ComparativeAmount, ComparisonOp, getAssetFromName, parseAmount, getExpectedBaseBalance, getToTransferAmount, getUsableCollateralIndices } from '../utils';
 import { BigNumber } from 'ethers';
-import { getConfigForScenario } from '../utils/scenarioHelper';
 
 async function borrowBase(borrowActor: CometActor, toBorrowBase: bigint, context: CometContext) {
   const comet = await context.getComet();
   // XXX only use collaterals that are not specified in the requirement or have `gte`
-  const { asset: collateralAsset, borrowCollateralFactor, priceFeed, scale } = await comet.getAssetInfo(
-    getConfigForScenario(context).borrowCollateralIndex
-  );
+  // The first asset can't always back a borrow, e.g. a borrow collateral factor of 0, so the first usable one is taken
+  const [collateralIndex = 0] = await getUsableCollateralIndices(context, 1);
+  const { asset: collateralAsset, borrowCollateralFactor, priceFeed, scale } = await comet.getAssetInfo(collateralIndex);
 
   const collateralToken = context.getAssetByAddress(collateralAsset);
   const baseTokenAddress = await comet.baseToken();

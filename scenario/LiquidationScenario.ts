@@ -161,7 +161,7 @@ scenario(
     cometBalances: async (ctx) => ({
       albert: {
         $base: -getConfigForScenario(ctx).liquidationBase,
-        [`$asset${getConfigForScenario(ctx).borrowCollateralIndex}`]: getConfigForScenario(ctx).liquidationAsset
+        $asset0: getConfigForScenario(ctx).liquidationAsset
       },
       betty: { $base: getConfigForScenario(ctx).liquidationBase }
     }),
@@ -219,7 +219,7 @@ scenario(
     cometBalances: async (ctx) => ({
       albert: {
         $base: -getConfigForScenario(ctx).liquidationBase,
-        [`$asset${getConfigForScenario(ctx).borrowCollateralIndex}`]: getConfigForScenario(ctx).liquidationAsset
+        $asset0: getConfigForScenario(ctx).liquidationAsset
       },
       charles: {
         $base: getConfigForScenario(ctx).liquidationBase
@@ -237,7 +237,9 @@ scenario(
     );
 
     const ab0 = await betty.absorb({ absorber: betty.address, accounts: [albert.address] });
-    expect(ab0.events?.[2]?.event).to.be.equal('Transfer');
+    // Looked up by name, as each seized collateral emits its own AbsorbCollateral before the mint
+    const mintEvent = ab0.events?.find(event => event.event === 'Transfer' && event.args?.to === albert.address);
+    expect(mintEvent).to.not.be.undefined;
 
     const baseBalance = await albert.getCometBaseBalance();
     expect(Number(baseBalance)).to.be.greaterThan(0);

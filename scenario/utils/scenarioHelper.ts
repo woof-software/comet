@@ -14,6 +14,7 @@ const defaultConfig = {
   liquidationBase2: 1000,
   liquidationAsset: 200,
   liquidationAsset1: 1000,
+  liquidationBotAsset: 200,
   liquidationDenominator: 90,
   liquidationDenominator1: 100,
   liquidationNumerator: 90,
@@ -37,8 +38,6 @@ const defaultConfig = {
   // below minBorrowValueThreshold of baseBorrowMin, minBorrowValue worth of base is borrowed instead
   minBorrowValueThreshold: 10,
   minBorrowValue: 100,
-  // Collateral that base borrows are made against when a scenario does not pick one itself
-  borrowCollateralIndex: 0,
 };
 
 export function getConfigForScenario(ctx: CometContext, i?: number) {
@@ -55,6 +54,7 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationBase = 20;
     config.liquidationBase1 = 500;
     config.liquidationAsset = 100;
+    config.liquidationBotAsset = 5000;
     config.rewardsAsset = 100;
     config.rewardsBase = 10;
     config.transferBase = 100;
@@ -69,13 +69,13 @@ export function getConfigForScenario(ctx: CometContext, i?: number) {
     config.liquidationBase = 100;
     config.liquidationBase1 = 1000;
     config.liquidationAsset = 100;
+    config.liquidationBotAsset = 5000;
+    config.rewardsAsset = 100;
+    config.rewardsBase = 20;
     config.liquidationDenominator = 84;
     config.interestSeconds = 70;
     // The market holds ~160 wstETH, so larger borrows exceed the supported utilization
     config.withdrawBase = 100;
-    config.rewardsBase = 100;
-    // rsETH (asset 0) has a borrow collateral factor and supply cap of 0, so borrows are made against WETH
-    config.borrowCollateralIndex = 5;
   }
 
   if (ctx.world.base.network === 'mainnet' && ctx.world.base.deployment === 'weth') {

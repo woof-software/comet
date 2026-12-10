@@ -40,6 +40,8 @@ The list joins two halves in each answer: the asset, scale and price feed come f
 
 Each market has one AssetList proxy (`TransparentUpgradeableProxy`). Its implementation holds the immutable half of the asset configs, and its storage holds the mutable half.
 
+Each market must have its own asset list proxy.
+
 ```mermaid
 flowchart LR
     C["Comet proxy<br/>(CometWithExtendedAssetList)<br/>immutable assetList"] -- "getAssetInfo(i)" --> P["AssetList proxy<br/>storage: factors,<br/>supply caps"]
@@ -65,7 +67,7 @@ The constructor takes up to 24 configs (`MAX_ASSETS`) and checks each one:
 - the price feed has 8 decimals;
 - the token's decimals are at most 19, so the scale fits in `uint64`.
 
-It also stores `numAssets`, `configHash` and `configurator`, the only address allowed to call the setters. `Configurator.deployAssetList` passes its own address, so every implementation it deploys answers only to it.
+It also stores `numAssets`, `configHash` and `configurator`, the only address allowed to call the setters. The factory sets `configurator` to the Configurator proxy it was deployed with, and `Configurator.deployAssetList` reverts with `AssetListConfiguratorMismatch` if a new implementation answers to any other address.
 
 ### Storage config
 
@@ -103,14 +105,14 @@ Unused slots past `numAssets` hold zero, which is why a zero asset address is re
 
 ## 3. Roles
 
-Only the Configurator can write to an AssetList, and only the proxy admin can swap its implementation. Governance controls both.
+Only the Configurator can change a single asset's factors or supply cap, and only the proxy admin can swap the implementation, writing every asset's config as it does. Governance controls both.
 
 | Role | Contract | What it does to the asset list |
 |---|---|---|
 | **Governor** (timelock) | Governor of the Configurator, owner of the proxy admin | Calls every Configurator setter, sets the factories, sets the list proxy once through `setConfiguration` |
-| **Market admin** (L2s with market updates, e.g. Optimism) | `ConfiguratorOptimism` and `CometProxyAdminOptimism`, through `MarketAdminPermissionChecker` | Factor and supply cap setters, `deployAndUpgradeTo`, `deployAndUpgradeAssetListTo`. Not `addAsset`, `updateAsset` or `updateAssetPriceFeed` |
+| **Market admin** (L2s with market updates, e.g. Optimism) | `ConfiguratorOptimism` and `CometProxyAdminOptimism`, through `MarketAdminPermissionChecker` | Factor and supply cap setters, `deployAndUpgradeTo`, `deployUpgradeToAndCall`, `deployAndUpgradeAssetListTo`. Not `addAsset` or `updateAssetPriceFeed`. Trusted: the deploy functions take any `configuratorProxy`, so it can install any implementation on any proxy this admin owns |
 | **Configurator** | `Configurator` / `ConfiguratorOptimism` | The only caller the list's `onlyConfigurator` allows. Keeps the full `AssetConfig[]` of each market as the source of truth |
-| **Proxy admin** | `CometProxyAdmin` | Admin of both the Comet proxy and the AssetList proxy. Upgrades the list when `deployAssetList` returns a new implementation |
+| **Proxy admin** | `CometProxyAdmin` | Admin of both the Comet proxy and the AssetList proxy. Upgrades the list when `deployAssetList` returns a new implementation, calling the list's `setAssetConfigs` (`onlyProxyAdmin`) in the same `upgradeAndCall` |
 | **Asset list factory** | `AssetListFactory` | Deploys a new implementation from the immutable configs. No access control |
 | **Anyone** | — | `Configurator.deployAssetList` and `Configurator.deploy` are open: they only create contracts, which do nothing until the admin upgrades to them |
 
@@ -122,7 +124,7 @@ The proxy admin must be the admin of the AssetList proxy. If the list was deploy
 
 A factor or supply cap change is one Configurator call that takes effect at once: no new AssetList, no new Comet, no upgrade.
 
-Each setter writes the value twice: into the Configurator's `assetConfigs`, so a later deploy uses it, and straight into the list's storage.
+Each setter writes the value twice: into the Configurator's `assetConfigs`, so a later list upgrade uses it, and straight into the list's storage. The second write happens only when the list already holds the asset (its index is below `assetList.numAssets()`). An asset added with `addAsset` but not yet in the list has its value stored in the Configurator only, and it reaches the list with the next list upgrade.
 
 | Configurator setter | Calls on the AssetList | Takes effect |
 |---|---|---|
@@ -130,8 +132,7 @@ Each setter writes the value twice: into the Configurator's `assetConfigs`, so a
 | `updateAssetLiquidateCollateralFactor` | `setLiquidateCollateralFactor` | Immediately |
 | `updateAssetLiquidationFactor` | `setLiquidationFactor` | Immediately |
 | `updateAssetSupplyCap` | `setSupplyCap` | Immediately |
-| `setAssetConfigToAssetList` | `setAssetConfig` | Immediately. Writes all four values, and registers an asset that is new in the immutables |
-| `updateAssetPriceFeed`, `updateAsset`, `addAsset` | Nothing | Only after a new list implementation (see [Deployment Scenarios](#5-deployment-scenarios)) |
+| `updateAssetPriceFeed`, `addAsset` | Nothing | Only after a new list implementation (see [Deployment Scenarios](#5-deployment-scenarios)) |
 
 Each single-factor setter checks the new value against the other two current factors, so the order of changes matters:
 
@@ -157,11 +158,11 @@ The proxy admin redeploys the AssetList only when its immutable half changed. Th
 The constructor stores `configHash` = keccak256 of `TYPEHASH` joined with `abi.encode(immutableConfigs)`. `Configurator.deployAssetList` builds the same hash from its current `assetConfigs` and compares:
 
 1. **Hash matches:** returns the zero address. Nothing is deployed or upgraded.
-2. **Hash differs:** the factory deploys a new implementation, and the proxy admin upgrades the proxy to it.
+2. **Hash differs:** the factory deploys a new implementation, and the proxy admin upgrades the proxy to it with `upgradeAndCall`, calling `setAssetConfigs(getStorageAssetConfig(comet))`. Every asset's factors and supply cap are written from the Configurator in the same transaction, and a new asset is registered.
 
 `deployAssetList` only redeploys an existing list: it reverts with `AssetListNotSet` if the market has no list proxy. A market's first list is deployed outside the Configurator (its implementation straight from the factory, its proxy initialized with `getStorageAssetConfig`) and set with `setConfiguration`.
 
-Without the hash, every Comet redeploy would have to deploy an identical list, or rely on a person deciding whether it changed. With it, `deployAndUpgradeTo` always calls `deployAssetList` and pays only for a hash and a compare when nothing changed. `TYPEHASH` names the config's shape, so a future change to the immutable fields gives a different hash even for the same bytes.
+Without the hash, every Comet redeploy would have to deploy an identical list, or rely on a person deciding whether it changed. With it, `deployAndUpgradeTo` and `deployUpgradeToAndCall` always call `deployAssetList` and pays only for a hash and a compare when nothing changed. `TYPEHASH` names the config's shape, so a future change to the immutable fields gives a different hash even for the same bytes.
 
 The hash covers the configs, not the code. A change to the AssetList logic alone keeps the same hash, so `deployAssetList` will not deploy it.
 
@@ -177,10 +178,10 @@ flowchart TB
     end
     subgraph L["List upgrade"]
         direction TB
-        L1["Immutable change<br/>new asset, price feed"] --> L2["Configurator setter<br/>addAsset, updateAsset, updateAssetPriceFeed"]
+        L1["Immutable change<br/>new asset, price feed"] --> L2["Configurator setter<br/>addAsset, updateAssetPriceFeed"]
         L2 --> L3{"deployAssetList<br/>hash differs?"}
-        L3 -- yes --> L4["Factory deploys a new implementation,<br/>proxy admin upgrades the list proxy,<br/>storage kept"]
-        L4 --> L5["New asset only:<br/>setAssetConfigToAssetList<br/>registers its factors and cap"]
+        L3 -- yes --> L4["Factory deploys a new implementation,<br/>proxy admin upgrades the list proxy"]
+        L4 --> L5["Same call: setAssetConfigs writes<br/>every asset's factors and cap<br/>from the Configurator, registers a new asset"]
     end
     subgraph CU["Comet upgrade"]
         direction TB
@@ -197,16 +198,15 @@ A factor change stops at storage. An immutable change upgrades the list behind t
 | Change | Governance actions | AssetList | Comet |
 |---|---|---|---|
 | Factor or supply cap | `updateAsset…Factor` / `updateAssetSupplyCap` | Storage write | Untouched |
-| New asset | `addAsset`, `deployAndUpgradeAssetListTo`, then `setAssetConfigToAssetList` | New implementation, then the asset registered in storage | Untouched: `numAssets` is read from the list |
-| Price feed | `updateAssetPriceFeed`, `deployAndUpgradeAssetListTo` | New implementation, storage kept | Untouched |
-| Whole asset (`updateAsset`) | `updateAsset`, `deployAndUpgradeAssetListTo`, `setAssetConfigToAssetList` | New implementation if the immutable half changed, storage rewritten | Untouched |
+| New asset | `addAsset`, `deployAndUpgradeAssetListTo` | New implementation; the asset is registered and every storage config rewritten from the Configurator, in the same call | Untouched: `numAssets` is read from the list |
+| Price feed | `updateAssetPriceFeed`, `deployAndUpgradeAssetListTo` | New implementation; every storage config rewritten from the Configurator | Untouched |
 | AssetList code only | Deploy the implementation outside the Configurator, then `proxyAdmin.upgrade(listProxy, impl)` | New implementation, storage kept | Untouched |
 | Comet code or Comet config | Setter, `deployAndUpgradeTo` | Hash matches, nothing happens | New implementation |
 | New list proxy (first migration) | Deploy and `initialize` the proxy, `setConfiguration`, `setAssetListFactory`, `setFactory`, `deployAndUpgradeTo` | New proxy | New implementation: its immutable `assetList` address changes |
 
-A new asset needs `setAssetConfigToAssetList` after the upgrade, because `initialize` ran only once. Until that call, the asset is in the immutables but has no storage config. It reads with zero factors and a zero supply cap, so it cannot be supplied.
+A new asset needs no call after the upgrade. `initialize` runs only once, so the upgrade itself writes the storage configs through `setAssetConfigs`, which registers the new asset with the factors and supply cap the Configurator holds for it. The implementation and the configs change in one transaction, so there is no moment where the asset is listed without its config. If any config breaks the factor rules, the whole upgrade reverts.
 
-A new implementation's storage stays attached by asset address. `getAssetInfoByAddress` finds an asset without scanning: its position in the registered assets is its index in the immutables. To keep that true, `setAssetConfig` reverts with `AssetIndexMismatch` unless the asset's position matches its index, so new assets are registered in the order they were added.
+A new implementation's storage stays attached by asset address. `getAssetInfoByAddress` finds an asset without scanning: its position in the registered assets is its index in the immutables. To keep that true, `setAssetConfigs` reverts with `AssetIndexMismatch(i)` if any asset's position does not match its index, and with `StorageConfigsLengthMismatch` if there is not exactly one config per asset. New assets are appended, so they are registered in the order they were added.
 
 ---
 
@@ -221,7 +221,7 @@ Storage values never need a redeploy. Immutable values need a new AssetList impl
 | Comet implementation | Comet code changed, or any Comet-level config: rates, kinks, governor, pause guardian, base price feed, extension delegate, tracking speeds, reserves, store front price factor |
 | AssetList proxy and Comet implementation | Moving a market to the asset list for the first time, or replacing the list proxy (new `assetList` address) |
 
-`deployAndUpgradeTo` always checks the list first, so one call covers a Comet redeploy that also carries an asset change. `deployAndUpgradeAssetListTo` upgrades the list alone when Comet does not need to change.
+`deployAndUpgradeTo` and `deployUpgradeToAndCall` always check the list first, so one call covers a Comet redeploy that also carries an asset change. `deployAndUpgradeAssetListTo` upgrades the list alone when Comet does not need to change.
 
 ---
 
