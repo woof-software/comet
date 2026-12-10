@@ -8,12 +8,11 @@ import { Contract } from 'ethers';
 const USDS_COMET = '0x5D409e56D886231aDAf00c8775665AD0f9897b56';
 const WBTC_COMET = '0xe85Dc543813B8c2CFEaAc371517b925a166a9293';
 
-// Deployed by 1792676913_asset_list_v2_configurator_migration
-const COMET_PROXY_ADMIN = '0xFC34D8BAC4B7659E0c142746F7DDc071261ff9C2';
-const USDS_ASSET_LIST = '0xCFCf733c0895c90E1818Ec8Bf9e01C9fD13a9160';
-const WBTC_ASSET_LIST = '0x567930eD35167039Bf4D504Bafef671451C9fedD';
-const USDS_COMET_EXT = '0x43E6f9ecc1a9D7422BEFB233131E9d45C3573A68';
-const WBTC_COMET_EXT = '0xf023e55657f47D3a4ADB2e1fD56eD37677412441';
+const COMET_PROXY_ADMIN = '0x6eAB7C2e26333037754C5EB53230CC15F2Fa6ff0';
+const USDS_ASSET_LIST = '0xF6Be9b283aa5fc00dbC6beF56842C7e7AE0C761d';
+const WBTC_ASSET_LIST = '0xD1BAb300A0ee5Df7f3eDd274955fCC461Cb0d8A3';
+const USDS_COMET_EXT = '0x218C02cDBcb1F5dcF3945D58Ffc4565190fa5274';
+const WBTC_COMET_EXT = '0x7903344fB8fe6dAdeE36bdb8d3A2bBa6cfb342f6';
 
 export default migration('1795438413_apply_service_patch_v2_to_usds_and_wbtc', {
   async prepare() {
@@ -50,13 +49,14 @@ Woof proposes applying the service patch V2 to the cUSDSv3 and cWBTCv3 markets o
 
 This proposal takes the governance steps recommended and necessary to update Compound III markets. Simulations have confirmed the market's readiness, as much as possible, using the [Comet scenario suite](https://github.com/compound-finance/comet/tree/main/scenario).
 
-Further detailed information can be found on the corresponding [proposal pull request](<>) and [forum discussion](<>).
+Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/42) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
 
 ### Audit
 
-The Service Patch V2 update has been audited by Certora and full reports can be found here:
+The Service Patch V2 update and the Bytecode Repository Update have been audited by Certora and full reports can be found here:
 
-- [Certora Comet Service Patch V2 Audit](<>)
+- [Certora Comet Service Patch V2 Audit](https://certora.cdn.prismic.io/certora/tdgONoeH6hjany_f_Certora-CompoundSP2Updates-FinalReport.pdf)
+- [Certora Bytecode Repository Update Audit](https://certora.cdn.prismic.io/certora/UmlJY_o6uqaFL_KM_Certora-CompoundBytecodeRepo-PR%2312-FinalReport.pdf)
 
 
 ## Proposal Actions
