@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { DeploymentManager } from '../../../../plugins/deployment_manager/DeploymentManager';
 import { migration } from '../../../../plugins/deployment_manager/Migration';
 import { proposal, ProposalAction } from '../../../../src/deploy';
+import { getSignerForProposal } from '../../../../scenario/utils';
 import { BigNumber, constants, Contract, utils } from 'ethers';
 
 // EIP-1967 admin slot
@@ -81,10 +82,12 @@ export default migration('1792676913_asset_list_v2_configurator_migration', {
     return {};
   },
 
-  async enact(deploymentManager: DeploymentManager) {
+  async enact(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
     const trace = deploymentManager.tracer();
     const ethers = deploymentManager.hre.ethers;
     const { governor, configurator } = await deploymentManager.getContracts();
+    // Registers the proposer, so the follow-up proposal gets another signer in simulations
+    const signer = await getSignerForProposal(deploymentManager, govDeploymentManager);
 
     // Contracts are already deployed, so they are only registered under their aliases for verify and scenarios
     const register = async (alias: string, artifact: string, address: string) => {
@@ -225,7 +228,7 @@ The 23rd - 28th actions set the factory for cUSDCv3, cUSDSv3, cUSDTv3, cWBTCv3, 
 `;
     const txn = await deploymentManager.retry(async () =>
       trace(
-        await governor.propose(...(await proposal(mainnetActions, description)))
+        await governor.connect(signer).propose(...(await proposal(mainnetActions, description)))
       ), 0, 600_000
     );
 
