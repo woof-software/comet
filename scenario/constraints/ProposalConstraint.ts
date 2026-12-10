@@ -78,9 +78,9 @@ export class ProposalConstraint<T extends CometContext> implements StaticConstra
           );
         }
 
-        // temporary hack to skip proposal 580
-        if (proposal.id.eq(580)) {
-          console.log('Skipping proposal 580');
+        // temporary hack to skip proposals 615-617 and 624, which revert on forks (624: its Polygon part)
+        if (proposal.id.eq(615) || proposal.id.eq(616) || proposal.id.eq(617) || proposal.id.eq(624)) {
+          console.log(`Skipping proposal ${proposal.id}`);
           continue;
         }
 
