@@ -121,7 +121,7 @@ async function uploadBytecodes(
   versions: BytecodeVersion[]
 ) {
   const trace = deploymentManager.tracer();
-  const deployer = await localDeveloper(deploymentManager);
+  const deployer = await deploymentManager.getSigner();
   if (!(await l2DeployManager.isDeveloper(deployer.address))) {
     throw new Error(`${deployer.address} is not a Bytecode Repository developer on Optimism`);
   }
@@ -150,7 +150,7 @@ async function deployFromRepository(
   constructorParams: string
 ): Promise<Contract> {
   const ethers = deploymentManager.hre.ethers;
-  const deployer = await localDeveloper(deploymentManager);
+  const deployer = await deploymentManager.getSigner();
   const salt = utils.id(alias);
   const address = await l2DeployManager.computeAddress(version, salt, constructorParams, deployer.address);
   if ((await ethers.provider.getCode(address)) === '0x') {
@@ -163,15 +163,6 @@ async function deployFromRepository(
   return contract;
 }
 
-
-// LOCAL TEST ONLY
-async function localDeveloper(deploymentManager: DeploymentManager) {
-  const developerAddress = '0x9825413dd3875E01B34451A7A7e066b2225a234E';
-  await deploymentManager.hre.network.provider.request({ method: 'hardhat_impersonateAccount', params: [developerAddress] });
-  await deploymentManager.hre.network.provider.request({ method: 'hardhat_setBalance', params: [developerAddress, '0xDE0B6B3A7640000'] });
-  return deploymentManager.hre.ethers.getSigner(developerAddress);
-}
-
 export default migration('1796941366_apply_service_patch_v2_on_optimism', {
   async prepare(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
     const ethers = deploymentManager.hre.ethers;
@@ -179,7 +170,7 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
       configurator,
       timelock
     } = await deploymentManager.getContracts();
-    const l2DeployManager = new Contract(L2_DEPLOY_MANAGER, L2_DEPLOY_MANAGER_ABI, await localDeveloper(deploymentManager));
+    const l2DeployManager = new Contract(L2_DEPLOY_MANAGER, L2_DEPLOY_MANAGER_ABI, await deploymentManager.getSigner());
     const encodeDeploy = async (artifact: string, args: unknown[]) =>
       (await ethers.getContractFactory(artifact)).interface.encodeDeploy(args);
 
