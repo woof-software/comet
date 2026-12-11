@@ -134,19 +134,18 @@ export default async function relayOptimismMessage(
       }
     } else if (target === bridgeReceiver.address) {
       // Cross-chain message passing
-      const proposalCreatedEvent = relayMessageTxn.events.find(event => event.address === bridgeReceiver.address);
-      // The L2 messenger catches a failed call, e.g. out of gas, and only records it
-      if (!proposalCreatedEvent) {
-        throw new Error(
-          `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Message ${messageNonce} to the BridgeReceiver failed on L2, using ${relayMessageTxn.gasUsed} of ${gasLimit} gas`
-        );
+      try {
+        const proposalCreatedEvent = relayMessageTxn.events.find(event => event.address === bridgeReceiver.address);
+        const { args: { id, eta } } = bridgeReceiver.interface.parseLog(proposalCreatedEvent);
+        // Add the proposal to the list of open bridged proposals to be executed after all the messages have been relayed
+        openBridgedProposals.push({ id, eta });
+      } catch (e) {
+        if(relayMessageTxn.events[0].event === 'FailedRelayedMessage'){
+          console.log('Failed to relay message');
+          continue;
+        }
+        throw e;
       }
-      const { args: { id, eta } } = bridgeReceiver.interface.parseLog(proposalCreatedEvent);
-      console.log(
-        `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Queued bridged proposal ${id} using ${relayMessageTxn.gasUsed} of ${gasLimit} gas`
-      );
-      // Add the proposal to the list of open bridged proposals to be executed after all the messages have been relayed
-      openBridgedProposals.push({ id, eta });
     } else {
       throw new Error(
         `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Unrecognized target for cross-chain message`
@@ -173,11 +172,7 @@ export default async function relayOptimismMessage(
         signer.address
       );
     } else {
-      const receipt = await (await bridgeReceiver.executeProposal(id, { gasPrice: 0 })).wait();
-      console.log(
-        `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Executed bridged proposal ${id} using ${receipt.gasUsed} gas`
-      );
-      continue;
+      await bridgeReceiver.executeProposal(id, { gasPrice: 0 });
     }
     console.log(
       `[${governanceDeploymentManager.network} -> ${bridgeDeploymentManager.network}] Executed bridged proposal ${id}`
