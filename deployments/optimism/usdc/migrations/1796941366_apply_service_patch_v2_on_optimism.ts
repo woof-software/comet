@@ -22,76 +22,42 @@ const USDC_COMET = '0x2e44e174f7D53F0212823acC11C01A11d58c5bCB';
 const USDT_COMET = '0x995E394b8B2437aC8Ce61Ee0bC610D617962B214';
 const WETH_COMET = '0xE36A30D249f7761327fd973001A32010b521b6Fd';
 
-// Deployed by the first prepare run, which stopped on an RPC failure. A rerun reuses them instead of deploying again
-const DEPLOYED_CONFIGURATOR_INTERMEDIATE = '0xA6E2174FBa4A13eeFb0006D6A7c4f338B4F1DaC2';
+// Deployed on Optimism ahead of the proposal, from the Bytecode Repository where available
+const CONFIGURATOR_INTERMEDIATE = '0xA6E2174FBa4A13eeFb0006D6A7c4f338B4F1DaC2';
+const CONFIGURATOR_IMPLEMENTATION = '0x069a4A8527Eb55dE75A5F309c3EF16196a6d0844';
+const ASSET_LIST_FACTORY = '0x1D073c96b43fa429f9CA37996A04F4a46b23526b';
+const COMET_FACTORY = '0xB534bd08A60173F7783037ed79bEA90121197128';
+const COMET_PROXY_ADMIN = '0xD48e4e7d395F5e990be0a862B5f5e3bcdB5ae0e3';
 
 // The USDC market lives in this deployment, so it keeps the default aliases
-const MARKETS: { comet: string, assetListAlias: string, cometExtAlias: string, deployedAssetList?: string }[] = [
+const MARKETS = [
   {
     comet: USDC_COMET,
+    assetList: '0x6Af327313876eF9a5D342105747Ebf3aa2543547',
+    cometExt: '0x1e64ECB8CBF3Fc642aE76ca1D5c5F6Ddd6eF9497',
     assetListAlias: 'assetList',
     cometExtAlias: 'comet:implementation:implementation',
-    deployedAssetList: '0x6Af327313876eF9a5D342105747Ebf3aa2543547',
   },
   {
     comet: USDT_COMET,
+    assetList: '0x98fA39d63cD7fa3cB265b8eDEFFf468Dd90509B1',
+    cometExt: '0xa95891B44cE208F80d5d9d4DC435f8f956aFb799',
     assetListAlias: 'usdtAssetList',
     cometExtAlias: 'usdtCometExt',
-    deployedAssetList: '0x98fA39d63cD7fa3cB265b8eDEFFf468Dd90509B1',
   },
   {
     comet: WETH_COMET,
+    assetList: '0xad18D112dA66f2af6921b6105D4acF0a586B37bC',
+    cometExt: '0x3eB48218bD3C0b6C89592d79f6F63dD243D4ca9B',
     assetListAlias: 'wethAssetList',
     cometExtAlias: 'wethCometExt',
   },
 ];
 
-// Bytecode Repository on Optimism. The bytecodes are already sent from Mainnet and only uploaded in prepare
+// The factories deploy from the Optimism L2DeployManager of the Bytecode Repository
 const L2_DEPLOY_MANAGER = '0x373D6c8b977DFD1346b7e30C4A727F3B65a35bAE';
-// Mainnet source of the audited init codes
-const VERSION_CONTROLLER = '0x40F1bbcbbD9351E477a68225D544476DADAE4733';
-
-// Deployed separately from the Bytecode Repository (AssetListFactoryV2 1.0.0 and CometFactoryV2 1.0.3)
-const ASSET_LIST_FACTORY = '0x1D073c96b43fa429f9CA37996A04F4a46b23526b';
-const COMET_FACTORY = '0xB534bd08A60173F7783037ed79bEA90121197128';
-
-type BytecodeVersion = {
-  contractType: string;
-  version: { version: { major: number, minor: number, patch: number }, alternative: string };
-};
-
-function bytecodeVersion(contractType: string, major: number, minor: number, patch: number, alternative = ''): BytecodeVersion {
-  return {
-    contractType: utils.formatBytes32String(contractType),
-    version: { version: { major, minor, patch }, alternative },
-  };
-}
-
-// The same versions as on Mainnet. The Optimism Configurator and CometProxyAdmin also check the market admin,
-// so they are the optimism alternatives (ConfiguratorOptimism and CometProxyAdminOptimism)
-const CONFIGURATOR_VERSION = bytecodeVersion('Configurator', 1, 0, 0, 'optimism');
-const COMET_PROXY_ADMIN_VERSION = bytecodeVersion('CometProxyAdmin', 1, 0, 0, 'optimism');
-const ASSET_LIST_VERSION = bytecodeVersion('AssetList', 2, 0, 0);
-const COMET_EXT_VERSION = bytecodeVersion('CometExtWithAssetList', 1, 2, 2);
-// Deployed by the Comet factory on upgrade
-const COMET_VERSION = bytecodeVersion('CometWithAssetList', 1, 2, 2);
-
-const BYTECODE_VERSION_TYPE = 'tuple(bytes32 contractType, tuple(tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative) version)';
-const VERSION_WITH_ALTERNATIVE_TYPE = 'tuple(tuple(uint64 major, uint64 minor, uint64 patch) version, string alternative)';
-
-const L2_DEPLOY_MANAGER_ABI = [
-  `function deploy(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes32 salt, bytes constructorParams) payable returns (address)`,
-  `function computeAddress(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes32 salt, bytes constructorParams, address deployer) view returns (address)`,
-  `function uploadBytecode(${BYTECODE_VERSION_TYPE} bytecodeVersion, bytes initCode)`,
-  `function versionExists(${BYTECODE_VERSION_TYPE} version) view returns (bool)`,
-  'function bytecodeRequested(bytes32 bytecodeHash) view returns (bytes32)',
-  'function isDeveloper(address account) view returns (bool)',
-];
-
-const VERSION_CONTROLLER_ABI = [
-  `function computeBytecodeHash(bytes32 contractType, ${VERSION_WITH_ALTERNATIVE_TYPE} version) view returns (bytes32)`,
-  `function getVerifiedBytecode(${BYTECODE_VERSION_TYPE} version) view returns (bytes)`,
-];
+const ASSET_LIST_VERSION = { version: { major: 2, minor: 0, patch: 0 }, alternative: '' };
+const COMET_VERSION = { version: { major: 1, minor: 2, patch: 2 }, alternative: '' };
 
 // The factories come from the Bytecode Repository, so they have no artifact here
 const REPOSITORY_FACTORY_ABI = [
@@ -117,241 +83,39 @@ function encodeL2Proposal(actions: L2Action[]): string {
   );
 }
 
-// Each bytecode is sent from Mainnet through CCIP ahead of the migration, which records its hash on Optimism.
-// Anyone can then upload the matching init code. Deploying through the L2DeployManager needs developer access on Optimism
-async function uploadBytecodes(
-  deploymentManager: DeploymentManager,
-  govDeploymentManager: DeploymentManager,
-  l2DeployManager: Contract,
-  versions: BytecodeVersion[]
-) {
-  const trace = deploymentManager.tracer();
-  const deployer = await deploymentManager.getSigner();
-  if (!(await l2DeployManager.isDeveloper(deployer.address))) {
-    throw new Error(`${deployer.address} is not a Bytecode Repository developer on Optimism`);
-  }
-
-  const versionController = new Contract(VERSION_CONTROLLER, VERSION_CONTROLLER_ABI, await govDeploymentManager.getSigner());
-  for (const version of versions) {
-    if (await l2DeployManager.versionExists(version)) continue;
-    const label = `${utils.parseBytes32String(version.contractType)} ${Object.values(version.version.version).join('.')}${version.version.alternative ? ` (${version.version.alternative})` : ''}`;
-    const bytecodeHash = await versionController.computeBytecodeHash(version.contractType, version.version);
-    if ((await l2DeployManager.bytecodeRequested(bytecodeHash)) === constants.HashZero) {
-      throw new Error(`${label} is not sent to Optimism yet`);
-    }
-    const initCode = await versionController.getVerifiedBytecode(version);
-    await deploymentManager.retry(async () => (await l2DeployManager.uploadBytecode(version, initCode)).wait());
-    trace(`Uploaded ${label} to Optimism`);
-  }
-}
-
-const CODE_VISIBLE_POLL_INTERVAL = 2_000;
-const CODE_VISIBLE_TIMEOUT = 120_000;
-
-// CREATE2 through the L2DeployManager: the address only depends on the deployer, salt and arguments, so an existing deployment is reused
-async function deployFromRepository(
-  deploymentManager: DeploymentManager,
-  l2DeployManager: Contract,
-  alias: string,
-  artifact: string,
-  version: BytecodeVersion,
-  constructorParams: string
-): Promise<Contract> {
-  const ethers = deploymentManager.hre.ethers;
-  const deployer = await deploymentManager.getSigner();
-  const salt = utils.id(alias);
-  const address = await l2DeployManager.computeAddress(version, salt, constructorParams, deployer.address);
-  const isDeployed = async () => (await ethers.provider.getCode(address)) !== '0x';
-  // A deployment sent by an attempt whose receipt timed out can still land, and deploying again would revert
-  await deploymentManager.retry(async () => {
-    if (await isDeployed()) return;
-    await (await l2DeployManager.connect(deployer).deploy(version, salt, constructorParams)).wait();
-  });
-  // The RPC can answer from a node that has not seen the deployment yet, and the next transaction may use the contract
-  const deadline = Date.now() + CODE_VISIBLE_TIMEOUT;
-  while (!(await isDeployed())) {
-    if (Date.now() > deadline) throw new Error(`${alias} ${address} has no code ${CODE_VISIBLE_TIMEOUT / 1000}s after deploying`);
-    await new Promise((resolve) => setTimeout(resolve, CODE_VISIBLE_POLL_INTERVAL));
-  }
-  const contract = await ethers.getContractAt(artifact, address);
-  await deploymentManager.putAlias(alias, contract);
-  return contract;
-}
-
-async function readSlotAddress(deploymentManager: DeploymentManager, address: string, slot: string): Promise<string> {
-  return utils.getAddress(utils.hexDataSlice(await deploymentManager.hre.ethers.provider.getStorageAt(address, slot), 12));
-}
-
-// Registers a contract the first prepare run deployed, or deploys it when there is none
-async function reuseOrDeploy(
-  deploymentManager: DeploymentManager,
-  alias: string,
-  artifact: string,
-  deployedAddress: string | undefined,
-  deploy: () => Promise<Contract>
-): Promise<Contract> {
-  if (!deployedAddress) return deploy();
-  const ethers = deploymentManager.hre.ethers;
-  if ((await ethers.provider.getCode(deployedAddress)) === '0x') throw new Error(`${alias} ${deployedAddress} has no code`);
-  const contract = await ethers.getContractAt(artifact, deployedAddress);
-  await deploymentManager.putAlias(alias, contract);
-  return contract;
-}
-
 export default migration('1796941366_apply_service_patch_v2_on_optimism', {
-  async prepare(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
-    const ethers = deploymentManager.hre.ethers;
-    const {
-      configurator,
-      timelock
-    } = await deploymentManager.getContracts();
-    const l2DeployManager = new Contract(L2_DEPLOY_MANAGER, L2_DEPLOY_MANAGER_ABI, await deploymentManager.getSigner());
-    const encodeDeploy = async (artifact: string, args: unknown[]) =>
-      (await ethers.getContractFactory(artifact)).interface.encodeDeploy(args);
-
-    // The factories are deployed separately, the Comet bytecode is deployed by the Comet factory on upgrade
-    await uploadBytecodes(deploymentManager, govDeploymentManager, l2DeployManager, [
-      CONFIGURATOR_VERSION,
-      COMET_PROXY_ADMIN_VERSION,
-      ASSET_LIST_VERSION,
-      COMET_EXT_VERSION,
-      COMET_VERSION,
-    ]);
-
-    // Not in the Bytecode Repository, only used during the migration. Forced, so the alias always points to a fresh contract.
-    // The Optimism Configurator stores the market admin permission checker, so it has its own storage layout
-    const configuratorIntermediate = await reuseOrDeploy(
-      deploymentManager,
-      'configuratorIntermediate',
-      'ConfiguratorIntermediateOptimism',
-      DEPLOYED_CONFIGURATOR_INTERMEDIATE,
-      () => deploymentManager.deploy('configuratorIntermediate', 'migration/ConfiguratorIntermediateOptimism.sol', [], true)
-    );
-
-    // Configurator
-    const configuratorImplementation = await deployFromRepository(
-      deploymentManager,
-      l2DeployManager,
-      'configurator:implementation',
-      'ConfiguratorOptimism',
-      CONFIGURATOR_VERSION,
-      '0x'
-    );
-
-    // Factories are already deployed, so they are only registered under their aliases for verify and scenarios
-    const assetListFactory = await ethers.getContractAt('AssetListFactory', ASSET_LIST_FACTORY);
-    await deploymentManager.putAlias('assetListFactory', assetListFactory);
-    const cometFactory = await ethers.getContractAt('CometFactoryWithExtendedAssetList', COMET_FACTORY);
-    await deploymentManager.putAlias('cometFactory', cometFactory);
-
-    // New CometProxyAdmin, owned by the local Timelock. The proposal sets its market admin permission checker
-    const cometAdmin = await deployFromRepository(
-      deploymentManager,
-      l2DeployManager,
-      'cometAdmin',
-      'CometProxyAdminOptimism',
-      COMET_PROXY_ADMIN_VERSION,
-      await encodeDeploy('CometProxyAdminOptimism', [timelock.address])
-    );
-
-    // Asset lists are built from the current configs: immutable part in the implementation, storage part in initialize
-    const oldConfigurator = (await ethers.getContractAt('ConfiguratorV1', configurator.address)) as ConfiguratorV1;
-    const assetLists: Record<string, string> = {};
-    const cometExts: Record<string, string> = {};
-    for (const market of MARKETS) {
-      const { assetConfigs } = await oldConfigurator.getConfiguration(market.comet);
-      const comet = await ethers.getContractAt('CometInterface', market.comet);
-
-      const assetListImplementation = await deployFromRepository(
-        deploymentManager,
-        l2DeployManager,
-        `${market.assetListAlias}:implementation`,
-        'AssetList',
-        ASSET_LIST_VERSION,
-        await encodeDeploy('AssetList', [assetConfigs.map(({ asset, priceFeed }) => ({ asset, priceFeed })), configurator.address])
-      );
-      // Not in the Bytecode Repository
-      const assetList = await reuseOrDeploy(
-        deploymentManager,
-        market.assetListAlias,
-        'TransparentUpgradeableProxy',
-        market.deployedAssetList,
-        () => deploymentManager.deploy(
-          market.assetListAlias,
-          'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
-          [
-            assetListImplementation.address,
-            cometAdmin.address,
-            assetListImplementation.interface.encodeFunctionData('initialize', [
-              assetConfigs.map(({ borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }) => (
-                { borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }
-              )),
-            ]),
-          ],
-          true
-        )
-      );
-      // A reused proxy must point to this implementation and admin
-      const assetListImplementationAddress = await readSlotAddress(deploymentManager, assetList.address, IMPLEMENTATION_SLOT);
-      const assetListAdmin = await readSlotAddress(deploymentManager, assetList.address, ADMIN_SLOT);
-      if (assetListImplementationAddress !== assetListImplementation.address || assetListAdmin !== cometAdmin.address) {
-        throw new Error(`${market.assetListAlias} ${assetList.address} has implementation ${assetListImplementationAddress} and admin ${assetListAdmin}`);
-      }
-      const cometExt = await deployFromRepository(
-        deploymentManager,
-        l2DeployManager,
-        market.cometExtAlias,
-        'CometExt',
-        COMET_EXT_VERSION,
-        await encodeDeploy('CometExt', [{
-          name32: utils.formatBytes32String(await comet.name()),
-          symbol32: utils.formatBytes32String(await comet.symbol()),
-        }])
-      );
-
-      assetLists[market.comet] = assetList.address;
-      cometExts[market.comet] = cometExt.address;
-    }
-
-    // Switch the alias to the new Configurator ABI for enact, verify and scenarios
-    await deploymentManager.putAlias(
-      'configurator',
-      await ethers.getContractAt('ConfiguratorOptimism', configurator.address)
-    );
-
-    return {
-      configuratorIntermediate: configuratorIntermediate.address,
-      configuratorImplementation: configuratorImplementation.address,
-      assetListFactory: assetListFactory.address,
-      cometFactory: cometFactory.address,
-      cometAdmin: cometAdmin.address,
-      assetLists,
-      cometExts,
-    };
+  async prepare() {
+    return {};
   },
 
-  async enact(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager,
-    {
-      configuratorIntermediate: configuratorIntermediateAddress,
-      configuratorImplementation: configuratorImplementationAddress,
-      assetListFactory: assetListFactoryAddress,
-      cometFactory: cometFactoryAddress,
-      cometAdmin: cometAdminAddress,
-      assetLists,
-      cometExts,
-    }
-  ) {
+  async enact(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
     const trace = deploymentManager.tracer();
     const ethers = deploymentManager.hre.ethers;
     const { bridgeReceiver, configurator } = await deploymentManager.getContracts();
     const { governor, opL1CrossDomainMessenger } = await govDeploymentManager.getContracts();
+
+    // Contracts are already deployed, so they are only registered under their aliases for verify and scenarios
+    const register = async (alias: string, artifact: string, address: string) => {
+      await deploymentManager.putAlias(alias, await ethers.getContractAt(artifact, address));
+    };
+    await register('configuratorIntermediate', 'ConfiguratorIntermediateOptimism', CONFIGURATOR_INTERMEDIATE);
+    await register('configurator:implementation', 'ConfiguratorOptimism', CONFIGURATOR_IMPLEMENTATION);
+    await register('assetListFactory', 'AssetListFactory', ASSET_LIST_FACTORY);
+    await register('cometFactory', 'CometFactoryWithExtendedAssetList', COMET_FACTORY);
+    await register('cometAdmin', 'CometProxyAdminOptimism', COMET_PROXY_ADMIN);
+    for (const market of MARKETS) {
+      await register(market.assetListAlias, 'AssetList', market.assetList);
+      await register(market.cometExtAlias, 'CometExt', market.cometExt);
+    }
+    // The new Configurator ABI
+    await register('configurator', 'ConfiguratorOptimism', configurator.address);
 
     // The cometAdmin alias already points to the new admin, so the current one is read from the proxy
     const oldCometAdmin = await ethers.getContractAt(
       'CometProxyAdminOptimism',
       utils.getAddress(utils.hexDataSlice(await ethers.provider.getStorageAt(configurator.address, ADMIN_SLOT), 12))
     );
-    const newCometAdmin = await ethers.getContractAt('CometProxyAdminOptimism', cometAdminAddress);
+    const newCometAdmin = await ethers.getContractAt('CometProxyAdminOptimism', COMET_PROXY_ADMIN);
     const configuratorIntermediate = await ethers.getContractAt('ConfiguratorIntermediateOptimism', configurator.address);
     const newConfigurator = await ethers.getContractAt('ConfiguratorOptimism', configurator.address);
     const oldConfigurator = (await ethers.getContractAt('ConfiguratorV1', configurator.address)) as ConfiguratorV1;
@@ -361,13 +125,13 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
     const configurationFields = newConfigurator.interface.getFunction('setConfiguration').inputs[1].components
       .map(({ name }) => name);
     const configurations: Record<string, Record<string, unknown>> = {};
-    for (const { comet } of MARKETS) {
+    for (const { comet, assetList, cometExt } of MARKETS) {
       const configurationV1 = await oldConfigurator.getConfiguration(comet);
       configurations[comet] = {
         ...Object.fromEntries(configurationFields.map((field) => [field, configurationV1[field as keyof typeof configurationV1]])),
-        extensionDelegate: cometExts[comet],
+        extensionDelegate: cometExt,
         maxSupportedUtilization: MAX_SUPPORTED_UTILIZATION,
-        assetList: assetLists[comet],
+        assetList,
       };
     }
 
@@ -384,7 +148,7 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorIntermediateAddress],
+        args: [configurator.address, CONFIGURATOR_INTERMEDIATE],
       },
       {
         contract: configuratorIntermediate,
@@ -394,22 +158,22 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
       {
         contract: oldCometAdmin,
         signature: 'upgrade(address,address)',
-        args: [configurator.address, configuratorImplementationAddress],
+        args: [configurator.address, CONFIGURATOR_IMPLEMENTATION],
       },
       {
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [configurator.address, cometAdminAddress],
+        args: [configurator.address, COMET_PROXY_ADMIN],
       },
       ...MARKETS.map(({ comet }) => ({
         contract: oldCometAdmin,
         signature: 'changeProxyAdmin(address,address)',
-        args: [comet, cometAdminAddress],
+        args: [comet, COMET_PROXY_ADMIN],
       })),
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setAssetListFactory(address,address)',
-        args: [comet, assetListFactoryAddress],
+        args: [comet, ASSET_LIST_FACTORY],
       })),
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
@@ -419,7 +183,7 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
       ...MARKETS.map(({ comet }) => ({
         contract: newConfigurator,
         signature: 'setFactory(address,address)',
-        args: [comet, cometFactoryAddress],
+        args: [comet, COMET_FACTORY],
       })),
     ];
 
@@ -484,7 +248,7 @@ The Optimism Configurator and CometProxyAdmin also let the market admin update t
 
 This proposal takes the governance steps recommended and necessary to update Compound III markets. Simulations have confirmed the market's readiness, as much as possible, using the [Comet scenario suite](https://github.com/compound-finance/comet/tree/main/scenario).
 
-Further detailed information can be found on the corresponding [proposal pull request](<>) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
+Further detailed information can be found on the corresponding [proposal pull request](https://github.com/Compound-Foundation/comet/pull/45) and [forum discussion](https://www.comp.xyz/t/comet-v3-service-patch-2-v1-2-2/8326).
 
 ### Audit
 
@@ -590,8 +354,8 @@ The third action sends a message to Optimism to deploy and upgrade cWETHv3 to th
       const { version, alternative } = await factory.version();
       expect(await factory.bytecodeProvider()).to.equal(L2_DEPLOY_MANAGER);
       expect(await factory.timelock()).to.equal(timelock.address);
-      expect([version.major, version.minor, version.patch].map(Number)).to.deep.equal(Object.values(deployedVersion.version.version));
-      expect(alternative).to.equal(deployedVersion.version.alternative);
+      expect([version.major, version.minor, version.patch].map(Number)).to.deep.equal(Object.values(deployedVersion.version));
+      expect(alternative).to.equal(deployedVersion.alternative);
     }
 
     for (const market of MARKETS) {
