@@ -14,6 +14,7 @@ import {
 import { execSync } from 'child_process';
 import { existsSync, unlinkSync } from 'fs';
 import { CometContext } from '../context/CometContext';
+import { getConfigForScenario } from './scenarioHelper';
 import CometAsset from '../context/CometAsset';
 import { exp } from '../../test/helpers';
 import { DeploymentManager } from '../../plugins/deployment_manager';
@@ -1131,6 +1132,8 @@ export async function tenderlyExecute(
               timestamp: currentBdm.hre.ethers.utils.hexlify(Number(timestamp))
             },
             input: msg.callData,
+            // Tenderly rejects a sender without funds even at a zero gas price
+            state_objects: { [msg.signer.toLowerCase()]: { balance: utils.parseEther('1').toHexString() } },
             save: true,
             save_if_fails: true,
             gas_price: 0,
@@ -2067,6 +2070,16 @@ export async function supportsExtendedPause(ctx: CometContext): Promise<boolean>
   }
 }
 
+/// The first collateral with a non-zero borrow collateral factor. Supply caps aren't checked, they are bumped when supplying
+export async function getFirstBorrowableCollateralIndex(ctx: CometContext): Promise<number> {
+  const comet = await ctx.getComet();
+  const numAssets = await comet.numAssets();
+  for (let index = 0; index < numAssets; index++) {
+    if (!(await comet.getAssetInfo(index)).borrowCollateralFactor.isZero()) return index;
+  }
+  throw new Error('No collateral can back a borrow');
+}
+
 // returns indices of collaterals that have a supply cap and all collateral factors above zero.
 // pass `amount` to get only the first N of them, omit it to get all.
 export async function getUsableCollateralIndices(ctx: CometContext, amount?: number): Promise<number[]> {
@@ -2100,11 +2113,12 @@ export async function getMinimumBorrowAmounts(context: CometContext, collateralI
   const factorScale = (await comet.factorScale()).toBigInt();
 
   // baseBorrowMin is an amount of the base token, not USD. Some markets set it to almost nothing (1 wei of USDC),
-  // which makes a meaningless borrow, so below $10 borrow $100 worth of base instead.
+  // which makes a meaningless borrow, so below the threshold (USD on most markets) borrow a fixed value of base instead.
+  const { minBorrowValueThreshold, minBorrowValue } = getConfigForScenario(context, collateralIndex);
   const baseBorrowMin = (await comet.baseBorrowMin()).toBigInt();
-  const baseBorrowMinUsd = (baseBorrowMin * basePrice) / baseScale;
-  const borrowAmount = baseBorrowMinUsd < 10n * priceScale
-    ? (100n * priceScale * baseScale) / basePrice
+  const baseBorrowMinValue = (baseBorrowMin * basePrice) / baseScale;
+  const borrowAmount = baseBorrowMinValue < BigInt(minBorrowValueThreshold) * priceScale
+    ? (BigInt(minBorrowValue) * priceScale * baseScale) / basePrice
     : (baseBorrowMin * 3n) / 2n;
 
   const {
