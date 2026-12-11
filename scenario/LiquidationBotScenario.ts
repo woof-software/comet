@@ -1,6 +1,6 @@
 import { CometContext, scenario } from './context/CometContext';
 import { expect } from 'chai';
-import { isValidAssetIndex, matchesDeployment, MAX_ASSETS, timeUntilUnderwater } from './utils';
+import { getUsableCollateralIndices, isValidAssetIndex, matchesDeployment, MAX_ASSETS, timeUntilUnderwater } from './utils';
 import { ethers, event, exp, wait } from '../test/helpers';
 import CometActor from './context/CometActor';
 import { CometInterface, OnChainLiquidator } from '../build/types';
@@ -544,14 +544,15 @@ scenario(
         $comet: { $base: getConfigForScenario(ctx).liquidationBase },
       }
     ),
-    cometBalances: async (ctx) =>  (
-      {
+    cometBalances: async (ctx) => {
+      const [collateralIndex] = await getUsableCollateralIndices(ctx, 1);
+      return {
         albert: {
-          $asset0: ` == ${getConfigForScenario(ctx).liquidationAsset}`,
+          [`$asset${collateralIndex}`]: ` == ${getConfigForScenario(ctx).liquidationBotAsset}`,
         },
         betty: { $base: getConfigForScenario(ctx).liquidationBase1 },
-      }
-    )
+      };
+    }
   },
   async ({ comet, actors }, _context, world) => {
     const { albert, betty } = actors;
@@ -582,12 +583,14 @@ scenario(
     ) as OnChainLiquidator;
 
     const baseToken = await comet.baseToken();
-    const { asset: collateralAssetAddress, scale } = await comet.getAssetInfo(0);
+    const baseScale = await comet.baseScale();
+    const [collateralIndex] = await getUsableCollateralIndices(_context, 1);
+    const { asset: collateralAssetAddress } = await comet.getAssetInfo(collateralIndex);
 
     const initialRecipientBalance = await betty.getErc20Balance(baseToken);
     const [initialNumAbsorbs, initialNumAbsorbed] = await comet.liquidatorPoints(betty.address);
 
-    const borrowCapacity = await borrowCapacityForAsset(comet, albert, 0);
+    const borrowCapacity = await borrowCapacityForAsset(comet, albert, collateralIndex);
     const borrowAmount = (borrowCapacity.mul(getConfigForScenario(_context).liquidationDenominator)).div(100n);
 
     await albert.withdrawAsset({
@@ -618,7 +621,7 @@ scenario(
       [ethers.constants.MaxUint256],
       flashLoanPool.tokenAddress,
       flashLoanPool.poolFee,
-      scale.mul(1_000_000) // liquidation threshold of 1M units of base asset
+      baseScale.mul(1_000_000) // liquidation threshold of 1M units of base asset
     ));
 
     expect(event(tx, 3)).to.deep.equal({
@@ -659,14 +662,15 @@ scenario(
         $comet: { $base: getConfigForScenario(ctx).liquidationBase },
       }
     ),
-    cometBalances: async (ctx) => (
-      {
+    cometBalances: async (ctx) => {
+      const [collateralIndex] = await getUsableCollateralIndices(ctx, 1);
+      return {
         albert: {
-          $asset0: ` == ${getConfigForScenario(ctx).liquidationAsset}}`,
+          [`$asset${collateralIndex}`]: ` == ${getConfigForScenario(ctx).liquidationBotAsset}`,
         },
         betty: { $base: getConfigForScenario(ctx).liquidationBase1 },
-      }
-    )
+      };
+    }
   },
   async ({ comet, actors }, _context, world) => {
     const { albert, betty } = actors;
@@ -697,12 +701,13 @@ scenario(
     ) as OnChainLiquidator;
 
     const baseToken = await comet.baseToken();
-    const { asset: collateralAssetAddress } = await comet.getAssetInfo(0);
+    const [collateralIndex] = await getUsableCollateralIndices(_context, 1);
+    const { asset: collateralAssetAddress } = await comet.getAssetInfo(collateralIndex);
 
     const initialRecipientBalance = await betty.getErc20Balance(baseToken);
     const [initialNumAbsorbs, initialNumAbsorbed] = await comet.liquidatorPoints(betty.address);
 
-    const borrowCapacity = await borrowCapacityForAsset(comet, albert, 0);
+    const borrowCapacity = await borrowCapacityForAsset(comet, albert, collateralIndex);
     const borrowAmount = (borrowCapacity.mul(getConfigForScenario(_context).liquidationDenominator)).div(100n);
 
     await albert.withdrawAsset({

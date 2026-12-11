@@ -34,7 +34,8 @@ scenario(
       await world.increaseTime(timeBeforeLiquidation);
     }
 
-    await betty.withdrawAsset({ asset: baseToken, amount: BigInt(getConfigForScenario(context).liquidationBase) / 100n * baseScale.toBigInt() }); // force accrue
+    // Scaled before dividing, so small liquidationBase values (e.g. 20 WBTC) do not round down to zero
+    await betty.withdrawAsset({ asset: baseToken, amount: BigInt(getConfigForScenario(context).liquidationBase) * baseScale.toBigInt() / 100n }); // force accrue
 
     expect(await comet.isLiquidatable(albert.address)).to.be.true;
   }
@@ -239,7 +240,9 @@ scenario(
     );
 
     const ab0 = await betty.absorb({ absorber: betty.address, accounts: [albert.address] });
-    expect(ab0.events?.[2]?.event).to.be.equal('Transfer');
+    // Looked up by name, as each seized collateral emits its own AbsorbCollateral before the mint
+    const mintEvent = ab0.events?.find(event => event.event === 'Transfer' && event.args?.to === albert.address);
+    expect(mintEvent).to.not.be.undefined;
 
     const baseBalance = await albert.getCometBaseBalance();
     expect(Number(baseBalance)).to.be.greaterThan(0);

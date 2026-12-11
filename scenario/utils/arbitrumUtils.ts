@@ -37,7 +37,8 @@ export async function estimateL2Transaction(
   const bytesLength = utils.hexDataLength(data);
   // https://etherscan.io/address/0x5aed5f8a1e3607476f1f81c3d8fe126deb0afe94#code
   // calculateRetryableSubmissionFee
-  const submissionCost = (1400 + 6 * bytesLength) * l1GasPrice;
+  // BigNumber, since the cost of a large message is above the safe integer range
+  const submissionCost = BigNumber.from(1400 + 6 * bytesLength).mul(l1GasPrice);
   const submissionCostWithMargin = utils.parseUnits('10', 'gwei').add(submissionCost);
 
   const deposit = submissionCostWithMargin.add(l2GasLimit.mul(l2GasPrice));
