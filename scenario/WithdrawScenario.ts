@@ -1867,6 +1867,11 @@ scenario(
     expect(await comet.getUtilization()).to.be.at.most(maxSupportedUtilization);
 
     const albertBalance = (await comet.balanceOf(albert.address)).toBigInt();
+    // On a small market the interest albert earned can exceed the cash Comet holds
+    const cometCash = await baseToken.balanceOf(comet.address);
+    if (cometCash < albertBalance) {
+      await addTokenBalance(context, baseToken.address, comet.address, albertBalance - cometCash);
+    }
     const albertBalanceBefore = await baseToken.balanceOf(albert.address);
     const albertPrincipalBefore = (await comet.userBasic(albert.address)).principal.toBigInt();
     const totalSupplyBaseBefore = (await comet.totalsBasic()).totalSupplyBase.toBigInt();
