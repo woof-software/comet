@@ -22,17 +22,22 @@ const USDC_COMET = '0x2e44e174f7D53F0212823acC11C01A11d58c5bCB';
 const USDT_COMET = '0x995E394b8B2437aC8Ce61Ee0bC610D617962B214';
 const WETH_COMET = '0xE36A30D249f7761327fd973001A32010b521b6Fd';
 
+// Deployed by the first prepare run, which stopped on an RPC failure. A rerun reuses them instead of deploying again
+const DEPLOYED_CONFIGURATOR_INTERMEDIATE = '0xA6E2174FBa4A13eeFb0006D6A7c4f338B4F1DaC2';
+
 // The USDC market lives in this deployment, so it keeps the default aliases
-const MARKETS = [
+const MARKETS: { comet: string, assetListAlias: string, cometExtAlias: string, deployedAssetList?: string }[] = [
   {
     comet: USDC_COMET,
     assetListAlias: 'assetList',
     cometExtAlias: 'comet:implementation:implementation',
+    deployedAssetList: '0x6Af327313876eF9a5D342105747Ebf3aa2543547',
   },
   {
     comet: USDT_COMET,
     assetListAlias: 'usdtAssetList',
     cometExtAlias: 'usdtCometExt',
+    deployedAssetList: '0x98fA39d63cD7fa3cB265b8eDEFFf468Dd90509B1',
   },
   {
     comet: WETH_COMET,
@@ -163,6 +168,26 @@ async function deployFromRepository(
   return contract;
 }
 
+async function readSlotAddress(deploymentManager: DeploymentManager, address: string, slot: string): Promise<string> {
+  return utils.getAddress(utils.hexDataSlice(await deploymentManager.hre.ethers.provider.getStorageAt(address, slot), 12));
+}
+
+// Registers a contract the first prepare run deployed, or deploys it when there is none
+async function reuseOrDeploy(
+  deploymentManager: DeploymentManager,
+  alias: string,
+  artifact: string,
+  deployedAddress: string | undefined,
+  deploy: () => Promise<Contract>
+): Promise<Contract> {
+  if (!deployedAddress) return deploy();
+  const ethers = deploymentManager.hre.ethers;
+  if ((await ethers.provider.getCode(deployedAddress)) === '0x') throw new Error(`${alias} ${deployedAddress} has no code`);
+  const contract = await ethers.getContractAt(artifact, deployedAddress);
+  await deploymentManager.putAlias(alias, contract);
+  return contract;
+}
+
 export default migration('1796941366_apply_service_patch_v2_on_optimism', {
   async prepare(deploymentManager: DeploymentManager, govDeploymentManager: DeploymentManager) {
     const ethers = deploymentManager.hre.ethers;
@@ -185,11 +210,12 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
 
     // Not in the Bytecode Repository, only used during the migration. Forced, so the alias always points to a fresh contract.
     // The Optimism Configurator stores the market admin permission checker, so it has its own storage layout
-    const configuratorIntermediate = await deploymentManager.deploy(
+    const configuratorIntermediate = await reuseOrDeploy(
+      deploymentManager,
       'configuratorIntermediate',
-      'migration/ConfiguratorIntermediateOptimism.sol',
-      [],
-      true
+      'ConfiguratorIntermediateOptimism',
+      DEPLOYED_CONFIGURATOR_INTERMEDIATE,
+      () => deploymentManager.deploy('configuratorIntermediate', 'migration/ConfiguratorIntermediateOptimism.sol', [], true)
     );
 
     // Configurator
@@ -235,20 +261,32 @@ export default migration('1796941366_apply_service_patch_v2_on_optimism', {
         await encodeDeploy('AssetList', [assetConfigs.map(({ asset, priceFeed }) => ({ asset, priceFeed })), configurator.address])
       );
       // Not in the Bytecode Repository
-      const assetList = await deploymentManager.deploy(
+      const assetList = await reuseOrDeploy(
+        deploymentManager,
         market.assetListAlias,
-        'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
-        [
-          assetListImplementation.address,
-          cometAdmin.address,
-          assetListImplementation.interface.encodeFunctionData('initialize', [
-            assetConfigs.map(({ borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }) => (
-              { borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }
-            )),
-          ]),
-        ],
-        true
+        'TransparentUpgradeableProxy',
+        market.deployedAssetList,
+        () => deploymentManager.deploy(
+          market.assetListAlias,
+          'vendor/proxy/transparent/TransparentUpgradeableProxy.sol',
+          [
+            assetListImplementation.address,
+            cometAdmin.address,
+            assetListImplementation.interface.encodeFunctionData('initialize', [
+              assetConfigs.map(({ borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }) => (
+                { borrowCollateralFactor, liquidateCollateralFactor, liquidationFactor, supplyCap }
+              )),
+            ]),
+          ],
+          true
+        )
       );
+      // A reused proxy must point to this implementation and admin
+      const assetListImplementationAddress = await readSlotAddress(deploymentManager, assetList.address, IMPLEMENTATION_SLOT);
+      const assetListAdmin = await readSlotAddress(deploymentManager, assetList.address, ADMIN_SLOT);
+      if (assetListImplementationAddress !== assetListImplementation.address || assetListAdmin !== cometAdmin.address) {
+        throw new Error(`${market.assetListAlias} ${assetList.address} has implementation ${assetListImplementationAddress} and admin ${assetListAdmin}`);
+      }
       const cometExt = await deployFromRepository(
         deploymentManager,
         l2DeployManager,
