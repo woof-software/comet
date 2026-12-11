@@ -1085,6 +1085,9 @@ export async function tenderlyExecute(
         const maxEta = Math.max(...proposals.map(p => Number(p.eta || 0))) + delay.toNumber();
         const T0L2 = Math.max(latestL2.timestamp, maxEta + 1);
         const B0L2 = Number(latestL2.number) + 1;
+        // TEMP DEBUG: remove after the CI run
+        console.log(`[TEMP DEBUG] ${relayMessages.length} cached relay messages, latest L2 block ${latestL2.number}, T0L2 ${T0L2}`);
+        for (const msg of relayMessages) console.log(`[TEMP DEBUG] cached ${msg.callData.slice(0, 10)} to ${msg.messenger} from ${msg.signer}`);
 
         let previousBlock = latestL2.number;
         let previousTimestamp = T0L2;
@@ -1117,7 +1120,9 @@ export async function tenderlyExecute(
 
         if (simsL2.length > 0) {
           const bundle2 = await simulateBundle(currentBdm, simsL2, Number(B0L2));
-          
+          // TEMP DEBUG: remove after the CI run
+          for (const entry of bundle2) console.log('[TEMP DEBUG] L2 sim', entry?.simulation?.id, entry?.simulation?.input?.slice(0, 10), entry?.simulation?.status, entry?.transaction?.error_message, JSON.stringify(entry ?? null).slice(0, 300));
+
           // filter from bundle every entry with simulation.input that starts with 0x0d61b519 i.e. executeProposal(uint256)
           const filteredBundle = bundle2.filter(entry => entry.simulation.input.startsWith(executeProposalSig));
           for (const sim of filteredBundle) {

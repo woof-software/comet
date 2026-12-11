@@ -171,6 +171,8 @@ export default async function relayOptimismMessage(
         callData,
         signer.address
       );
+      // TEMP DEBUG: remove after the CI run
+      console.log(`[TEMP DEBUG] stashed executeProposal ${id} from ${signer.address}`);
     } else {
       await bridgeReceiver.executeProposal(id, { gasPrice: 0 });
     }
