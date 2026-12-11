@@ -145,6 +145,9 @@ async function uploadBytecodes(
   }
 }
 
+const CODE_VISIBLE_POLL_INTERVAL = 2_000;
+const CODE_VISIBLE_TIMEOUT = 120_000;
+
 // CREATE2 through the L2DeployManager: the address only depends on the deployer, salt and arguments, so an existing deployment is reused
 async function deployFromRepository(
   deploymentManager: DeploymentManager,
@@ -158,10 +161,17 @@ async function deployFromRepository(
   const deployer = await deploymentManager.getSigner();
   const salt = utils.id(alias);
   const address = await l2DeployManager.computeAddress(version, salt, constructorParams, deployer.address);
-  if ((await ethers.provider.getCode(address)) === '0x') {
-    await deploymentManager.retry(async () =>
-      (await l2DeployManager.connect(deployer).deploy(version, salt, constructorParams)).wait()
-    );
+  const isDeployed = async () => (await ethers.provider.getCode(address)) !== '0x';
+  // A deployment sent by an attempt whose receipt timed out can still land, and deploying again would revert
+  await deploymentManager.retry(async () => {
+    if (await isDeployed()) return;
+    await (await l2DeployManager.connect(deployer).deploy(version, salt, constructorParams)).wait();
+  });
+  // The RPC can answer from a node that has not seen the deployment yet, and the next transaction may use the contract
+  const deadline = Date.now() + CODE_VISIBLE_TIMEOUT;
+  while (!(await isDeployed())) {
+    if (Date.now() > deadline) throw new Error(`${alias} ${address} has no code ${CODE_VISIBLE_TIMEOUT / 1000}s after deploying`);
+    await new Promise((resolve) => setTimeout(resolve, CODE_VISIBLE_POLL_INTERVAL));
   }
   const contract = await ethers.getContractAt(artifact, address);
   await deploymentManager.putAlias(alias, contract);
