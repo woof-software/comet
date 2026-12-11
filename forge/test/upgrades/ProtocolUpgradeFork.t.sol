@@ -55,13 +55,19 @@ contract ProtocolUpgradeForkTest is ForkBase {
         runProtocolUpgrade("optimism");
     }
 
+    /// @dev Replays the upgrade for every Configurator of the chain, one after another on the same fork
     function runProtocolUpgrade(string memory rpc) internal {
-        (proxy, cometList) = createFork(rpc);
+        ForkMarkets[] memory markets = createFork(rpc);
+        for (uint256 i; i < markets.length; ++i) {
+            _runProtocolUpgrade(markets[i]);
+        }
+    }
+
+    function _runProtocolUpgrade(ForkMarkets memory markets) internal {
+        proxy = markets.configurator;
+        cometList = markets.comets;
         configurator = Configurator(proxy);
         governor = configurator.governor();
-
-        // We have separate Configurator and ProxyAdmin implementations for Optimism; watch 'contracts/marketupdates/' folder
-        bool isOptimism = block.chainid == OPTIMISM;
 
         // Snapshot the live Configurations for markets. Split into asset configs and Comet configurations
         for (uint256 i; i < cometList.length; ++i) {
@@ -82,7 +88,7 @@ contract ProtocolUpgradeForkTest is ForkBase {
         CometProxyAdmin oldProxyAdmin = adminOf(proxy);
         address proxyAdminOwner = oldProxyAdmin.owner();
         CometProxyAdmin proxyAdmin;
-        if (isOptimism) {
+        if (markets.hasMarketAdminLayout) {
             CometProxyAdminOptimism proxyAdminOptimism = new CometProxyAdminOptimism(proxyAdminOwner);
             // Read before the prank, which only covers the next call
             MarketAdminPermissionCheckerInterface marketAdminPermissionChecker =
@@ -108,7 +114,7 @@ contract ProtocolUpgradeForkTest is ForkBase {
         for (uint256 i; i < cometList.length; ++i) {
             assertEq(address(adminOf(cometList[i])), address(proxyAdmin));
         }
-        if (isOptimism) {
+        if (markets.hasMarketAdminLayout) {
             assertEq(
                 address(CometProxyAdminOptimism(address(proxyAdmin)).marketAdminPermissionChecker()),
                 address(CometProxyAdminOptimism(address(oldProxyAdmin)).marketAdminPermissionChecker())
@@ -119,7 +125,7 @@ contract ProtocolUpgradeForkTest is ForkBase {
         vm.startPrank(proxyAdmin.owner());
         proxyAdmin.upgrade(
             TransparentUpgradeableProxy(payable(proxy)),
-            isOptimism ? address(new ConfiguratorIntermediateOptimism()) : address(new ConfiguratorIntermediate())
+            markets.hasMarketAdminLayout ? address(new ConfiguratorIntermediateOptimism()) : address(new ConfiguratorIntermediate())
         );
         vm.stopPrank();
 
@@ -129,7 +135,7 @@ contract ProtocolUpgradeForkTest is ForkBase {
         vm.startPrank(proxyAdmin.owner());
         proxyAdmin.upgrade(
             TransparentUpgradeableProxy(payable(proxy)),
-            isOptimism ? address(new ConfiguratorOptimism()) : address(new Configurator())
+            markets.hasMarketAdminLayout ? address(new ConfiguratorOptimism()) : address(new Configurator())
         );
         vm.stopPrank();
 
