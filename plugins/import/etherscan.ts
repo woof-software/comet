@@ -1,16 +1,16 @@
 import axios from 'axios';
 import { networkConfigs } from '../../hardhat.config';
 
-// Etherscan key rotations tried before giving up on an Etherscan-backed lookup
-export const MAX_KEY_ROTATIONS = 12;
-
-export function getChainId(network: string): number | undefined {
-  return networkConfigs.find(config => config.network.toLowerCase() === network.toLowerCase())?.chainId;
+export interface Result {
+  status: string;
+  message: string;
+  result: string;
 }
 
 // Updated because of Etherscan V2 update. Not tested and could lead to issues
 export function getEtherscanApiUrl(network: string): string {
-  const chainId = getChainId(network);
+  const chainId = networkConfigs.find(config => config.network.toLowerCase() === network.toLowerCase())?.chainId;
+
   if (!chainId) {
     throw new Error(`Unknown etherscan API host for network ${network}`);
   }

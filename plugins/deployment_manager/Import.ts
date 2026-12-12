@@ -2,8 +2,7 @@ import { HardhatRuntimeEnvironment } from 'hardhat/types';
 import { Address, BuildFile } from './Types';
 import { getArchivedBuildFile, getBuildFile, storeBuildFile } from './ContractMap';
 import { Cache } from './Cache';
-import { isNotVerified, loadContract, trace } from '../import/import';
-import { retry } from './Utils';
+import { loadContract, trace } from '../import/import';
 
 // Outer safety net for when every source step in loadContract fails transiently at
 // once; a definitive "not verified" (checked below) skips this entirely.
@@ -33,17 +32,19 @@ export async function importContract(
   retries: number = DEFAULT_RETRIES,
   retryDelay: number = DEFAULT_RETRY_DELAY
 ): Promise<BuildFile> {
-  return retry(async () => {
+  try {
     console.log(`Importing ${address} from ${network}`);
     return (await loadContract(network, address)) as BuildFile;
-  }, {
-    retries,
-    delay: retryDelay,
-    maxDelay: 10_000,
-    giveUp: isNotVerified,
-    onRetry: (e, left, delay) =>
-      console.warn(`Import failed for ${network}@${address} (${e.message}), retrying in ${delay / 1000}s; ${left} retries left`),
-  });
+  } catch (e) {
+    if (retries === 0 || (e.message && e.message.includes('Contract source code not verified'))) {
+      throw e;
+    }
+
+    console.warn(`Import failed for ${network}@${address} (${e.message}), retrying in ${retryDelay / 1000}s; ${retries} retries left`);
+
+    await new Promise(ok => setTimeout(ok, retryDelay));
+    return importContract(network, address, retries - 1, retryDelay * 2 > 10000 ? 10000 : retryDelay * 2);
+  }
 }
 
 // Reads a contract if it exists in the local cache or the contracts archive, otherwise
