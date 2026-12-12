@@ -17,7 +17,7 @@ import { Address, Alias, BuildFile, TraceFn } from './Types';
 import { Aliases } from './Aliases';
 import { ContractMap } from './ContractMap';
 import { Roots } from './Roots';
-import { asArray, debug, getEthersContract, mergeContracts } from './Utils';
+import { asArray, debug, getEthersContract, mergeContracts, retry } from './Utils';
 import { fetchAndCacheContract, readContract } from './Import';
 
 export interface Spider {
@@ -70,8 +70,13 @@ async function discoverNodes(
   }));
 }
 
-async function isContract(hre: HRE, address: string) {
-  return await hre.ethers.provider.getCode(address) !== '0x';
+async function isContract(hre: HRE, address: string): Promise<boolean> {
+  return retry(async () => await hre.ethers.provider.getCode(address) !== '0x', {
+    retries: 3,
+    delay: 1000,
+    onRetry: (e, left, delay) =>
+      debug(`isContract(${address}) failed (${e.message}), retrying in ${delay / 1000}s; ${left} retries left`),
+  });
 }
 
 async function localBuild(cache: Cache, hre: HRE, artifact: string, network: string, address: Address): Promise<Build> {
