@@ -26,6 +26,26 @@ export function debug(...args: any[]) {
   }
 }
 
+export interface RetryOptions {
+  retries: number;
+  delay: number; // ms before the first retry, doubled after each one
+  maxDelay?: number;
+  giveUp?: (e: any) => boolean; // errors that no retry can fix
+  onRetry?: (e: any, retriesLeft: number, delay: number) => void;
+}
+
+export async function retry<T>(fn: () => Promise<T>, opts: RetryOptions): Promise<T> {
+  const { retries, delay, maxDelay = Infinity, giveUp, onRetry } = opts;
+  try {
+    return await fn();
+  } catch (e) {
+    if (retries === 0 || giveUp?.(e)) throw e;
+    onRetry?.(e, retries, delay);
+    await new Promise(ok => setTimeout(ok, delay));
+    return retry(fn, { ...opts, retries: retries - 1, delay: Math.min(delay * 2, maxDelay) });
+  }
+}
+
 export function stringifyJson<K>(k: K): string {
   return JSON.stringify(
     k,
