@@ -10,3 +10,4 @@ export { ProposalConstraint } from './ProposalConstraint';
 export { FilterConstraint } from './FilterConstraint';
 export { PriceConstraint } from './PriceConstraint';
 export { ReservesConstraint } from './ReservesConstraint';
+export { MarketStateConstraint } from './MarketStateConstraint';
