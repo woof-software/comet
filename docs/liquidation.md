@@ -39,7 +39,7 @@ In Comet, this work is done by the core market contract itself. Its permissionle
 | **Borrower** | Supplies collateral and borrows the base asset. Their position is what gets liquidated when it becomes unhealthy. |
 | **Market** (`CometWithExtendedAssetList`) | Holds all balances and prices. Its `absorb()` checks whether an account is liquidatable, computes **which collateral to take and how much**, and updates the borrower's collateral and debt. |
 | **Absorber** | Whoever calls `absorb()` — anyone can. Earns liquidator points, and profits by buying the absorbed collateral back at a discount ([Chapter 7](#7-benefits-for-liquidators)). |
-| **Governance** | Sets the market's **target health factor** and can **pause partial liquidation** ([Chapter 4](#4-structure-of-the-protocol)). |
+| **Governance** | Sets the market's **target health factor** and **enables or disables partial liquidation** ([Chapter 4](#4-structure-of-the-protocol)). |
 
 The diagram below shows the core idea:
 
@@ -401,16 +401,16 @@ flowchart TD
 | Setting | Stored as | Who can change it | How |
 |---|---|---|---|
 | **Target health factor** | `targetHealthFactor`, an immutable of the Comet implementation, taken from `Configuration.targetHealthFactor` | Governor; on `ConfiguratorOptimism` also the market admin | `Configurator.setTargetHealthFactor(cometProxy, value)`, then a new implementation via `CometProxyAdmin.deployAndUpgradeTo` |
-| **Partial liquidation pause** | Bit 8 of `extendedPauseFlags`, in Comet's storage | Governor or pause guardian | `Comet.pausePartialLiquidation(bool)`; read with `isPartialLiquidationPaused()` |
+| **Partial liquidation switch** | Bit 8 of `extendedPauseFlags`, in Comet's storage; a set bit means enabled | Governor or pause guardian | `Comet.enablePartialLiquidation(bool)`; read with `isPartialLiquidationEnabled()` |
 
-**Target health factor.** Partial liquidation lifts an account back to this value ([Chapter 5](#5-seizure-calculation)). Because it is an immutable, a new value only takes effect once a new implementation is deployed from the updated configuration. The Comet constructor rejects anything below `MIN_TARGET_HEALTH_FACTOR = 1e18` with `BadHealthFactor`: a target below `1.0` would leave the account liquidatable right after it was liquidated. A configuration that has never been given a target reads `0`, so such a market cannot be redeployed until `setTargetHealthFactor` is called. There is no upper bound — the higher the target, the more each partial liquidation takes, up to the whole debt.
+**Target health factor.** Partial liquidation lifts an account back to this value ([Chapter 5](#5-seizure-calculation)). Because it is an immutable, a new value only takes effect once a new implementation is deployed from the updated configuration. The Comet constructor rejects anything below `1e18` (`1.0`) with `TargetHealthFactorBelowMin`: a target below `1.0` would leave the account liquidatable right after it was liquidated. A configuration that has never been given a target reads `0`, so such a market cannot be redeployed until `setTargetHealthFactor` is called. There is no upper bound — the higher the target, the more each partial liquidation takes, up to the whole debt.
 
-**Partial liquidation pause.** Unpaused by default. While paused, `absorb()` ignores the target and closes each account's debt in full. Like the other extended pause flags, it lives in Comet's storage, so it survives an upgrade of the implementation. Setting it to the value it already holds reverts with `OffsetStatusAlreadySet`.
+**Partial liquidation switch.** Disabled by default. The bit is `0` on a new market, and on a live market it is still `0` after the upgrade, so each market closes debt in full until the governor or pause guardian calls `enablePartialLiquidation(true)`; a deployment or upgrade proposal that wants partial liquidation has to include that call. While disabled, `absorb()` ignores the target and closes each account's debt in full. The switch shares `extendedPauseFlags` with the pause flags but reads the other way round: a set bit enables the action instead of blocking one. It lives in Comet's storage, so it survives an upgrade of the implementation. Setting it to the value it already holds reverts with `OffsetStatusAlreadySet`.
 
 ### How the pieces map to contracts
 
-- **Comet market** (`CometWithExtendedAssetList`) — `absorb`, `absorbInternal`, `isLiquidatable`, `isPartialLiquidationPaused`, the `targetHealthFactor` immutable, and every balance a liquidation changes.
-- **Extension** (`CometExt`, deployed as `CometExtAssetList`) — `pausePartialLiquidation`, next to the other extended pause switches. It is reached through Comet's fallback, so it writes Comet's own storage.
+- **Comet market** (`CometWithExtendedAssetList`) — `absorb`, `absorbInternal`, `isLiquidatable`, `isPartialLiquidationEnabled`, the `targetHealthFactor` immutable, and every balance a liquidation changes.
+- **Extension** (`CometExt`, deployed as `CometExtAssetList`) — `enablePartialLiquidation`, next to the extended pause switches. It is reached through Comet's fallback, so it writes Comet's own storage.
 - **Configurator** — `setTargetHealthFactor`, and the `Configuration` record each new implementation is built from.
 - **Asset list** (`AssetList`) — each collateral's factors and price feed (`getAssetInfo`). Its constructor enforces the ordering the seizure math relies on: a non-zero `borrowCollateralFactor` must be below `liquidateCollateralFactor`, and a non-zero `liquidateCollateralFactor` below `liquidationFactor`.
 
@@ -460,7 +460,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    L["next collateral"] --> D1{"close-all mode?<br/>partial paused, or debt ≤ minDebt"}
+    L["next collateral"] --> D1{"close-all mode?<br/>partial disabled, or debt ≤ minDebt"}
     D1 -->|yes| C["seize enough to<br/>clear the debt"]
     D1 -->|no| D2{"target HF<br/>reached?"}
     D2 -->|yes| STOP["stop — partial done"]
@@ -478,7 +478,7 @@ flowchart TD
 
 The four cases these two steps produce:
 
-- **Full-close mode** — taken on every pass while **partial liquidation is paused**. Every asset goes straight to "clear the debt": the account is fully liquidated until all debt is gone.
+- **Full-close mode** — taken on every pass while **partial liquidation is disabled**, which it is until governance enables it. Every asset goes straight to "clear the debt": the account is fully liquidated until all debt is gone.
 - **Partial liquidation** — the "seize S toward target" path. Seize only enough to lift health back to the target, then stop, leaving the borrower with a smaller, healthy debt.
 - **Min-debt** — taken when `debtRemaining ≤ minDebt` at the start of a pass, or when a partial seizure would leave the debt at or below it. Rather than leave a dust debt below `baseBorrowMin`, `absorb()` closes the **whole** remaining debt.
 - **Bad debt** — the final check: all collateral is gone (`totalCollateralized == 0`) but debt remains. The shortfall is written off — the protocol takes the loss.
@@ -511,7 +511,7 @@ const maxWanted = debtRemaining / liquidationFactor;
 if (S > maxWanted) S = maxWanted;
 ```
 
-A word on **why the denominator is always positive** (so `S` is well-defined and positive): the asset list enforces `LF > LCF` when the market is deployed, and the Comet constructor enforces `targetHF ≥ 1` (`MIN_TARGET_HEALTH_FACTOR`), therefore `targetHF · LF ≥ LF > LCF`. The denominator can never be zero or negative.
+A word on **why the denominator is always positive** (so `S` is well-defined and positive): the asset list enforces `LF > LCF` when the market is deployed, and the Comet constructor enforces `targetHF ≥ 1` (`TargetHealthFactorBelowMin` otherwise), therefore `targetHF · LF ≥ LF > LCF`. The denominator can never be zero or negative.
 
 Two things follow from `LCF` sitting in that denominator rather than `BCF`. The gap `LF − LCF` is narrower than `LF − BCF`, so the same shortfall asks for more collateral per unit of gap — but the numerator shrinks by more, because `totalCollateralized` is now the larger, LCF-weighted number. On every position that is not already past saving the net effect is a **smaller** seizure. And on an asset configured with `LCF` close to `LF` the denominator gets small, which is what makes the `maxWanted` cap above load-bearing rather than decorative.
 
@@ -562,10 +562,10 @@ The borrower is left holding **≈ 4.42 WETH** and owing **≈ $7,158** — a he
 
 All examples reuse the WETH market above (`$2,000`, LCF `0.85`, LF `0.90`, `baseBorrowMin = $1,000`).
 
-**Full-close mode (partial liquidation paused).** While `isPartialLiquidationPaused()` is `true`, health factors are ignored — every account is taken all the way to zero debt.
+**Full-close mode (partial liquidation disabled).** While `isPartialLiquidationEnabled()` is `false`, health factors are ignored — every account is taken all the way to zero debt.
 
 ```
-Holding 10 WETH ($20,000), debt $9,000, partial PAUSED.
+Holding 10 WETH ($20,000), debt $9,000, partial DISABLED.
   → close the whole $9,000:
     seize = (9,000 / 0.90) / 2,000 = 5 WETH   (raw value $10,000)
     debt cleared = $9,000  →  debt $0
@@ -643,7 +643,7 @@ Asset 2 — LINK:
 - It tracks `debtRemaining`, `totalCollateralized` (LCF-weighted **liquidation threshold value**), and `minDebt`, walking the account's collaterals in index order.
 - Partial liquidation restores the **same health factor Chapter 2 defines** to the market's `targetHealthFactor` (`1.05` in the examples) using `S = (targetHF·debt − totalCollateralized) / (targetHF·LF − LCF)`, capped at `debt / LF` and rounded up.
 - `borrowCollateralFactor` is not part of any of this. The borrower ends up above the liquidation line but typically below their borrow limit.
-- Four outcomes: **full-close** (partial liquidation paused), **partial** (reach the target and stop), **min-debt** (never leave dust below `baseBorrowMin` — close it all), and **bad debt** (collateral exhausted — write off the shortfall).
+- Four outcomes: **full-close** (partial liquidation disabled), **partial** (reach the target and stop), **min-debt** (never leave dust below `baseBorrowMin` — close it all), and **bad debt** (collateral exhausted — write off the shortfall).
 - Seizing `$S` of collateral clears `$S × LF` of debt; the `1/LF − 1` gap is the liquidation penalty.
 
 <div align="right"><a href="#table-of-contents">⬆ Back to Table of Contents</a></div>
@@ -869,7 +869,7 @@ These don't accompany a liquidation; they record parameter changes worth monitor
 | Event | Emitted by | Meaning |
 |---|---|---|
 | `SetTargetHealthFactor(cometProxy, oldHealthFactor, newHealthFactor)` | Configurator | target health factor changed in the market's configuration; takes effect with the next deployed implementation |
-| `PartialLiquidationPauseAction(bool partialLiquidationPaused)` | Comet (via the extension) | partial liquidation paused/unpaused (paused ⇒ every absorb closes the debt in full) |
+| `PartialLiquidationEnableAction(bool partialLiquidationEnabled)` | Comet (via the extension) | partial liquidation enabled/disabled (disabled ⇒ every absorb closes the debt in full) |
 | `PauseAction(..., bool absorbPaused, ...)` | Comet | the coarse pause flags changed, including `absorbPaused`, which stops `absorb()` altogether |
 
 <div align="right"><a href="#table-of-contents">⬆ Back to Table of Contents</a></div>
@@ -885,14 +885,14 @@ Liquidation has no interfaces of its own: everything it exposes sits on the mark
 ```mermaid
 flowchart TD
     Main["<b>CometMainInterface</b><br/>absorb · isLiquidatable<br/>targetHealthFactor<br/>quoteCollateral · buyCollateral<br/>+ events + errors"]
-    Ext["<b>CometExtInterface</b><br/>pausePartialLiquidation<br/>+ events + errors"]
+    Ext["<b>CometExtInterface</b><br/>enablePartialLiquidation<br/>+ events + errors"]
     Cfg["<b>Configurator</b><br/>setTargetHealthFactor<br/>SetTargetHealthFactor"]
     Main ~~~ Ext ~~~ Cfg
 ```
 
-- **`CometMainInterface`** — the liquidation functions `absorb`, `isLiquidatable` and `targetHealthFactor`, the follow-up `quoteCollateral` / `buyCollateral`, and `getReserves` / `targetReserves` that gate it. Events `AbsorbCollateral`, `AbsorbDebt`, `BuyCollateral`, `PauseAction`; errors `NotLiquidatable`, `Paused`, `BadPrice`, `BadHealthFactor`. The `liquidatorPoints` getter comes with it from Comet's storage layout.
-- **`CometExtInterface`** — `pausePartialLiquidation` and the `PartialLiquidationPauseAction` event, with the errors `OnlyPauseGuardianOrGovernor` and `OffsetStatusAlreadySet`.
-- **`isPartialLiquidationPaused()`** — public on `CometWithExtendedAssetList`, next to the other extended-pause getters. Like them, it is not declared in either interface, so read it with the implementation's ABI.
+- **`CometMainInterface`** — the liquidation functions `absorb`, `isLiquidatable` and `targetHealthFactor`, the follow-up `quoteCollateral` / `buyCollateral`, and `getReserves` / `targetReserves` that gate it. Events `AbsorbCollateral`, `AbsorbDebt`, `BuyCollateral`, `PauseAction`; errors `NotLiquidatable`, `Paused`, `BadPrice`, `TargetHealthFactorBelowMin`. The `liquidatorPoints` getter comes with it from Comet's storage layout.
+- **`CometExtInterface`** — `enablePartialLiquidation` and the `PartialLiquidationEnableAction` event, with the errors `OnlyPauseGuardianOrGovernor` and `OffsetStatusAlreadySet`.
+- **`isPartialLiquidationEnabled()`** — public on `CometWithExtendedAssetList`, next to the extended-pause getters. Like them, it is not declared in either interface, so read it with the implementation's ABI.
 - **`ICometData`** — the shared structs (`UserBasic`, `AssetInfo`, …) the functions above return.
 
 ### 9.2 Configuration and dependencies
@@ -912,6 +912,6 @@ flowchart TD
 | **Run a permissionless absorb** | `Comet.absorb(absorber, accounts[])` |
 | **Buy absorbed collateral at a discount** | `Comet.quoteCollateral` then `Comet.buyCollateral` |
 | **Read or change the target health factor** | `Comet.targetHealthFactor()`; `Configurator.setTargetHealthFactor` + `CometProxyAdmin.deployAndUpgradeTo` |
-| **Pause or resume partial liquidation** | `Comet.pausePartialLiquidation(bool)`; read with `isPartialLiquidationPaused()` |
+| **Enable or disable partial liquidation** | `Comet.enablePartialLiquidation(bool)`; read with `isPartialLiquidationEnabled()` |
 
 <div align="right"><a href="#table-of-contents">⬆ Back to Table of Contents</a></div>

@@ -97,7 +97,7 @@ Extended pauses split each action into the parts that behave differently in an i
 
 ### Flags
 
-Eight flags live in `extendedPauseFlags` (`uint24`), one bit each:
+Eight pause flags live in `extendedPauseFlags` (`uint24`), one bit each:
 
 | Bit | Setter | Blocks | Revert | View |
 |---|---|---|---|---|
@@ -109,6 +109,8 @@ Eight flags live in `extendedPauseFlags` (`uint24`), one bit each:
 | 5 | `pauseBorrowersTransfer` | Base transfer by a borrower | `BorrowersTransferPaused` | `isBorrowersTransferPaused()` |
 | 6 | `pauseCollateralTransfer` | Transfer of any collateral | `CollateralTransferPaused` | `isCollateralTransferPaused()` |
 | 7 | `pauseCollateralWithdraw` | Withdraw of any collateral | `CollateralWithdrawPaused` | `isCollateralWithdrawPaused()` |
+
+Bit 8 is not a pause. It is the partial liquidation switch: `enablePartialLiquidation(bool enabled)`, read with `isPartialLiquidationEnabled()`, event `PartialLiquidationEnableAction`. A set bit **enables** partial liquidation, so it starts disabled and `absorb` closes debt in full until it is turned on. Callers and the `OffsetStatusAlreadySet` protection are the same as for the flags above. See [liquidation.md](liquidation.md#4-structure-of-the-protocol).
 
 For example, `extendedPauseFlags = 0b00001010` (bits 1 and 3) means borrowers cannot withdraw base and nobody can supply base. All other extended actions are open.
 
@@ -238,7 +240,7 @@ stateDiagram-v2
 | Variable | Type | Contract | Content |
 |---|---|---|---|
 | `pauseFlags` | `uint8` | `CometStorage` | General pause, 5 bits |
-| `extendedPauseFlags` | `uint24` | `CometStorage` | Extended pause, 8 bits |
+| `extendedPauseFlags` | `uint24` | `CometStorage` | Extended pause, 8 bits; bit 8 is the partial liquidation switch |
 | `collateralsSupplyPauseFlags` | `uint24` | `CometStorage` | Per-asset supply pause |
 | `collateralsWithdrawPauseFlags` | `uint24` | `CometStorage` | Per-asset withdraw pause |
 | `collateralsTransferPauseFlags` | `uint24` | `CometStorage` | Per-asset transfer pause |
