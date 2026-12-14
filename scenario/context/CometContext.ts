@@ -13,10 +13,8 @@ import {
   ProposalConstraint,
   FilterConstraint,
   PriceConstraint,
-  ReservesConstraint,
-  MarketStateConstraint
+  ReservesConstraint
 } from '../constraints';
-import { MarketState, loadMarketState } from '../constraints/MarketStateConstraint';
 import CometActor from './CometActor';
 import CometAsset from './CometAsset';
 import {
@@ -70,7 +68,6 @@ export class CometContext {
   actors: ActorMap;
   assets: AssetMap;
   migrations?: MigrationData[];
-  marketState?: MarketState;
 
   constructor(world: World) {
     this.world = world;
@@ -97,15 +94,6 @@ export class CometContext {
 
   async getComp(): Promise<ERC20> {
     return this.world.deploymentManager.contract('COMP');
-  }
-
-  /**
-   * The market state that MarketStateConstraint read once for this market, after migrations and proposals.
-   * A context made later for a single scenario (the one FilterConstraint.check gets) has none, so it reads it then.
-   */
-  async getMarketState(): Promise<MarketState> {
-    if (this.marketState === undefined) this.marketState = await loadMarketState(this);
-    return this.marketState;
   }
 
   async getComet(): Promise<CometInterface> {
@@ -429,8 +417,6 @@ export const staticConstraints: StaticConstraint<CometContext>[] = [
   new NativeTokenConstraint(),
   new MigrationConstraint(),
   new ProposalConstraint(),
-  // Last, so it reads the market after migrations and proposals
-  new MarketStateConstraint(),
 ];
 
 export const dynamicConstraints: DynamicConstraint<CometContext, Requirements>[] = [
