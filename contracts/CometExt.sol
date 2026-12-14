@@ -384,12 +384,12 @@ contract CometExt is CometExtInterface {
     /**
      * @inheritdoc CometExtInterface
      */
-    function pausePartialLiquidation(bool paused) override external onlyGovernorOrPauseGuardian {
-        if (currentPauseOffsetStatus(PAUSE_PARTIAL_LIQUIDATION_OFFSET) == paused) revert OffsetStatusAlreadySet(PAUSE_PARTIAL_LIQUIDATION_OFFSET, paused);
+    function enablePartialLiquidation(bool enabled) override external onlyGovernorOrPauseGuardian {
+        if (currentPauseOffsetStatus(ENABLE_PARTIAL_LIQUIDATION_OFFSET) == enabled) revert OffsetStatusAlreadySet(ENABLE_PARTIAL_LIQUIDATION_OFFSET, enabled);
 
-        setPauseFlag(PAUSE_PARTIAL_LIQUIDATION_OFFSET, paused);
+        setPauseFlag(ENABLE_PARTIAL_LIQUIDATION_OFFSET, enabled);
 
-        emit PartialLiquidationPauseAction(paused);
+        emit PartialLiquidationEnableAction(enabled);
     }
 
     /**

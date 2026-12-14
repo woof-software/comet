@@ -16,7 +16,7 @@ abstract contract CometMainInterface is CometCore, IAssetListStructs {
     error BadAsset();
     error BadDecimals();
     error BadDiscount();
-    error BadHealthFactor();
+    error TargetHealthFactorBelowMin();
     error BadMinimum();
     error BadPrice();
     error BorrowTooSmall();

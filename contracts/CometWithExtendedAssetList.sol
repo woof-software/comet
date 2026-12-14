@@ -111,8 +111,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
     /// @notice The address of the asset list (an upgradeable proxy, so it stays the same across Comet upgrades)
     IAssetList immutable public assetList;
 
-    uint64 internal constant MIN_TARGET_HEALTH_FACTOR = 1e18;
-
     /**
      * @notice Construct a new protocol instance
      * @param config The mapping of initial/constant parameters
@@ -125,7 +123,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         if (config.assetList == address(0)) revert ZeroAssetList();
         if (config.baseMinForRewards == 0) revert BadMinimum();
         if (IPriceFeed(config.baseTokenPriceFeed).decimals() != PRICE_FEED_DECIMALS) revert BadDecimals();
-        if (config.targetHealthFactor < MIN_TARGET_HEALTH_FACTOR) revert BadHealthFactor();
+        if (config.targetHealthFactor < FACTOR_SCALE) revert TargetHealthFactorBelowMin();
 
         // Copy configuration
         unchecked {
@@ -685,11 +683,11 @@ contract CometWithExtendedAssetList is CometMainInterface {
     }
 
     /**
-     * @notice Check if partial liquidation is paused
-     * @return Whether partial liquidation is paused, in which case absorb closes the account's debt in full
+     * @notice Check if partial liquidation is enabled
+     * @return Whether partial liquidation is enabled; while it is not, absorb closes the account's debt in full
      */
-    function isPartialLiquidationPaused() public view returns (bool) {
-        return (extendedPauseFlags & (uint24(1) << PAUSE_PARTIAL_LIQUIDATION_OFFSET)) != 0;
+    function isPartialLiquidationEnabled() public view returns (bool) {
+        return (extendedPauseFlags & (uint24(1) << ENABLE_PARTIAL_LIQUIDATION_OFFSET)) != 0;
     }
 
     /**
@@ -1300,6 +1298,14 @@ contract CometWithExtendedAssetList is CometMainInterface {
     * @notice Seizes collateral assets one by one until the account reaches target health factor
     *         or all debt is fully repaid. Any unrecoverable shortfall is written off
     *         as bad debt absorbed by the protocol
+    * Note on deactivated collateral:
+    *        Deactivation is ignored here: a deactivated asset is valued and seized like an active one,
+    *        since liquidation is the only exit for a borrower whose borrow-side actions revert with
+    *        TokenIsDeactivated. Its factors decide what happens to it:
+    *        - liquidationFactor == 0: never priced or seized. The asset stays with the borrower and does
+    *          not offset the debt; debt the other collateral cannot cover is written off.
+    *        - liquidateCollateralFactor == 0: left out of the health factor and never priced, so if the
+    *          loop reaches it, the whole balance is seized with no credit against the debt.
     * @dev Iterates over account collateral assets in index order. It handles the following liquidation cases:
     *      - partial liquidation when collateral can restore the account to the target health factor;
     *      - full liquidation when the account must be totally liquidated;
@@ -1310,8 +1316,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
     */
     function absorbInternal(address absorber, address account) internal {
         UserBasic memory accountUser = userBasic[account];
-        int256 presentValueBase = presentValue(accountUser.principal);
-        bool partialEnabled = !isPartialLiquidationPaused();
+        int256 oldBalance = presentValue(accountUser.principal);
+        bool partialEnabled = isPartialLiquidationEnabled();
 
         if (accountUser.principal > 0) revert NotLiquidatable();
 
@@ -1322,7 +1328,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         // cache base asset price
         uint256 basePrice = getPrice(baseTokenPriceFeed);
 
-        uint256 debtRemainingValue = mulPrice(uint256(-presentValueBase), basePrice, uint64(baseScale));
+        uint256 debtRemainingValue = mulPrice(uint256(-oldBalance), basePrice, uint64(baseScale));
         if (debtRemainingValue <= totalCollateralizedValue) revert NotLiquidatable();
 
         uint256 minDebtValue = mulPrice(baseBorrowMin, basePrice, uint64(baseScale));
@@ -1439,7 +1445,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             debtRemainingValue -= seizedValue;
         }
 
-        int256 oldBalance = presentValueBase;
         // After the liquidation user can either have debt closed (balance == 0) or "healthy" debt (negative balance)
         int256 newBalance = -signed256(divPrice(debtRemainingValue, basePrice, uint64(baseScale)));
 
@@ -1517,8 +1522,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
     ) internal pure returns (uint256 seizedAmount, uint256 seizedValue, uint256 wantedCollateralValue) {
         wantedCollateralValue = mulPrice(collateralAmount, collateralPrice, collateralInfo.scale);
 
-        // One division: this picks the branch below, and understating it sends a position the
-        // collateral does cover into the write-off branch.
+        // One division rather than mulFactor(mulPrice(...)), which truncates twice and can come out a unit short.
         uint256 collateralValueLeft = (collateralAmount * collateralPrice * collateralInfo.liquidationFactor) / (uint256(collateralInfo.scale) * FACTOR_SCALE);
 
         if (debtRemainingValue < collateralValueLeft) {

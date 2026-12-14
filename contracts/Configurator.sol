@@ -412,7 +412,7 @@ contract Configurator is ConfiguratorStorage, IConfiguratorEvents, IConfigurator
      * @notice Deploy a new Comet implementation using the factory and Configuration for that Comet proxy
      * @dev Note: Callable by anyone
      */
-    function deploy(address cometProxy) external virtual nonZeroCometProxy(cometProxy) returns (address) {
+    function deploy(address cometProxy) external nonZeroCometProxy(cometProxy) returns (address) {
         address newComet = ICometFactory(factory[cometProxy]).clone(configuratorParams[cometProxy]);
         emit CometDeployed(cometProxy, newComet);
         return newComet;
