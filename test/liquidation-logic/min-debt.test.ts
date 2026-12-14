@@ -3,7 +3,7 @@ import { CometHarnessInterfaceExtendedAssetList, FaucetToken, SimplePriceFeed } 
 import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
 import { BigNumber, ContractTransaction } from 'ethers';
 import { SnapshotRestorer, takeSnapshot } from '../helpers/snapshot';
-import { TotalsBasicStructOutput } from 'build/types/CometExtAssetList';
+import { TotalsBasicStructOutput } from 'build/types/CometExt';
 
 import { useBlockDelta } from '../helpers/block-clock';
 
