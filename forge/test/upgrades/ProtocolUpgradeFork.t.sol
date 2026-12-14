@@ -199,9 +199,17 @@ contract ProtocolUpgradeForkTest is ForkBase {
             }
         }
 
-        // The Comet built after the migration has the max utilization set for it
+        // The Configuration and the Comet built after the migration carry the max utilization and target health factor
+        // set for them, and partial liquidation starts disabled: the live pause flags never had its bit set
         for (uint256 i; i < cometList.length; ++i) {
-            assertEq(CometWithExtendedAssetList(payable(cometList[i])).maxSupportedUtilization(), MAX_SUPPORTED_UTILIZATION);
+            Configurator.Configuration memory configuration = configurator.getConfiguration(cometList[i]);
+            CometWithExtendedAssetList market = CometWithExtendedAssetList(payable(cometList[i]));
+
+            assertEq(configuration.maxSupportedUtilization, MAX_SUPPORTED_UTILIZATION);
+            assertEq(configuration.targetHealthFactor, TARGET_HEALTH_FACTOR);
+            assertEq(market.maxSupportedUtilization(), MAX_SUPPORTED_UTILIZATION);
+            assertEq(market.targetHealthFactor(), TARGET_HEALTH_FACTOR);
+            assertFalse(market.isPartialLiquidationEnabled());
         }
     }
 
@@ -237,9 +245,11 @@ contract ProtocolUpgradeForkTest is ForkBase {
         // V1 had no maxSupportedUtilization, so the migration leaves it at zero until it is set
         assertEq(actual.maxSupportedUtilization, 0);
 
-        // The slot the old array used is now assetList, and it must read as no list yet.
+        // The slot the old array used now holds assetList packed with targetHealthFactor, and both must read as unset.
         // Every slot the old array's elements used is zeroed
         assertEq(actual.assetList, address(0));
+        // V1 had no targetHealthFactor either, so the migration leaves it at zero until it is set
+        assertEq(actual.targetHealthFactor, 0);
     }
 
     function validateAssetConfigs(address comet) internal {
