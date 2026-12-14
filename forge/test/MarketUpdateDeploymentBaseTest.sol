@@ -19,7 +19,7 @@ import "forge-std/Test.sol";
 abstract contract MarketUpdateDeploymentBaseTest is Test {
 
     /// @dev The target health factor every moved market is given. The live Configuration has no such field, so it
-    ///      reads as zero, and a zero target makes the Comet constructor revert with BadHealthFactor
+    ///      reads as zero, and a zero target makes the Comet constructor revert with TargetHealthFactorBelowMin
     uint64 internal constant TARGET_HEALTH_FACTOR = 1.05e18;
 
     IGovernorBravo public governorBravo = IGovernorBravo(MarketUpdateAddresses.GOVERNOR_BRAVO_PROXY_ADDRESS);

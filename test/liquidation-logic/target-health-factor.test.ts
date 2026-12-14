@@ -35,6 +35,8 @@ describe('absorb with a configured target health factor', function () {
           targetHealthFactor,
         });
         comet = protocol.cometWithExtendedAssetList;
+        // Partial liquidation starts disabled
+        await comet.connect(protocol.pauseGuardian).enablePartialLiquidation(true);
         comp = protocol.tokens['COMP'] as FaucetToken;
         compPriceFeed = protocol.priceFeeds['COMP'];
         let lender: SignerWithAddress;

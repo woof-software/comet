@@ -31,6 +31,10 @@ contract TargetHealthFactorFuzzTest is LiquidationFixture {
     function setUp() public {
         prepareFixture();
 
+        // Partial liquidation starts disabled
+        vm.prank(pauseGuardian);
+        comet.enablePartialLiquidation(true);
+
         baseToken.allocateTo(baseSupplier, BASE_LIQUIDITY);
         vm.startPrank(baseSupplier);
         baseToken.approve(address(comet), type(uint256).max);
@@ -91,7 +95,7 @@ contract TargetHealthFactorFuzzTest is LiquidationFixture {
         vm.startPrank(timelock);
         configurator.setTargetHealthFactor(address(cometProxy), uint64(target));
 
-        vm.expectRevert(CometMainInterface.BadHealthFactor.selector);
+        vm.expectRevert(CometMainInterface.TargetHealthFactorBelowMin.selector);
         proxyAdmin.deployAndUpgradeTo(Deployable(address(configuratorProxy)), cometProxy);
         vm.stopPrank();
     }

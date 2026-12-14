@@ -24,7 +24,7 @@ describe('constructor', function () {
   });
 
   it('reverts if the targetHealthFactor is below the minimum', async function () {
-    await expect(makeProtocol({ targetHealthFactor: ONE - 1n })).to.be.revertedWith("custom error 'BadHealthFactor()'");
+    await expect(makeProtocol({ targetHealthFactor: ONE - 1n })).to.be.revertedWith("custom error 'TargetHealthFactorBelowMin()'");
   });
 
   it('reverts if baseTokenPriceFeed does not have 8 decimals', async () => {

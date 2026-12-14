@@ -31,6 +31,10 @@ contract AccountStateFuzzTest is LiquidationFixture {
     function setUp() public {
         prepareFixture();
 
+        // Partial liquidation starts disabled
+        vm.prank(pauseGuardian);
+        comet.enablePartialLiquidation(true);
+
         baseToken.allocateTo(baseSupplier, BASE_LIQUIDITY);
         vm.startPrank(baseSupplier);
         baseToken.approve(address(comet), type(uint256).max);

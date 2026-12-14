@@ -48,6 +48,8 @@ describe('partial liquidation: full seizure from debt closing rounding', functio
     });
 
     comet = protocol.cometWithExtendedAssetList;
+    // Partial liquidation starts disabled
+    await comet.connect(protocol.pauseGuardian).enablePartialLiquidation(true);
     for (let asset in protocol.tokens) {
       if (asset === 'USDC') continue;
       tokens[asset] = protocol.tokens[asset] as FaucetToken;

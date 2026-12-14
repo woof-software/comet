@@ -65,6 +65,9 @@ describe('absorb logic with delisted collaterals', function() {
     pauseGuardian = protocol.pauseGuardian;
     governor = protocol.governor;
 
+    // Partial liquidation starts disabled; the full debt close contexts below disable it again
+    await comet.connect(pauseGuardian).enablePartialLiquidation(true);
+
     for (let asset in protocol.tokens) {
       if (asset === 'USDC') continue;
       tokens[asset] = protocol.tokens[asset] as FaucetToken;
@@ -336,7 +339,7 @@ describe('absorb logic with delisted collaterals', function() {
       borrowCollateralizedAfterSoftDelist = await comet.isBorrowCollateralized(alice.address);
       liquidatableAfterSoftDelist = await comet.isLiquidatable(alice.address);
 
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
     });
 
     after(async () => await snapshot.restore());
@@ -776,7 +779,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralConfigs[0].symbol].address, 0);
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       await priceFeeds[collateralConfigs[0].symbol].connect(alice).setRoundData(0, droppedCompPrice, 0, 0, 0);
       await comet.accrueAccount(alice.address);
@@ -1266,7 +1269,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralConfigs[1].symbol].address, 0);
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       await priceFeeds[collateralConfigs[0].symbol].connect(alice).setRoundData(0, droppedCompPrice, 0, 0, 0);
       await comet.accrueAccount(alice.address);
@@ -1845,7 +1848,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralConfigs[0].symbol].address, 0);
       await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralConfigs[0].symbol].address, 0);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
     });
 
     after(async () => await snapshot.restore());
@@ -2416,7 +2419,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralConfigs[1].symbol].address, 0);
       await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralConfigs[1].symbol].address, 0);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
     });
 
     after(async () => await snapshot.restore());
@@ -3331,7 +3334,7 @@ describe('absorb logic with delisted collaterals', function() {
       // Accelerate borrow accrual and disable partial liquidation.
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       // Governance deactivates COMP (its factors stay normal); COMP then declines to $83.
       const compInfo = await comet.getAssetInfoByAddress(tokens[collateralKey].address);
@@ -3513,7 +3516,7 @@ describe('absorb logic with delisted collaterals', function() {
       // Accelerate borrow accrual and disable partial liquidation.
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       // Governance deactivates COMP (its factors stay normal); COMP then declines to $83.
       assetInfo = await comet.getAssetInfoByAddress(tokens[collateralKey].address);
@@ -3953,7 +3956,7 @@ describe('absorb logic with delisted collaterals', function() {
       // Accelerate borrow accrual and disable partial liquidation.
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       // Governance deactivates COMP (its factors stay normal); COMP then declines to $83.
       compInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[0].symbol].address);
@@ -4170,7 +4173,7 @@ describe('absorb logic with delisted collaterals', function() {
       // Accelerate borrow accrual and disable partial liquidation.
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       // Governance deactivates COMP (its factors stay normal); COMP then declines to $83.
       compInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[0].symbol].address);
@@ -4635,7 +4638,7 @@ describe('absorb logic with delisted collaterals', function() {
       // Accelerate borrow accrual and disable partial liquidation.
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       // Governance deactivates WETH (its factors stay normal); COMP then declines to $83.
       compInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[0].symbol].address);
@@ -4853,7 +4856,7 @@ describe('absorb logic with delisted collaterals', function() {
       // Accelerate borrow accrual and disable partial liquidation.
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       // Governance deactivates WETH (its factors stay normal); COMP then declines to $83.
       compInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[0].symbol].address);
@@ -5051,7 +5054,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       assetInfo = await comet.getAssetInfoByAddress(tokens[collateralKey].address);
       await comet.connect(pauseGuardian).deactivateCollateral(assetInfo.offset);
@@ -5240,7 +5243,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
       await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       assetInfo = await comet.getAssetInfoByAddress(tokens[collateralKey].address);
       await comet.connect(pauseGuardian).deactivateCollateral(assetInfo.offset);
@@ -5745,7 +5748,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).setBorrowPerYearInterestRateBase(cometProxyAddress, acceleratedBorrowRate);
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralConfigs[0].symbol].address, 0);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       compInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[0].symbol].address);
       wethInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[1].symbol].address);
@@ -5928,7 +5931,7 @@ describe('absorb logic with delisted collaterals', function() {
       await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralConfigs[0].symbol].address, 0);
       await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralConfigs[0].symbol].address, 0);
       await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
-      await comet.connect(pauseGuardian).pausePartialLiquidation(true);
+      await comet.connect(pauseGuardian).enablePartialLiquidation(false);
 
       compInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[0].symbol].address);
       wethInfo = await comet.getAssetInfoByAddress(tokens[collateralConfigs[1].symbol].address);

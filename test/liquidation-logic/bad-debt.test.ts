@@ -84,14 +84,14 @@ describe('partial liquidation: bad debt', function() {
         // Reset to the clean protocol baseline so state from the previous run does not leak in.
         await baseSnapshot.restore();
 
-        // Partial liquidation starts unpaused; setting the pause flag to the
+        // Partial liquidation starts disabled; setting the flag to the
         // value it already holds reverts with OffsetStatusAlreadySet.
-        if ((await comet.isPartialLiquidationPaused()) === partialLiquidationEnabled) {
-          await comet.connect(pauseGuardian).pausePartialLiquidation(!partialLiquidationEnabled);
+        if ((await comet.isPartialLiquidationEnabled()) !== partialLiquidationEnabled) {
+          await comet.connect(pauseGuardian).enablePartialLiquidation(partialLiquidationEnabled);
         }
 
         // sanity check
-        expect(await comet.isPartialLiquidationPaused()).to.be.equal(!partialLiquidationEnabled);
+        expect(await comet.isPartialLiquidationEnabled()).to.be.equal(partialLiquidationEnabled);
 
         snapshot = await takeSnapshot();
       });

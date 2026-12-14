@@ -1833,7 +1833,7 @@ describe('configurator', function () {
         expect(await cometAsProxy.targetHealthFactor()).to.be.equal(newHealthFactor);
       });
 
-      it('keeps targetHealthFactor and targetReserves apart in their shared storage slot', async () => {
+      it('keeps targetHealthFactor apart from assetList in their shared storage slot and from the other fields', async () => {
         const targetReserves = exp(1000, 6);
         const { configurator, configuratorProxy, cometProxyWithExtendedAssetList: cometProxy } = await makeConfigurator({ targetReserves });
         const configuratorAsProxy = configurator.attach(configuratorProxy.address);
@@ -1855,7 +1855,7 @@ describe('configurator', function () {
 
         await wait(configuratorAsProxy.setTargetHealthFactor(cometProxy.address, 0));
 
-        await expect(proxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address)).to.be.revertedWith("custom error 'BadHealthFactor()'");
+        await expect(proxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address)).to.be.revertedWith("custom error 'TargetHealthFactorBelowMin()'");
       });
     });
 

@@ -45,6 +45,8 @@ describe('partial liquidation: debt closing rounding', function() {
     });
 
     comet = protocol.cometWithExtendedAssetList;
+    // Partial liquidation starts disabled
+    await comet.connect(protocol.pauseGuardian).enablePartialLiquidation(true);
     for (let asset in protocol.tokens) {
       if (asset === 'USDC') continue;
       tokens[asset] = protocol.tokens[asset] as FaucetToken;
@@ -730,6 +732,8 @@ context('rsETH-denominated base (18 decimals): dust and min-borrow edge cases', 
         baseBorrowMin: rsEthBaseBorrowMin,
       });
       rsEthComet = protocol.cometWithExtendedAssetList;
+      // Partial liquidation starts disabled
+      await rsEthComet.connect(protocol.pauseGuardian).enablePartialLiquidation(true);
       rsEthBaseToken = protocol.tokens['rsETH'] as FaucetToken;
       compAsset = protocol.tokens['COMP'] as FaucetToken;
       wethAsset = protocol.tokens['WETH'] as FaucetToken;
@@ -981,6 +985,8 @@ context('rsETH-denominated base (18 decimals): dust and min-borrow edge cases', 
         baseBorrowMin: rsEthBaseBorrowMin,
       });
       rsEthComet = protocol.cometWithExtendedAssetList;
+      // Partial liquidation starts disabled
+      await rsEthComet.connect(protocol.pauseGuardian).enablePartialLiquidation(true);
       rsEthBaseToken = protocol.tokens['rsETH'] as FaucetToken;
       compAsset = protocol.tokens['COMP'] as FaucetToken;
       wethAsset = protocol.tokens['WETH'] as FaucetToken;

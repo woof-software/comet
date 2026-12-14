@@ -71,8 +71,7 @@ describe('partial liquidation (close debt mode)', function() {
 
     await seedMarketActivity(comet, tokens, priceFeeds, bob, dave, baseToken,  initialBaseFunding );
 
-    // Enable close debt mode
-    await comet.connect(protocol.pauseGuardian).pausePartialLiquidation(true);
+    // Close debt mode is the default: partial liquidation starts disabled
     targetHealthFactor = (await comet.targetHealthFactor()).toBigInt();
 
     snapshot = await takeSnapshot();
@@ -115,7 +114,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -266,7 +265,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -417,7 +416,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -570,7 +569,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -759,7 +758,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -946,7 +945,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -1144,7 +1143,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -1349,7 +1348,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -1619,7 +1618,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -1804,7 +1803,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -1990,7 +1989,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -2176,7 +2175,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -2419,7 +2418,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {
@@ -2655,7 +2654,7 @@ describe('partial liquidation (close debt mode)', function() {
     after(async () => await snapshot.restore());
 
     it('sanity check: partialLiquidationEnabled is false', async () => {
-      expect(await comet.isPartialLiquidationPaused()).to.be.true;
+      expect(await comet.isPartialLiquidationEnabled()).to.be.false;
     });
 
     it('sanity check: user is liquidatable', async () => {

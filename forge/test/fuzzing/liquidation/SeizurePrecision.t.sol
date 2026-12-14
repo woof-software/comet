@@ -34,6 +34,10 @@ contract SeizurePrecisionFuzzTest is LiquidationFixture {
     function setUp() public {
         prepareFixture();
 
+        // Partial liquidation starts disabled
+        vm.prank(pauseGuardian);
+        comet.enablePartialLiquidation(true);
+
         baseToken.allocateTo(baseSupplier, BASE_LIQUIDITY);
         vm.startPrank(baseSupplier);
         baseToken.approve(address(comet), type(uint256).max);
@@ -571,9 +575,9 @@ contract SeizurePrecisionFuzzTest is LiquidationFixture {
         comet.withdraw(address(baseToken), borrow);
         vm.stopPrank();
 
-        if (CometWithExtendedAssetList(payable(address(comet))).isPartialLiquidationPaused()) {
+        if (!CometWithExtendedAssetList(payable(address(comet))).isPartialLiquidationEnabled()) {
             vm.prank(pauseGuardian);
-            comet.pausePartialLiquidation(false);
+            comet.enablePartialLiquidation(true);
         }
 
         collateralPriceFeeds[i].setRoundData(0, int256(priceAfter), 0, 0, 0);

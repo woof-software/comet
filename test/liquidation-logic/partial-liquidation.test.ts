@@ -54,6 +54,8 @@ describe('partial liquidation', function() {
       baseBorrowMin: baseBorrowMin,
     });
     comet = protocol.cometWithExtendedAssetList;
+    // Partial liquidation starts disabled
+    await comet.connect(protocol.pauseGuardian).enablePartialLiquidation(true);
     targetHealthFactor = (await comet.targetHealthFactor()).toBigInt();
 
     for (let asset in protocol.tokens) {

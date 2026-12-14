@@ -64,6 +64,8 @@ describe('collateral price oracle reverts across varying collateral factors duri
     priceFeeds['USDC'] = protocol.priceFeeds['USDC'];
 
     pauseGuardian = protocol.pauseGuardian;
+    // Partial liquidation starts disabled
+    await comet.connect(pauseGuardian).enablePartialLiquidation(true);
     governor = protocol.governor;
     [alice, absorber] = protocol.users;
     const [bob, dave] = protocol.users.slice(2);
