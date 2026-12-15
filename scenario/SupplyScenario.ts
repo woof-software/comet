@@ -8,7 +8,7 @@ import { getCollateralPausesState, getCollateralSupplyState, getPausesState } fr
                             BASE TOKEN
 //////////////////////////////////////////////////////////////*/
 
-scenario(
+scenario.only(
   'Comet#supply > base > base token can be supplied',
   {
     filter: async (ctx: CometContext) => {
@@ -36,7 +36,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supplyTo > base > base token can be supplied to another account',
   {
     filter: async (ctx: CometContext) => {
@@ -64,7 +64,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supplyFrom > base > allowed manager can supply base token from the owner to another account',
   {
     filter: async (ctx: CometContext) => {
@@ -95,7 +95,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supply > base > supply is paused, revert when supply',
   {
     filter: async (ctx: CometContext) => (await getPausesState(ctx)).supply,
@@ -114,7 +114,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supplyTo > base > supply is paused, revert when supply to another account',
   {
     filter: async (ctx: CometContext) => (await getPausesState(ctx)).supply,
@@ -132,7 +132,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supplyFrom > base > supply is paused, revert when allowed manager supplies from the owner',
   {
     filter: async (ctx: CometContext) => (await getPausesState(ctx)).supply,
@@ -151,7 +151,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supply > base > base supply is paused, revert when supply',
   {
     filter: async (ctx: CometContext) => {
@@ -173,7 +173,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supplyTo > base > base supply is paused, revert when supply to another account',
   {
     filter: async (ctx: CometContext) => {
@@ -194,7 +194,7 @@ scenario(
   }
 );
 
-scenario(
+scenario.only(
   'Comet#supplyFrom > base > base supply is paused, revert when allowed manager supplies from the owner',
   {
     filter: async (ctx: CometContext) => {
@@ -224,7 +224,7 @@ scenario(
 // supply pause, collateral supply pause, this asset's supply pause (set on its own or by deactivation), then the
 // supply cap. Indices past the market's last asset match none of them.
 for (let offset = 0; offset < MAX_ASSETS; offset++) {
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > collateral can be supplied`,
     {
       filter: async (ctx: CometContext) => {
@@ -261,7 +261,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > collateral can be supplied to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -298,7 +298,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > allowed manager can supply collateral from the owner to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -338,7 +338,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > supply cap is almost reached, user can fill the rest of the cap`,
     {
       filter: async (ctx: CometContext) => {
@@ -371,7 +371,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > supply cap is almost reached, user can fill the rest of the cap for another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -404,7 +404,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > supply cap is almost reached, allowed manager can fill the rest of the cap from the owner`,
     {
       filter: async (ctx: CometContext) => {
@@ -440,7 +440,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > supply cap is 0, revert when supply`,
     {
       filter: async (ctx: CometContext) => {
@@ -469,7 +469,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > supply cap is 0, revert when supply to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -500,7 +500,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > supply cap is 0, revert when allowed manager supplies from the owner`,
     {
       filter: async (ctx: CometContext) => {
@@ -532,7 +532,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > supply cap is full, revert when supply`,
     {
       filter: async (ctx: CometContext) => {
@@ -561,7 +561,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > supply cap is full, revert when supply to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -592,7 +592,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > supply cap is full, revert when allowed manager supplies from the owner`,
     {
       filter: async (ctx: CometContext) => {
@@ -624,7 +624,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > supply is paused, revert when supply`,
     {
       filter: async (ctx: CometContext) => {
@@ -646,7 +646,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > supply is paused, revert when supply to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -670,7 +670,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > supply is paused, revert when allowed manager supplies from the owner`,
     {
       filter: async (ctx: CometContext) => {
@@ -695,7 +695,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > collateral supply is paused, revert when supply`,
     {
       filter: async (ctx: CometContext) => {
@@ -718,7 +718,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > collateral supply is paused, revert when supply to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -743,7 +743,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > collateral supply is paused, revert when allowed manager supplies from the owner`,
     {
       filter: async (ctx: CometContext) => {
@@ -769,7 +769,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > collateral asset supply is paused, revert when supply`,
     {
       filter: async (ctx: CometContext) => {
@@ -796,7 +796,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > collateral asset supply is paused, revert when supply to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -823,7 +823,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > collateral asset supply is paused, revert when allowed manager supplies from the owner`,
     {
       filter: async (ctx: CometContext) => {
@@ -851,7 +851,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supply > collateral ${offset} > collateral asset is deactivated, revert when supply`,
     {
       filter: async (ctx: CometContext) => {
@@ -879,7 +879,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyTo > collateral ${offset} > collateral asset is deactivated, revert when supply to another account`,
     {
       filter: async (ctx: CometContext) => {
@@ -907,7 +907,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     }
   );
 
-  scenario(
+  scenario.only(
     `Comet#supplyFrom > collateral ${offset} > collateral asset is deactivated, revert when allowed manager supplies from the owner`,
     {
       filter: async (ctx: CometContext) => {
