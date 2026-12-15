@@ -1,6 +1,6 @@
 import { CometContext } from '../context/CometContext';
 import { supportsExtendedPause } from './index';
-import { HEALTHY_SUPPLY_COLLATERAL_USD, usdToTokenAmount } from './healthyAmount';
+import { HEALTHY_SUPPLY_COLLATERAL, toTokenAmount } from './healthyAmount';
 
 /** Market-wide pauses. Extended ones are false on markets without extended pause */
 export interface PausesState {
@@ -110,7 +110,7 @@ export async function getCollateralSupplyState(ctx: CometContext, asset: string)
   const { priceFeed, scale, supplyCap } = await comet.getAssetInfoByAddress(asset);
   const [{ totalSupplyAsset }, healthySupplyAmount] = await Promise.all([
     comet.totalsCollateral(asset),
-    usdToTokenAmount(ctx, priceFeed, scale.toBigInt(), HEALTHY_SUPPLY_COLLATERAL_USD),
+    toTokenAmount(ctx, priceFeed, scale.toBigInt(), HEALTHY_SUPPLY_COLLATERAL),
   ]);
   const cap = supplyCap.toBigInt();
   const totalSupply = totalSupplyAsset.toBigInt();
