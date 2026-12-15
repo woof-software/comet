@@ -1322,10 +1322,7 @@ contract CometWithExtendedAssetList is CometMainInterface {
         if (accountUser.principal > 0) revert NotLiquidatable();
 
         // replicate isLiquidatable() and cache collateral prices for this function execution.
-        // The LCF-weighted value answers both questions at once: whether the account has fallen through
-        // the liquidation threshold, and what the seizure below has to lift it back above.
         (uint256 totalCollateralizedValue, uint256[] memory collateralPrices) = _getLiquidity(accountUser, account);
-        // cache base asset price
         uint256 basePrice = getPrice(baseTokenPriceFeed);
 
         uint256 debtRemainingValue = mulPrice(uint256(-oldBalance), basePrice, uint64(baseScale));
@@ -1356,7 +1353,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
             collateralAmount = userCollateral[account][collateralInfo.asset].balance;
             collateralValue = mulPrice(collateralAmount, collateralPrices[i], collateralInfo.scale);
 
-            // fully close the account's debt.
             // If collateral is sufficient to cover the remaining debt, seize only as much as needed; otherwise seize all and move to the next asset.
             // Otherwise we derive value from the baseBorrowMin instead of comparing it directly with balance
             // as this branch can be taken at any cycle step, not just the 1st step
@@ -1384,14 +1380,13 @@ contract CometWithExtendedAssetList is CometMainInterface {
             // The denominator is always positive since with targetHF >= 1:
             //   LF * targetHF >= LF > LCF (enforced in Configurator)
             else {
-                // Both carry an extra FACTOR_SCALE, which keeps the solve below to a single division.
-                uint256 collateralizationGap = debtRemainingValue * targetHealthFactor - totalCollateralizedValue * FACTOR_SCALE;
-                uint256 gapClosedPerSeizedValue = uint256(collateralInfo.liquidationFactor) * targetHealthFactor
+                uint256 numerator = debtRemainingValue * targetHealthFactor - totalCollateralizedValue * FACTOR_SCALE;
+                uint256 denominator = uint256(collateralInfo.liquidationFactor) * targetHealthFactor
                                     - uint256(collateralInfo.liquidateCollateralFactor) * FACTOR_SCALE;
 
-                wantedCollateralValue = ceilDiv(collateralizationGap * FACTOR_SCALE, gapClosedPerSeizedValue);
+                wantedCollateralValue = ceilDiv(numerator * FACTOR_SCALE, denominator);
 
-                // we do not want more collateral than user's debt, though we must descale the value by penalty
+                // we do not want more collateral than user's debt
                 uint256 maxWantedCollateralValue = debtRemainingValue * FACTOR_SCALE / collateralInfo.liquidationFactor;
                 if (wantedCollateralValue > maxWantedCollateralValue) wantedCollateralValue = maxWantedCollateralValue;
 
@@ -1399,28 +1394,18 @@ contract CometWithExtendedAssetList is CometMainInterface {
                 //   if user has more collateral than we want, we seize only calculated value
                 //   if user has less collateral value than we want - we seize what we can and move to the next collateral
                 if (wantedCollateralValue < collateralValue) {
-                    // Collateral is seized in whole units, so the value above has to become an amount.
                     // Round up: rounding down would take less than is needed to cover the debt, and no
                     // later collateral makes up that shortfall. The branch condition keeps the rounded
                     // amount within the account's balance.
                     seizedAmount = ceilDiv(wantedCollateralValue * collateralInfo.scale, collateralPrices[i]);
-
-                    // Rounding up means the amount taken is worth slightly more than was asked for, so
-                    // restate the wanted value as what that amount is actually worth. This figure is what
-                    // the seizure reports, and it has to match the balance the account loses.
                     wantedCollateralValue = mulPrice(seizedAmount, collateralPrices[i], collateralInfo.scale);
-
-                    // From seizedAmount, not from the line above: that one is truncated, and crediting
-                    // through it repays less than was seized.
                     seizedValue = ceilDiv(
                         seizedAmount * collateralPrices[i] * collateralInfo.liquidationFactor,
                         uint256(collateralInfo.scale) * FACTOR_SCALE
                     );
-                    // Nothing bounds this one: a whole collateral unit can be worth more than is left
-                    // owing, and the subtraction below would underflow.
+
                     if (seizedValue > debtRemainingValue) seizedValue = debtRemainingValue;
 
-                    // we can fall below minDebt at this step, so check it on current iteration
                     if (debtRemainingValue - seizedValue <= minDebtValue) {
                         (seizedAmount, seizedValue, wantedCollateralValue) = _processDebtClosing(debtRemainingValue, collateralInfo, collateralPrices[i], collateralAmount);
                     }
@@ -1434,13 +1419,11 @@ contract CometWithExtendedAssetList is CometMainInterface {
             if (seizedAmount != 0) {
                 emit AbsorbCollateral(absorber, account, collateralInfo.asset, seizedAmount, wantedCollateralValue);
 
-                // Collaterals storage update
                 userCollateral[account][collateralInfo.asset].balance -= safe128(seizedAmount);
                 totalsCollateral[collateralInfo.asset].totalSupplyAsset -= safe128(seizedAmount);
                 updateAssetsIn(account, collateralInfo, uint128(collateralAmount), userCollateral[account][collateralInfo.asset].balance);
             }
             
-            // cycle values update
             totalCollateralizedValue -= (seizedAmount * collateralPrices[i] * collateralInfo.liquidateCollateralFactor) / (uint256(collateralInfo.scale) * FACTOR_SCALE);
             debtRemainingValue -= seizedValue;
         }
@@ -1453,9 +1436,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
         if (newBalance < 0 && totalCollateralizedValue == 0) {
             newBalance = 0;
         }
-        uint256 basePaidOut = unsigned256(newBalance - oldBalance); // Base tokens effectively paid out to the account
+        uint256 basePaidOut = unsigned256(newBalance - oldBalance);
 
-        // Updates debt and principal of an absorbed account
         // Reload the account: updateAssetsIn() changed assetsIn in storage, and updateBasePrincipal() writes the whole struct back
         accountUser = userBasic[account];
         int104 oldPrincipal = accountUser.principal;
@@ -1481,7 +1463,6 @@ contract CometWithExtendedAssetList is CometMainInterface {
         uint128 collateralBalance;
         AssetInfo memory asset;
 
-        // Read once, since the number of assets is an external call to the asset list
         uint8 numAssets_ = numAssets();
         collateralPrices = new uint256[](numAssets_);
         for (uint8 i; i < numAssets_; ++i) {
@@ -1698,6 +1679,8 @@ contract CometWithExtendedAssetList is CometMainInterface {
      */
     fallback() external payable {
         address delegate = extensionDelegate;
+        // Copies at the free memory pointer,, so the block is memory-safe. Via-IR needs
+        // every assembly block memory-safe to move locals to memory and avoid stack too deep error.
         assembly ("memory-safe") {
             let ptr := mload(0x40)
             calldatacopy(ptr, 0, calldatasize())
