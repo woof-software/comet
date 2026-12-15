@@ -24,6 +24,8 @@ export interface CollateralPausesState {
   supply: boolean;
   withdraw: boolean;
   transfer: boolean;
+  /** Deactivating an asset also pauses its supply and transfer */
+  deactivated: boolean;
 }
 
 /** Supply cap data of one collateral asset */
@@ -90,16 +92,17 @@ export async function getPausesState(ctx: CometContext): Promise<PausesState> {
 
 export async function getCollateralPausesState(ctx: CometContext, asset: string): Promise<CollateralPausesState> {
   const comet = await ctx.getComet();
-  if (!(await supportsExtendedPause(ctx))) return { supply: false, withdraw: false, transfer: false };
+  if (!(await supportsExtendedPause(ctx))) return { supply: false, withdraw: false, transfer: false, deactivated: false };
 
   const { offset } = await comet.getAssetInfoByAddress(asset);
   const extended = await ctx.world.deploymentManager.hre.ethers.getContractAt('CometWithExtendedAssetList', comet.address);
-  const [supply, withdraw, transfer] = await Promise.all([
+  const [supply, withdraw, transfer, deactivated] = await Promise.all([
     extended.isCollateralAssetSupplyPaused(offset),
     extended.isCollateralAssetWithdrawPaused(offset),
     extended.isCollateralAssetTransferPaused(offset),
+    extended.isCollateralDeactivated(offset),
   ]);
-  return { supply, withdraw, transfer };
+  return { supply, withdraw, transfer, deactivated };
 }
 
 export async function getCollateralSupplyState(ctx: CometContext, asset: string): Promise<CollateralSupplyState> {

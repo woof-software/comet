@@ -12,7 +12,7 @@ export async function usdToTokenAmount(ctx: CometContext, priceFeed: string, sca
 }
 
 /** Healthy base token supply amount */
-export async function healthySupplyBaseAmount(ctx: CometContext): Promise<bigint> {
+export async function getHealthySupplyBaseAmount(ctx: CometContext): Promise<bigint> {
   const comet = await ctx.getComet();
   const [priceFeed, baseScale] = await Promise.all([comet.baseTokenPriceFeed(), comet.baseScale()]);
   return usdToTokenAmount(ctx, priceFeed, baseScale.toBigInt(), HEALTHY_SUPPLY_BASE_USD);
