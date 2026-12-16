@@ -11,14 +11,17 @@ import {
   MAX_ASSETS,
   UINT256_MAX,
   fundAccount,
-  usesAssetList,
   isAssetDelisted,
-  supportsExtendedPause,
   deployUnsupportedAsset,
   getUsableCollateralIndices,
-  getMinimumBorrowAmounts
+  getMinimumBorrowAmounts,
+  rejectsZeroAmounts,
+  isFreshMarket,
+  sourceAndSupply,
+  servicePatch,
+  servicePatch2
 } from './utils';
-import { matchesDeployment } from './utils';
+import { expectUnknownAssetRevert, matchesDeployment } from './utils';
 import { exp } from '../test/helpers';
 import { ethers } from 'hardhat';
 import { getConfigForScenario } from './utils/scenarioHelper';
@@ -46,6 +49,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
       // yet
       filter: async (ctx: CometContext) =>
         (await isValidAssetIndex(ctx, offset)) &&
+        getConfigForScenario(ctx, offset).supplyCollateral > 0 &&
         (await isTriviallySourceable(ctx, offset, getConfigForScenario(ctx, offset).supplyCollateral)),
       tokenBalances: (ctx: CometContext) => ({
         albert: { [`$asset${offset}`]: getConfigForScenario(ctx, offset).supplyCollateral }
@@ -82,6 +86,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     {
       filter: async (ctx: CometContext) =>
         (await isValidAssetIndex(ctx, offset)) &&
+        getConfigForScenario(ctx, offset).supplyCollateral > 0 &&
         (await isTriviallySourceable(ctx, offset, getConfigForScenario(ctx, offset).supplyCollateral)),
       tokenBalances: (ctx: CometContext) => ({
         albert: { [`$asset${offset}`]: getConfigForScenario(ctx, offset).supplyCollateral }
@@ -126,6 +131,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
     {
       filter: async (ctx: CometContext) =>
         (await isValidAssetIndex(ctx, offset)) &&
+        getConfigForScenario(ctx, offset).supplyCollateral > 0 &&
         (await isTriviallySourceable(ctx, offset, getConfigForScenario(ctx, offset).supplyCollateral)),
       tokenBalances: (ctx: CometContext) => ({
         albert: { [`$asset${offset}`]: getConfigForScenario(ctx, offset).supplyCollateral }
@@ -284,6 +290,51 @@ scenario(
 );
 
 scenario(
+  'Comet#supply > base asset after an idle period with the no-borrow supply rate cut off',
+  {
+    filter: async (ctx: CometContext) =>
+      await servicePatch2(ctx) && await isFreshMarket(ctx) && (await (await ctx.getComet()).getReserves()).isZero(),
+    upgrade: {
+      supplyPerYearInterestRateBase: exp(0.01, 18),
+    },
+    tokenBalances: (ctx: CometContext) => ({
+      albert: { $base: getConfigForScenario(ctx).supplyBase }, // in units of asset, not wei
+      betty: { $base: getConfigForScenario(ctx).supplyBase },
+    }),
+  },
+  async ({ comet, actors }, context, world) => {
+    const { albert, betty } = actors;
+    const provider = world.deploymentManager.hre.network.provider;
+    const baseAsset = context.getAssetByAddress(await comet.baseToken());
+    const amountToSupply = BigInt(getConfigForScenario(context).supplyBase) * (await comet.baseScale()).toBigInt();
+    const idlePeriod = 30 * 24 * 60 * 60; // 30 days
+
+    // No borrows and no reserves: albert's balance equals the comet's balance, so the supply rate is cut off
+    await baseAsset.approve(albert, comet.address);
+    await albert.safeSupplyAsset({ asset: baseAsset.address, amount: amountToSupply });
+    expect(await comet.getSupplyRate(0)).to.equal(0n);
+
+    await provider.send('evm_increaseTime', [idlePeriod]);
+    await provider.send('evm_mine', []);
+
+    const baseIndexScale = (await comet.baseIndexScale()).toBigInt();
+    const baseSupplyIndex = (await comet.totalsBasic()).baseSupplyIndex.toBigInt();
+    const expectedBaseBalance = getExpectedBaseBalance(amountToSupply, baseIndexScale, baseSupplyIndex);
+
+    // Betty's deposit must not be treated as reserves that pay albert for the idle period
+    await baseAsset.approve(betty, comet.address);
+    const txn = await betty.safeSupplyAsset({ asset: baseAsset.address, amount: amountToSupply });
+
+    expect((await comet.totalsBasic()).baseSupplyIndex).to.equal(baseSupplyIndex);
+    expect(await comet.balanceOf(albert.address)).to.equal(expectedBaseBalance);
+    expect(await comet.balanceOf(betty.address)).to.equal(expectedBaseBalance);
+    expect(await comet.getReserves()).to.be.gte(0n);
+
+    return txn; // return txn to measure gas
+  }
+);
+
+scenario(
   'Comet#supply > base asset with token fees',
   {
     tokenBalances: {
@@ -387,7 +438,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
       filter: async (ctx: CometContext) => (await getUsableCollateralIndices(ctx)).includes(offset)
     },
     async ({ comet, actors }, context) => {
-      const { albert } = actors;
+      const { albert, charles } = actors;
       const baseAsset = context.getAssetByAddress(await comet.baseToken());
       const { collateralAsset, supplyAmount, borrowAmount } = await getMinimumBorrowAmounts(context, offset);
 
@@ -395,8 +446,8 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
       await collateralAsset.approve(albert, comet.address);
       await albert.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
-      // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      // Borrowing requires at least one lender, so charles supplies the base to pay out the borrow
+      await sourceAndSupply(context, baseAsset, charles, borrowAmount);
 
       expect(await comet.borrowBalanceOf(albert.address)).to.equal(0n);
       await albert.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
@@ -431,7 +482,7 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
       filter: async (ctx: CometContext) => (await getUsableCollateralIndices(ctx)).includes(offset)
     },
     async ({ comet, actors }, context) => {
-      const { albert, betty } = actors;
+      const { albert, betty, charles } = actors;
       const baseAsset = context.getAssetByAddress(await comet.baseToken());
       const { collateralAsset, supplyAmount, borrowAmount } = await getMinimumBorrowAmounts(context, offset);
 
@@ -439,8 +490,8 @@ for (let offset = 0; offset < MAX_ASSETS; offset++) {
       await collateralAsset.approve(betty, comet.address);
       await betty.safeSupplyAsset({ asset: collateralAsset.address, amount: supplyAmount });
 
-      // Give the protocol enough base liquidity to pay out the borrow
-      await context.sourceTokens(borrowAmount, baseAsset.address, comet.address);
+      // Borrowing requires at least one lender, so charles supplies the base to pay out the borrow
+      await sourceAndSupply(context, baseAsset, charles, borrowAmount);
 
       expect(await comet.borrowBalanceOf(betty.address)).to.equal(0n);
       await betty.withdrawAsset({ asset: baseAsset.address, amount: borrowAmount });
@@ -923,9 +974,10 @@ scenario('Comet#supply > reverts on unregistered asset', {}, async ({ comet, act
 
   await unregisteredAsset.connect(albert.signer).approve(comet.address, collateralAmount);
 
-  await expect(
-    comet.connect(albert.signer).supply(unregisteredAsset.address, collateralAmount)
-  ).to.be.revertedWithCustomError(comet, 'BadAsset');
+  await expectUnknownAssetRevert(
+    context,
+    () => comet.connect(albert.signer).supply(unregisteredAsset.address, collateralAmount)
+  );
 });
 
 scenario('Comet#supplyTo > reverts on unregistered asset', {}, async ({ comet, actors }, context) => {
@@ -939,9 +991,10 @@ scenario('Comet#supplyTo > reverts on unregistered asset', {}, async ({ comet, a
 
   await unregisteredAsset.connect(albert.signer).approve(comet.address, collateralAmount);
 
-  await expect(
-    comet.connect(albert.signer).supplyTo(betty.address, unregisteredAsset.address, collateralAmount)
-  ).to.be.revertedWithCustomError(comet, 'BadAsset');
+  await expectUnknownAssetRevert(
+    context,
+    () => comet.connect(albert.signer).supplyTo(betty.address, unregisteredAsset.address, collateralAmount)
+  );
 });
 
 scenario('Comet#supplyFrom > reverts on unregistered asset', {}, async ({ comet, actors }, context) => {
@@ -955,22 +1008,20 @@ scenario('Comet#supplyFrom > reverts on unregistered asset', {}, async ({ comet,
 
   await unregisteredAsset.connect(albert.signer).approve(comet.address, collateralAmount);
 
-  await expect(
-    comet.connect(albert.signer).supplyFrom(albert.address, betty.address, unregisteredAsset.address, collateralAmount)
-  ).to.be.revertedWithCustomError(comet, 'BadAsset');
+  await expectUnknownAssetRevert(
+    context,
+    () => comet.connect(albert.signer).supplyFrom(albert.address, betty.address, unregisteredAsset.address, collateralAmount)
+  );
 });
 
 scenario(
   'Comet#supply > reverts when base supply is paused',
   {
     filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).transferBase)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
+      return await isValidAssetIndex(ctx, 0) &&
+      await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).transferBase) &&
+      !(await isAssetDelisted(ctx, 0)) &&
+      await servicePatch(ctx);
     },
     tokenBalances: (ctx: CometContext) => ({
       albert: { $base: getConfigForScenario(ctx).transferBase }
@@ -1000,24 +1051,44 @@ scenario(
 scenario(
   'Comet#supplyTo > reverts when base supply is paused',
   {
-    filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).transferBase)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
-    },
-    tokenBalances: (ctx: CometContext) => ({
-      albert: { $base: getConfigForScenario(ctx).transferBase }
-    })
+    filter: async (ctx: CometContext) =>
+      (await getUsableCollateralIndices(ctx)).length > 0 && await servicePatch(ctx),
+  },
+  async ({ comet, actors }, context, world) => {
+    const { albert, pauseGuardian } = actors;
+    const [collateralIndex] = await getUsableCollateralIndices(context, 1);
+    const { asset } = await comet.getAssetInfo(collateralIndex);
+    const collateralAsset = context.getAssetByAddress(asset);
+
+    // 1 wei is enough: the pause check comes before any amount is moved
+    const supplyAmount = 1n;
+    await context.sourceTokens(supplyAmount, collateralAsset.address, albert.address);
+
+    // Fund pause guardian account for gas fees
+    await fundAccount(world, pauseGuardian);
+
+    // Pause collateral supply
+    await comet.connect(pauseGuardian.signer).pauseCollateralSupply(true);
+
+    await collateralAsset.approve(albert, comet.address);
+    await expect(
+      comet.connect(albert.signer).supplyTo(albert.address, collateralAsset.address, supplyAmount)
+    ).to.be.revertedWithCustomError(comet, 'CollateralSupplyPaused');
+  }
+);
+
+scenario(
+  'Comet#supplyTo reverts when base supply is paused',
+  {
+    filter: async (ctx: CometContext) => await servicePatch(ctx),
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
-    const baseAssetAddress = await comet.baseToken();
-    const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const scale = (await comet.baseScale()).toBigInt();
+    const baseAsset = context.getAssetByAddress(await comet.baseToken());
+
+    // 1 wei is enough: the pause check comes before any amount is moved
+    const supplyAmount = 1n;
+    await context.sourceTokens(supplyAmount, baseAsset.address, albert.address);
 
     // Fund pause guardian account for gas fees
     await fundAccount(world, pauseGuardian);
@@ -1027,9 +1098,7 @@ scenario(
 
     await baseAsset.approve(albert, comet.address);
     await expect(
-      comet
-        .connect(albert.signer)
-        .supplyTo(betty.address, baseAsset.address, BigInt(getConfigForScenario(context).transferBase) * scale)
+      comet.connect(albert.signer).supplyTo(betty.address, baseAsset.address, supplyAmount)
     ).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
   }
 );
@@ -1037,24 +1106,15 @@ scenario(
 scenario(
   'Comet#supplyFrom > reverts when base supply is paused',
   {
-    filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).transferBase)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
-    },
-    tokenBalances: (ctx: CometContext) => ({
-      albert: { $base: getConfigForScenario(ctx).transferBase }
-    })
+    filter: async (ctx: CometContext) => await servicePatch(ctx),
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty, charles, pauseGuardian } = actors;
-    const baseAssetAddress = await comet.baseToken();
-    const baseAsset = context.getAssetByAddress(baseAssetAddress);
-    const scale = (await comet.baseScale()).toBigInt();
+    const baseAsset = context.getAssetByAddress(await comet.baseToken());
+
+    // 1 wei is enough: the pause check comes before any amount is moved
+    const supplyAmount = 1n;
+    await context.sourceTokens(supplyAmount, baseAsset.address, albert.address);
 
     await baseAsset.approve(albert, comet.address);
     await albert.allow(charles, true);
@@ -1066,14 +1126,7 @@ scenario(
     await comet.connect(pauseGuardian.signer).pauseBaseSupply(true);
 
     await expect(
-      comet
-        .connect(charles.signer)
-        .supplyFrom(
-          albert.address,
-          betty.address,
-          baseAsset.address,
-          BigInt(getConfigForScenario(context).transferBase) * scale
-        )
+      comet.connect(charles.signer).supplyFrom(albert.address, betty.address, baseAsset.address, supplyAmount)
     ).to.be.revertedWithCustomError(comet, 'BaseSupplyPaused');
   }
 );
@@ -1082,13 +1135,10 @@ scenario(
   'Comet#supply > reverts when collateral supply is paused',
   {
     filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
+      return await isValidAssetIndex(ctx, 0) &&
+      await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral) &&
+      !(await isAssetDelisted(ctx, 0)) &&
+      await servicePatch(ctx);
     },
     tokenBalances: (ctx: CometContext) => ({
       albert: { $asset0: getConfigForScenario(ctx).supplyCollateral }
@@ -1117,13 +1167,10 @@ scenario(
   'Comet#supplyTo > reverts when collateral supply is paused',
   {
     filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
+      return await isValidAssetIndex(ctx, 0) &&
+      await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral) &&
+      !(await isAssetDelisted(ctx, 0)) &&
+      await servicePatch(ctx);
     },
     tokenBalances: (ctx: CometContext) => ({
       albert: { $asset0: getConfigForScenario(ctx).supplyCollateral }
@@ -1155,9 +1202,8 @@ scenario(
       return (
         (await isValidAssetIndex(ctx, 0)) &&
         (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral)) &&
-        (await usesAssetList(ctx)) &&
         !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
+        await servicePatch(ctx)
       );
     },
     tokenBalances: (ctx: CometContext) => ({
@@ -1192,9 +1238,8 @@ scenario(
       return (
         (await isValidAssetIndex(ctx, 0)) &&
         (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral)) &&
-        (await usesAssetList(ctx)) &&
         !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
+        await servicePatch(ctx)
       );
     },
     tokenBalances: (ctx: CometContext) => ({
@@ -1224,13 +1269,10 @@ scenario(
   'Comet#supplyTo > reverts when specific collateral asset supply is paused',
   {
     filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
+      return await isValidAssetIndex(ctx, 0) &&
+      await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).transferBase) &&
+      !(await isAssetDelisted(ctx, 0)) &&
+      await servicePatch(ctx);
     },
     tokenBalances: (ctx: CometContext) => ({
       albert: { $asset0: getConfigForScenario(ctx).supplyCollateral }
@@ -1259,13 +1301,10 @@ scenario(
   'Comet#supplyFrom > reverts when specific collateral asset supply is paused',
   {
     filter: async (ctx: CometContext) => {
-      return (
-        (await isValidAssetIndex(ctx, 0)) &&
-        (await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral)) &&
-        (await usesAssetList(ctx)) &&
-        !(await isAssetDelisted(ctx, 0)) &&
-        (await supportsExtendedPause(ctx))
-      );
+      return await isValidAssetIndex(ctx, 0) &&
+      await isTriviallySourceable(ctx, 0, getConfigForScenario(ctx).supplyCollateral) &&
+      !(await isAssetDelisted(ctx, 0)) &&
+      await servicePatch(ctx);
     },
     tokenBalances: (ctx: CometContext) => ({
       albert: { $asset0: getConfigForScenario(ctx).supplyCollateral }
@@ -1296,8 +1335,8 @@ scenario(
   'Comet#supply > reverts when collateral asset supply is paused and allows to supply when unpaused',
   {
     filter: async (ctx: CometContext) => {
-      return (await usesAssetList(ctx)) && (await supportsExtendedPause(ctx));
-    }
+      return await servicePatch(ctx);
+    },
   },
   async ({ comet, actors }, context, world) => {
     const { albert, pauseGuardian } = actors;
@@ -1308,6 +1347,7 @@ scenario(
     let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!(await isValidAssetIndex(context, i))) continue;
+      if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
       if (!(await isTriviallySourceable(context, i, getConfigForScenario(context, i).supplyCollateral))) continue;
       if (await isAssetDelisted(context, i)) continue;
 
@@ -1346,8 +1386,8 @@ scenario(
   'Comet#supplyTo > reverts when collateral asset supply is paused and allows to supply when unpaused',
   {
     filter: async (ctx: CometContext) => {
-      return (await usesAssetList(ctx)) && (await supportsExtendedPause(ctx));
-    }
+      return await servicePatch(ctx);
+    },
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
@@ -1358,6 +1398,7 @@ scenario(
     let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
+      if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
       if (!await isTriviallySourceable(context, i, getConfigForScenario(context, i).supplyCollateral)) continue;
       if (await isAssetDelisted(context, i)) continue;
 
@@ -1396,8 +1437,8 @@ scenario(
   'Comet#supplyFrom > reverts when collateral asset supply is paused and allows to supply when unpaused',
   {
     filter: async (ctx: CometContext) => {
-      return (await usesAssetList(ctx)) && (await supportsExtendedPause(ctx));
-    }
+      return await servicePatch(ctx);
+    },
   },
   async ({ comet, actors }, context, world) => {
     const { albert, betty, pauseGuardian } = actors;
@@ -1408,6 +1449,7 @@ scenario(
     let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
+      if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
       if (!await isTriviallySourceable(context, i, getConfigForScenario(context, i).supplyCollateral)) continue;
       if (await isAssetDelisted(context, i)) continue;
 
@@ -1452,7 +1494,7 @@ scenario(
   'Comet#supply > reverts when collateral asset is deactivated and allows to supply when activated',
   {
     filter: async (ctx: CometContext) => {
-      return await usesAssetList(ctx) && await supportsExtendedPause(ctx);
+      return await servicePatch(ctx);
     },
   }, async ({ comet, actors }, context, world) => {
     const { admin, pauseGuardian, albert } = actors;
@@ -1464,6 +1506,7 @@ scenario(
     let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
+      if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
       if (!await isTriviallySourceable(context, i, getConfigForScenario(context, i).supplyCollateral)) continue;
       if (await isAssetDelisted(context, i)) continue;
 
@@ -1505,8 +1548,8 @@ scenario(
   'Comet#supplyTo > reverts when collateral asset is deactivated and allows to supply when activated',
   {
     filter: async (ctx: CometContext) => {
-      return (await usesAssetList(ctx)) && (await supportsExtendedPause(ctx));
-    }
+      return await servicePatch(ctx);
+    },
   },
   async ({ comet, actors }, context, world) => {
     const { admin, pauseGuardian, albert, betty } = actors;
@@ -1518,6 +1561,7 @@ scenario(
     let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
+      if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
       if (!await isTriviallySourceable(context, i, getConfigForScenario(context, i).supplyCollateral)) continue;
       if (await isAssetDelisted(context, i)) continue;
 
@@ -1559,8 +1603,8 @@ scenario(
   'Comet#supplyFrom > reverts when collateral asset is deactivated and allows to supply when activated',
   {
     filter: async (ctx: CometContext) => {
-      return (await usesAssetList(ctx)) && (await supportsExtendedPause(ctx));
-    }
+      return await servicePatch(ctx);
+    },
   },
   async ({ comet, actors }, context, world) => {
     const { admin: governor, pauseGuardian, albert, betty } = actors;
@@ -1575,6 +1619,7 @@ scenario(
     let checkedAssets = 0;
     for (let i = 0; i < MAX_ASSETS; i++) {
       if (!await isValidAssetIndex(context, i)) continue;
+      if (getConfigForScenario(context, i).supplyCollateral === 0) continue;
       if (!await isTriviallySourceable(context, i, getConfigForScenario(context, i).supplyCollateral)) continue;
       if (await isAssetDelisted(context, i)) continue;
 
@@ -1609,5 +1654,84 @@ scenario(
       checkedAssets++;
     }
     expect(checkedAssets, 'no collateral asset qualified, so nothing was checked').to.be.greaterThan(0);
+  }
+);
+
+scenario(
+  'Comet#supply > reverts on zero base amount',
+  {
+    filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
+  },
+  async ({ comet, actors }) => {
+    const { albert } = actors;
+    const baseToken = await comet.baseToken();
+
+    await expect(
+      comet.connect(albert.signer).supply(baseToken, 0)
+    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+  }
+);
+
+scenario(
+  'Comet#supplyTo > reverts on zero base amount',
+  {
+    filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
+  },
+  async ({ comet, actors }) => {
+    const { albert, betty } = actors;
+    const baseToken = await comet.baseToken();
+
+    await expect(
+      comet.connect(albert.signer).supplyTo(betty.address, baseToken, 0)
+    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+  }
+);
+
+scenario(
+  'Comet#supplyFrom > reverts on zero base amount',
+  {
+    filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
+  },
+  async ({ comet, actors }) => {
+    const { albert, betty } = actors;
+    const baseToken = await comet.baseToken();
+
+    await albert.allow(betty, true);
+
+    await expect(
+      comet.connect(betty.signer).supplyFrom(albert.address, betty.address, baseToken, 0)
+    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+  }
+);
+
+scenario(
+  'Comet#supplyTo > reverts on max base amount when dst has no debt',
+  {
+    filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
+  },
+  async ({ comet, actors }) => {
+    const { albert, betty } = actors;
+    const baseToken = await comet.baseToken();
+
+    expect(await comet.borrowBalanceOf(betty.address)).to.equal(0n);
+
+    await expect(
+      comet.connect(albert.signer).supplyTo(betty.address, baseToken, UINT256_MAX)
+    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
+  }
+);
+
+scenario(
+  'Comet#supply > reverts on zero collateral amount',
+  {
+    filter: async (ctx: CometContext) => await rejectsZeroAmounts(ctx),
+  },
+  async ({ comet, actors }) => {
+    const { albert } = actors;
+    const { asset } = await comet.getAssetInfo(0);
+
+    await expect(
+      comet.connect(albert.signer).supply(asset, 0)
+    ).to.be.revertedWithCustomError(comet, 'ZeroAmount');
   }
 );
