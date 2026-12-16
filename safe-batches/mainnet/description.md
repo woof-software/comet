@@ -36,6 +36,18 @@ Each tx is `queueTransaction(target, 0, signature, data, eta)` with eta `1797948
 | 23–28 | Configurator `setFactory(Comet, CometFactory)` | Sets the Comet factory of each market, same market order |
 | 29–34 | New CometProxyAdmin `deployAndUpgradeTo(Configurator, Comet)` | Deploys a new Comet implementation from the market's configuration and upgrades the proxy to it, for cUSDCv3, cUSDTv3, cUSDSv3, cWBTCv3, cWETHv3, cWstETHv3. The asset list is kept, its config hash already matches |
 
+## sp2_mainnet_execution_*.json
+
+Safe wallet executes the 34 calls queued by `sp2_mainnet_migration.json`.
+Each tx is `executeTransaction(target, 0, signature, data, eta)` with the same arguments as its queued call. The calls are split into 4 batches where first batch `sp2_mainnet_execution_configurator.json` upgrades Configurator first and the rest of batches upgrade the markets.
+
+| Batch | Executes queued txs | Effect |
+|---|---|---|
+| `sp2_mainnet_execution_configurator.json` | 1–28 | Configurator migration and setup of all 6 markets |
+| `sp2_mainnet_execution_usdc_usdt.json` | 29–30 | Deploys and upgrades cUSDCv3 and cUSDTv3 |
+| `sp2_mainnet_execution_usds_wbtc.json` | 31–32 | Deploys and upgrades cUSDSv3 and cWBTCv3 |
+| `sp2_mainnet_execution_weth_wsteth.json` | 33–34 | Deploys and upgrades cWETHv3 and cWstETHv3 |
+
 ## sp2_inst_migration_batch_1.json – sp2_inst_migration_batch_5.json
 
 Contains transactions necessary to migrate Institutional markets to Service Patch 2. Split into 5 batches, since two Safes signes them:

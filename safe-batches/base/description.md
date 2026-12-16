@@ -48,3 +48,8 @@ Base proposal of tx 1:
 | 20–24 | Configurator `setFactory(Comet, CometFactory)` | Sets the Comet factory of each market, same market order |
 
 Base proposals of tx 2 and tx 3: New CometProxyAdmin `deployAndUpgradeTo(Configurator, Comet)` for cUSDCv3, cWETHv3 and cAEROv3 (tx 2), then cUSDbCv3 and cUSDSv3 (tx 3). Each deploys a new Comet implementation from the market's configuration and upgrades the proxy to it.
+
+## sp2_base_execution.json
+
+Safe wallet executes the 3 calls queued by `sp2_base_migration.json`.
+Each tx is `executeTransaction(L1CrossDomainMessenger, 0, sendMessage, data, eta)` with the same arguments as its queued call, and sends one message to Base. Each message arrives as one Base proposal.
