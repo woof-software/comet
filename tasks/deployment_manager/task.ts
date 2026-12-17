@@ -31,7 +31,9 @@ async function runMigration<T>(
   migration: Migration<T>,
   overwrite: boolean,
   tenderly: boolean = false,
-  tenderlyVnet: boolean = false
+  tenderlyVnet: boolean = false,
+  multisig: boolean = false,
+  multisigExecuteBatches?: number[]
 ) {
   await deploymentManager.cleanCache();
   console.log(`Reading artifact for migration: ${migration.name}`);
@@ -69,11 +71,18 @@ async function runMigration<T>(
     );
     console.log('Enactment complete');
 
-    if (tenderly) {
+    // With --multisig the proposal is pushed by the multisig through Treasury Timelock instead of the governor
+    if (tenderly && multisig) {
+      const { tenderlyMultisigExecute } = await import('../../scenario/utils');
+      await tenderlyMultisigExecute(govDeploymentManager, deploymentManager, timelock, multisigExecuteBatches);
+    } else if (tenderly) {
       const { tenderlyExecute } = await import('../../scenario/utils');
       await tenderlyExecute(govDeploymentManager, deploymentManager, governor, timelock);
     }
-    if (tenderlyVnet) {
+    if (tenderlyVnet && multisig) {
+      const { tenderlyVnetMultisigExecute } = await import('../../scenario/utils');
+      await tenderlyVnetMultisigExecute(govDeploymentManager, deploymentManager, timelock, multisigExecuteBatches);
+    } else if (tenderlyVnet) {
       const { tenderlyVnetExecute } = await import('../../scenario/utils');
       await tenderlyVnetExecute(govDeploymentManager, deploymentManager, governor, timelock);
     }
@@ -197,6 +206,8 @@ task('migrate', 'Runs migration')
   .addFlag('simulate', 'only simulates the blockchain effects')
   .addFlag('tenderly', 'use tenderly to simulate the migration')
   .addFlag('tenderlyVnet', 'use a Tenderly Virtual TestNet to execute the migration as real transactions')
+  .addFlag('multisig', 'with --tenderly or --tenderly-vnet, push the proposal through the multisig and Treasury Timelock instead of the governor')
+  .addOptionalParam('multisigExecuteBatches', 'sizes of the Safe transactions that execute the proposal, e.g. 28,2,2,2 [only with --multisig]')
   .addFlag('overwrite', 'overwrites artifact if exists, fails otherwise')
   .setAction(
     async (
@@ -208,6 +219,8 @@ task('migrate', 'Runs migration')
         simulate,
         tenderly,
         tenderlyVnet,
+        multisig,
+        multisigExecuteBatches,
         overwrite,
         deployment,
         impersonate,
@@ -279,7 +292,14 @@ task('migrate', 'Runs migration')
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
+      if (multisig && !tenderly && !tenderlyVnet) {
+        throw new Error('--multisig only applies to a Tenderly simulation, please specify --tenderly or --tenderly-vnet.');
+      }
+
+      await runMigration(
+        dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet, multisig,
+        multisigExecuteBatches?.split(',').map(Number)
+      );
 
       if (enact && !noEnacted) {
         await writeEnacted(migration, dm, true);
