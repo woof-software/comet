@@ -51,6 +51,15 @@ on:
         description: Use a Tenderly Virtual TestNet for simulation
         required: false
         default: false
+      multisig:
+        type: boolean
+        description: With Tenderly, push the proposal through the multisig and Treasury Timelock instead of the governor
+        required: false
+        default: false
+      multisigExecuteBatches:
+        description: Sizes of the Safe transactions that execute the proposal, e.g. 28,2,2,2 (with multisig)
+        required: false
+        default: ''
 jobs:
   enact-migration:
     name: Enact Migration
@@ -161,7 +170,7 @@ jobs:
         if: github.event.inputs.impersonateAccount == '' && github.event.inputs.with_deploy == 'false'
       - name: Run Enact Migration (impersonate)
         run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }}
+          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }} ${{ fromJSON('["", "--multisig"]')[github.event.inputs.multisig == 'true'] }} ${{ github.event.inputs.multisigExecuteBatches != '' && format('--multisig-execute-batches {0}', github.event.inputs.multisigExecuteBatches) || '' }}
         env:
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
@@ -172,7 +181,7 @@ jobs:
         if: github.event.inputs.impersonateAccount != '' && github.event.inputs.run_id != 0
       - name: Run Prepare and Enact Migration (impersonate)
         run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --prepare --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }}
+          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --prepare --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }} ${{ fromJSON('["", "--multisig"]')[github.event.inputs.multisig == 'true'] }} ${{ github.event.inputs.multisigExecuteBatches != '' && format('--multisig-execute-batches {0}', github.event.inputs.multisigExecuteBatches) || '' }}
         env:
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
