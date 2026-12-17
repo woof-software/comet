@@ -64,7 +64,7 @@ Three questions are worth separating:
 | [`scenario/utils/hreUtils.ts`](../../scenario/utils/hreUtils.ts) | `setNextBaseFeeToZero`, `setNextBlockTimestamp`, `mineBlocks`, `setEtherBalance`. |
 | [`scenario/context/Gov.ts`](../../scenario/context/Gov.ts) | `ProposalState`, `BridgedProposalState`, `OpenProposal` types. |
 | [`src/deploy/index.ts`](../../src/deploy/index.ts) | `COMP_WHALES`, proposal building, `stashProposal` → `cache/currentProposal.json`. |
-| [`tasks/deployment_manager/task.ts`](../../tasks/deployment_manager/task.ts) | `--simulate`, `--impersonate`, `--tenderly`, `--tenderly-vnet`. |
+| [`tasks/deployment_manager/task.ts`](../../tasks/deployment_manager/task.ts) | `--simulate`, `--impersonate`, `--tenderly`, `--tenderly-vnet`, `--multisig`, `--multisig-execute-batches`. |
 
 ---
 
@@ -188,6 +188,24 @@ As with `--tenderly`, `--simulate` is required: without it `prepare` and `enact`
 
 The result outlives the run: anyone can point a client at the public RPC and query the post-proposal state.
 
+### Multisig path (`--multisig`)
+
+With `--multisig`, either Tenderly mode pushes the proposal the way the multisig does instead of through the governor: TMC Safe → Treasury Timelock → Timelock.
+
+```bash
+yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted \
+  --tenderly --tenderly-vnet --multisig --multisig-execute-batches 28,2,2,2 \
+  --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
+```
+
+The Safe owner sends these Safe transactions, each one as soon as the timelocks allow:
+
+1. **Schedule** a `queueTransaction` and an `executeTransaction` operation in Treasury Timelock for every action.
+2. **Queue**: execute the `queueTransaction` operations after the Treasury Timelock delay.
+3. **Execute**: execute the `executeTransaction` operations after the Timelock delay, split into Safe transactions of the sizes given by `--multisig-execute-batches` (one transaction by default). Each one must stay under the 16.7M transaction gas limit.
+
+State patches: Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered to 1. `--tenderly` gives a link per Safe transaction; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
+
 ---
 
 ## 9. Step 7 - What the simulation relaxes
@@ -234,7 +252,7 @@ yarn hardhat scenario --bases mainnet
 
 `--no-enacted` keeps the task from rewriting the migration file: any enact, simulated or not, adds `enacted() { return true; }` to it otherwise (see [Deployment Manager §10.3](deployment-manager.md#103-run)). Base names come from `hardhat.config.ts` - the mainnet USDC base is `mainnet`, and the scenario task throws on an unknown base.
 
-In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly` and `tenderlyVnet`, so the same runs are reproducible from the GitHub UI with the exact committed code.
+In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly`, `tenderlyVnet`, `multisig` and `multisigExecuteBatches`, so the same runs are reproducible from the GitHub UI with the exact committed code.
 
 Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Tenderly modes; optionally `TENDERLY_VNET_RPC_URL[_<NETWORK>]` to reuse a Virtual TestNet.
 
@@ -270,6 +288,8 @@ Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Ten
 | `getSignerForProposal(dm, govDm)` | A distinct funded proposer per proposal within one run. |
 | `tenderlyExecute(govDm, marketDm, governor, timelock)` | Stateless `simulate-bundle` run with state patches and shareable links. |
 | `tenderlyVnetExecute(govDm, marketDm, governor, timelock)` | Virtual TestNet run: real transactions, forced vote tally, per-L2 testnets. |
+| `tenderlyMultisigExecute(govDm, marketDm, timelock, executeBatchSizes?)` | `--tenderly --multisig`: the multisig Safe transactions as stateless simulations with shareable links. |
+| `tenderlyVnetMultisigExecute(govDm, marketDm, timelock, executeBatchSizes?)` | `--tenderly-vnet --multisig`: the same Safe transactions as real transactions on a Virtual TestNet. |
 | `simulateBundle(dm, simulations, blockNumber)` *(internal)* | Posts simulations one at a time, chaining `state_diff` forward. |
 | `forceProposalVotesSucceeded(provider, governor, id)` *(internal)* | Writes a passing `forVotes` tally into governor storage. |
 | `shareSimulation(dm, id)` *(internal)* | Makes a saved Tenderly simulation publicly viewable. |
