@@ -1,9 +1,22 @@
-# Arbitrum: SP2 migration batch
+# Arbitrum: SP2 migration batches
+
+All batches run on Mainnet. Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, 2-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → Inbox, which sends the messages to Arbitrum. The Treasury Timelock must be the admin of the Compound Timelock.
+Every Safe tx calls the Treasury Timelock with target = Compound Timelock, value 0, predecessor 0 and salt 0. Its payload is a Compound Timelock call with eta `1798120800` (2026-12-24 14:00 UTC).
+
+| Step | Batch | When |
+|---|---|---|
+| 1 | `sp2_arbitrum_schedule.json` | Before 2026-12-20 14:00 UTC |
+| 2 | `sp2_arbitrum_migration.json` | 2 days after step 1, before 2026-12-22 14:00 UTC |
+| 3 | `sp2_arbitrum_execution.json` | From 2026-12-24 14:00 UTC until 2027-01-07 14:00 UTC |
+
+## sp2_arbitrum_schedule.json
+
+6 txs `schedule(Compound Timelock, 0, call, 0, 0, 172800)`. Txs 1–3 schedule the `queueTransaction` calls of `sp2_arbitrum_migration.json`, txs 4–6 the `executeTransaction` calls of `sp2_arbitrum_execution.json`, in the same order.
 
 ## sp2_arbitrum_migration.json
 
-Contains transactions necessary to migrate Configurator on Arbitrum and Arbitrum markets to Service Patch 2. The batch is sent on Mainnet and relays messages to Arbitrum. Safe wallet queues 3 calls in the mainnet Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925`.
-Each tx is `queueTransaction(Inbox, value, createRetryableTicket, data, eta)` with eta `1797948000` (2026-12-22 14:00 UTC).
+Contains transactions necessary to migrate Configurator on Arbitrum and Arbitrum markets to Service Patch 2.
+3 txs `execute(Compound Timelock, 0, queueTransaction(Inbox, value, createRetryableTicket, data, eta), 0, 0)`. Each queues one of the calls below in the Compound Timelock.
 
 Each ticket calls the Arbitrum BridgeReceiver with a proposal (targets, values, signatures, calldatas). The BridgeReceiver queues it in the Arbitrum Timelock as one Arbitrum proposal.
 
@@ -52,5 +65,5 @@ Arbitrum proposals of tx 2 and tx 3: New CometProxyAdmin `deployAndUpgradeTo(Con
 
 ## sp2_arbitrum_execution.json
 
-Safe wallet executes the 3 calls queued by `sp2_arbitrum_migration.json`.
-Each tx is `executeTransaction(Inbox, value, createRetryableTicket, data, eta)` with the same arguments as its queued call, and sends one message to Arbitrum.
+Executes the 3 calls queued by `sp2_arbitrum_migration.json`.
+Each tx is `execute(Compound Timelock, 0, executeTransaction(Inbox, value, createRetryableTicket, data, eta), 0, 0)` with the same arguments as its queued call, and sends one message to Arbitrum.
