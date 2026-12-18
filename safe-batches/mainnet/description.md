@@ -1,22 +1,13 @@
 # Mainnet: SP2 migration batches
 
-Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, 2-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → targets. The Treasury Timelock must be the admin of the Compound Timelock.
-Every Safe tx calls the Treasury Timelock with target = Compound Timelock, value 0, predecessor 0 and salt 0. Its payload is a Compound Timelock call with eta `1798120800` (2026-12-24 14:00 UTC).
+Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, 2-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → targets. Its payload is a Compound Timelock call with eta `1798120800` (2026-12-24 14:00 UTC).
+The Configurator migration and the Comet deployments are processed in separate batches. Both use the same eta, so they share the deadlines below.
 
 | Step | Batch | When |
 |---|---|---|
-| 1 | `sp2_mainnet_schedule.json` | Before 2026-12-20 14:00 UTC |
-| 2 | `sp2_mainnet_migration.json` | 2 days after step 1, before 2026-12-22 14:00 UTC |
+| 1 | `sp2_mainnet_configurator_schedule.json`, `sp2_mainnet_comets_schedule.json` | Before 2026-12-20 14:00 UTC |
+| 2 | `sp2_mainnet_configurator_migration.json`, `sp2_mainnet_comets_migration.json` | 2 days after the matching schedule batch, before 2026-12-22 14:00 UTC |
 | 3 | `sp2_mainnet_execution_configurator.json`, then the 3 market batches | From 2026-12-24 14:00 UTC until 2027-01-07 14:00 UTC |
-
-## sp2_mainnet_schedule.json
-
-68 txs `schedule(Compound Timelock, 0, call, 0, 0, 172800)`. Txs 1–34 schedule the `queueTransaction` calls of `sp2_mainnet_migration.json`, txs 35–68 the `executeTransaction` calls of the execution batches, in the same order.
-
-## sp2_mainnet_migration.json
-
-Contains transactions necessary to migrate Configurator on Mainnet and Mainnet markets to Service Patch 2.
-34 txs `execute(Compound Timelock, 0, queueTransaction(target, 0, signature, data, eta), 0, 0)`. Each queues one of the calls below in the Compound Timelock.
 
 | Contract | Address |
 |---|---|
@@ -37,6 +28,19 @@ Contains transactions necessary to migrate Configurator on Mainnet and Mainnet m
 | cWETHv3 | `0xA17581A9E3356d9A858b789D68B4d866e593aE94` | `0x07C1810921cB823aB4bd2835E7Ab98eeef64adc6` | `0xD2dF6CeC6E010ADA7a3CAd88aeb70627A092be9c` |
 | cWstETHv3 | `0x3D0bb1ccaB520A66e607822fC55BC921738fAFE3` | `0xeDf40d91fEDF221bCC812E520c2695bc0764569b` | `0x594e15283111708bC367778e14831b7Ae42B9911` |
 
+## sp2_mainnet_configurator_schedule.json
+
+56 txs `schedule(Compound Timelock, 0, call, 0, 0, 172800)`. Txs 1–28 schedule the `queueTransaction` calls of `sp2_mainnet_configurator_migration.json`, txs 29–56 the `executeTransaction` calls of `sp2_mainnet_execution_configurator.json`, in the same order.
+
+## sp2_mainnet_comets_schedule.json
+
+12 txs `schedule(Compound Timelock, 0, call, 0, 0, 172800)`. Txs 1–6 schedule the `queueTransaction` calls of `sp2_mainnet_comets_migration.json`, txs 7–12 the `executeTransaction` calls of `sp2_mainnet_execution_usdc_usdt.json`, `sp2_mainnet_execution_usds_wbtc.json` and `sp2_mainnet_execution_weth_wsteth.json`, in the same order.
+
+## sp2_mainnet_configurator_migration.json
+
+Contains transactions necessary to migrate Configurator on Mainnet and prepare Mainnet markets for Service Patch 2.
+28 txs `execute(Compound Timelock, 0, queueTransaction(target, 0, signature, data, eta), 0, 0)`. Each queues one of the calls below in the Compound Timelock.
+
 | Tx | Queued call | Effect |
 |---|---|---|
 | 1 | Old CometProxyAdmin `upgrade(Configurator, ConfiguratorIntermediate)` | Switches the Configurator to the intermediate implementation |
@@ -47,19 +51,23 @@ Contains transactions necessary to migrate Configurator on Mainnet and Mainnet m
 | 11–16 | Configurator `setAssetListFactory(Comet, AssetListFactory)` | Sets the asset list factory of each market, same market order |
 | 17–22 | Configurator `setConfiguration(Comet, configuration)` | Sets the configuration of each market, same market order: the current values, with `extensionDelegate` = its CometExt, `maxSupportedUtilization` = 2e18 (200%) and `assetList` = its AssetList proxy |
 | 23–28 | Configurator `setFactory(Comet, CometFactory)` | Sets the Comet factory of each market, same market order |
-| 29–34 | New CometProxyAdmin `deployAndUpgradeTo(Configurator, Comet)` | Deploys a new Comet implementation from the market's configuration and upgrades the proxy to it, for cUSDCv3, cUSDTv3, cUSDSv3, cWBTCv3, cWETHv3, cWstETHv3. The asset list is kept, its config hash already matches |
+
+## sp2_mainnet_comets_migration.json
+
+Contains transactions necessary to deploy the Service Patch 2 Comets on Mainnet.
+6 txs `execute(Compound Timelock, 0, queueTransaction(target, 0, signature, data, eta), 0, 0)`. Each queues New CometProxyAdmin `deployAndUpgradeTo(Configurator, Comet)` in the Compound Timelock, for cUSDCv3, cUSDTv3, cUSDSv3, cWBTCv3, cWETHv3, cWstETHv3. Each call deploys a new Comet implementation from the market's configuration and upgrades the proxy to it. The asset list is kept, its config hash already matches.
 
 ## sp2_mainnet_execution_*.json
 
-Execute the 34 calls queued by `sp2_mainnet_migration.json`.
-Each tx is `execute(Compound Timelock, 0, executeTransaction(target, 0, signature, data, eta), 0, 0)` with the same arguments as its queued call. The calls are split into 4 batches where first batch `sp2_mainnet_execution_configurator.json` upgrades Configurator first and the rest of batches upgrade the markets.
+Execute the calls queued by the two migration batches.
+Each tx is `execute(Compound Timelock, 0, executeTransaction(target, 0, signature, data, eta), 0, 0)` with the same arguments as its queued call. `sp2_mainnet_execution_configurator.json` runs first; the Comet deployments revert before it.
 
-| Batch | Executes queued txs | Effect |
+| Batch | Executes | Effect |
 |---|---|---|
-| `sp2_mainnet_execution_configurator.json` | 1–28 | Configurator migration and setup of all 6 markets |
-| `sp2_mainnet_execution_usdc_usdt.json` | 29–30 | Deploys and upgrades cUSDCv3 and cUSDTv3 |
-| `sp2_mainnet_execution_usds_wbtc.json` | 31–32 | Deploys and upgrades cUSDSv3 and cWBTCv3 |
-| `sp2_mainnet_execution_weth_wsteth.json` | 33–34 | Deploys and upgrades cWETHv3 and cWstETHv3 |
+| `sp2_mainnet_execution_configurator.json` | `sp2_mainnet_configurator_migration.json` txs 1–28 | Configurator migration and setup of all 6 markets |
+| `sp2_mainnet_execution_usdc_usdt.json` | `sp2_mainnet_comets_migration.json` txs 1–2 | Deploys and upgrades cUSDCv3 and cUSDTv3 |
+| `sp2_mainnet_execution_usds_wbtc.json` | `sp2_mainnet_comets_migration.json` txs 3–4 | Deploys and upgrades cUSDSv3 and cWBTCv3 |
+| `sp2_mainnet_execution_weth_wsteth.json` | `sp2_mainnet_comets_migration.json` txs 5–6 | Deploys and upgrades cWETHv3 and cWstETHv3 |
 
 ## sp2_inst_migration_batch_1.json – sp2_inst_migration_batch_5.json
 
