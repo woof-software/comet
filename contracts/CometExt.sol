@@ -384,6 +384,17 @@ contract CometExt is CometExtInterface {
     /**
      * @inheritdoc CometExtInterface
      */
+    function enablePartialLiquidation(bool enabled) override external onlyGovernorOrPauseGuardian {
+        if (currentPauseOffsetStatus(ENABLE_PARTIAL_LIQUIDATION_OFFSET) == enabled) revert OffsetStatusAlreadySet(ENABLE_PARTIAL_LIQUIDATION_OFFSET, enabled);
+
+        setPauseFlag(ENABLE_PARTIAL_LIQUIDATION_OFFSET, enabled);
+
+        emit PartialLiquidationEnableAction(enabled);
+    }
+
+    /**
+     * @inheritdoc CometExtInterface
+     */
     function deactivateCollateral(uint24 assetIndex) override external isValidAssetIndex(assetIndex) {
         if (msg.sender != CometMainInterface(address(this)).pauseGuardian()) revert OnlyPauseGuardian();
         if (isCollateralDeactivated(assetIndex)) revert CollateralIsDeactivated(assetIndex);
