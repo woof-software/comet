@@ -1145,8 +1145,8 @@ const SAFE_ABI = [
 const MULTISEND_ABI = ['function multiSend(bytes transactions) payable'];
 const TREASURY_TIMELOCK_ABI = [
   'function getMinDelay() view returns (uint256)',
-  'function schedule(address target, uint256 value, bytes data, bytes32 predecessor, bytes32 salt, uint256 delay)',
-  'function execute(address target, uint256 value, bytes payload, bytes32 predecessor, bytes32 salt) payable',
+  'function scheduleBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt, uint256 delay)',
+  'function executeBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt) payable',
 ];
 // The multisig batches schedule every operation with this delay, whatever the Treasury Timelock minimum is
 const TREASURY_SCHEDULE_DELAY = 2 * 24 * 60 * 60;
@@ -1175,11 +1175,12 @@ interface MultisigPlan {
 }
 
 /*
-Builds the Safe transactions that push the cached proposal the way the multisig batches do: every proposal action is
-one Treasury Timelock operation calling the Timelock, scheduled and executed one by one with no predecessor and no salt.
-  1. schedule: schedules a queueTransaction and an executeTransaction operation for every action
-  2. queue: once the schedule delay passes, executes the queueTransaction operations
-  3. execute: once the Timelock eta passes, executes the executeTransaction operations
+Builds the Safe transactions that push the cached proposal the way the multisig batches do: two Treasury Timelock batch
+operations calling the Timelock, one with the queueTransaction calls and one with the executeTransaction calls of every
+action, with no predecessor and no salt.
+  1. schedule: schedules both operations with scheduleBatch
+  2. queue: once the schedule delay passes, runs the queueTransaction operation with executeBatch
+  3. execute: once the Timelock eta passes, runs the executeTransaction operation with executeBatch
 Each Safe transaction delegatecalls MultiSendCallOnly and carries a pre-validated signature of the owner sending it,
 so it goes through once the Safe threshold is lowered to one. Each one happens soon after the timelocks allow it.
 */
@@ -1207,11 +1208,13 @@ async function buildMultisigPlan(
   const queueCalls = targets.map((_: string, i: number) => timelockCall('queueTransaction', i));
   const executeCalls = targets.map((_: string, i: number) => timelockCall('executeTransaction', i));
 
-  const schedule = (payload: string) => treasuryTimelock.interface.encodeFunctionData(
-    'schedule', [timelock.address, 0, payload, constants.HashZero, constants.HashZero, scheduleDelay]
+  const timelockTargets = targets.map(() => timelock.address);
+  const timelockValues = targets.map(() => 0);
+  const scheduleBatch = (payloads: string[]) => treasuryTimelock.interface.encodeFunctionData(
+    'scheduleBatch', [timelockTargets, timelockValues, payloads, constants.HashZero, constants.HashZero, scheduleDelay]
   );
-  const execute = (payload: string) => treasuryTimelock.interface.encodeFunctionData(
-    'execute', [timelock.address, 0, payload, constants.HashZero, constants.HashZero]
+  const executeBatch = (payloads: string[]) => treasuryTimelock.interface.encodeFunctionData(
+    'executeBatch', [timelockTargets, timelockValues, payloads, constants.HashZero, constants.HashZero]
   );
 
   // A Safe transaction that runs every call against Treasury Timelock through MultiSendCallOnly
@@ -1237,9 +1240,9 @@ async function buildMultisigPlan(
   };
 
   const transactions: MultisigTransaction[] = [
-    { name: 'Schedule', input: safeTransaction([...queueCalls, ...executeCalls].map(schedule)), timestamp: startTimestamp },
-    { name: 'Queue', input: safeTransaction(queueCalls.map(execute)), timestamp: timestampQueue },
-    { name: 'Execute', input: safeTransaction(executeCalls.map(execute)), timestamp: eta },
+    { name: 'Schedule', input: safeTransaction([scheduleBatch(queueCalls), scheduleBatch(executeCalls)]), timestamp: startTimestamp },
+    { name: 'Queue', input: safeTransaction([executeBatch(queueCalls)]), timestamp: timestampQueue },
+    { name: 'Execute', input: safeTransaction([executeBatch(executeCalls)]), timestamp: eta },
   ];
 
   return { owner, actions: targets.length, scheduleDelay, timelockDelay, eta, transactions };

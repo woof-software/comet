@@ -1,6 +1,7 @@
 # Mainnet: SP2 migration batches
 
-Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, 2-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → targets. Its payload is a Compound Timelock call with eta `1798120800` (2026-12-24 14:00 UTC).
+Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, 2-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → targets. The Treasury Timelock must be the admin of the Compound Timelock.
+Every Safe tx is a Treasury Timelock `scheduleBatch` or `executeBatch`, with predecessor 0 and salt 0. Each call in it has target = Compound Timelock, value 0, and a Compound Timelock call with eta `1798120800` (2026-12-24 14:00 UTC) as payload. A `scheduleBatch` creates one Treasury operation, and the `executeBatch` with the same calls runs it in one transaction.
 
 | Step | Batch | When |
 |---|---|---|
@@ -29,14 +30,19 @@ Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Ti
 
 ## sp2_mainnet_configurator_schedule.json
 
-56 txs `schedule(Compound Timelock, 0, call, 0, 0, 172800)`. Txs 1–28 schedule the `queueTransaction` calls of `sp2_mainnet_configurator_migration.json`, txs 29–56 the `executeTransaction` calls of `sp2_mainnet_execution_configurator.json`, in the same order.
+2 txs `scheduleBatch(…, 0, 0, 172800)`, each scheduling one Treasury operation:
+
+| Tx | Calls | Executed by |
+|---|---|---|
+| 1 | 28 `queueTransaction` | `sp2_mainnet_configurator_migration.json` |
+| 2 | 28 `executeTransaction` | `sp2_mainnet_execution_configurator.json` |
 
 ## sp2_mainnet_configurator_migration.json
 
 Contains transactions necessary to migrate Configurator on Mainnet and prepare Mainnet markets for Service Patch 2.
-28 txs `execute(Compound Timelock, 0, queueTransaction(target, 0, signature, data, eta), 0, 0)`. Each queues one of the calls below in the Compound Timelock.
+1 tx `executeBatch(…, 0, 0)` of 28 calls `queueTransaction(target, 0, signature, data, eta)`. Each queues one of the calls below in the Compound Timelock.
 
-| Tx | Queued call | Effect |
+| Call | Queued call | Effect |
 |---|---|---|
 | 1 | Old CometProxyAdmin `upgrade(Configurator, ConfiguratorIntermediate)` | Switches the Configurator to the intermediate implementation |
 | 2 | Configurator `migrateAssetConfig([all 6 Comets])` | Moves the asset configs of each market out of its V1 Configuration into the new asset config storage |
@@ -50,4 +56,4 @@ Contains transactions necessary to migrate Configurator on Mainnet and prepare M
 ## sp2_mainnet_execution_configurator.json
 
 Executes the calls queued by `sp2_mainnet_configurator_migration.json`.
-Each tx is `execute(Compound Timelock, 0, executeTransaction(target, 0, signature, data, eta), 0, 0)` with the same arguments as its queued call.
+1 tx `executeBatch(…, 0, 0)` of 28 calls `executeTransaction(target, 0, signature, data, eta)`, with the same arguments as their queued calls.

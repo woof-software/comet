@@ -200,9 +200,9 @@ yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no
 
 The Safe owner sends these Safe transactions, each one as soon as the timelocks allow:
 
-1. **Schedule** a `queueTransaction` and an `executeTransaction` operation in Treasury Timelock for every action.
-2. **Queue**: execute the `queueTransaction` operations after the Treasury Timelock delay.
-3. **Execute**: execute the `executeTransaction` operations after the Timelock delay. It must stay under the 16.7M transaction gas limit.
+1. **Schedule** two operations in Treasury Timelock with `scheduleBatch`: the `queueTransaction` calls and the `executeTransaction` calls of every action.
+2. **Queue**: run the `queueTransaction` operation with `executeBatch` after the Treasury Timelock delay.
+3. **Execute**: run the `executeTransaction` operation with `executeBatch` after the Timelock delay. It must stay under the 16.7M transaction gas limit.
 
 State patches: Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered to 1. `--tenderly` gives a link per Safe transaction; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
 
