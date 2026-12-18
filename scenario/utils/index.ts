@@ -1044,7 +1044,91 @@ export async function tenderlyExecute(
   console.log(`Simulation ${exec1.id} done, status: ${exec1.status}`);
   console.log(`Link: https://www.tdly.co/shared/simulation/${exec1.id} \n`);
   
-  await tenderlyRelayToL2(gdm, bdm, chainId1, B0, bundle[bundle.length - 1].transaction.transaction_info.logs);
+  const bdms = [bdm];
+  for (const dm of gdm.bridgedDeploymentManagers.values()) {
+    if (!bdms.includes(dm)) {
+      bdms.push(dm);
+    }
+  }
+
+  // make bdm contain only 1 dm per network
+  const uniqueBdms = new Map();
+  for (const dm of bdms) {
+    const chainId = dm.hre.ethers.provider.network.chainId;
+    if (!uniqueBdms.has(chainId)) {
+      uniqueBdms.set(chainId, dm);
+    }
+  }
+  bdms.length = 0;
+  bdms.push(...uniqueBdms.values());
+
+
+  for (const currentBdm of bdms) {
+    const chainId2 = currentBdm.hre.ethers.provider.network.chainId;
+    let proposals;
+    if (chainId1 !== chainId2) {
+      const relayPath = path.resolve(__dirname, '../../cache/relay.json');
+      if (existsSync(relayPath)) unlinkSync(relayPath);
+
+      proposals = await relayMessage(gdm, currentBdm, parseFloat(B0.toString()), bundle[bundle.length - 1].transaction.transaction_info.logs);
+
+      debug(`Proposals relayed to ${currentBdm.network}: ${proposals?.length ?? 0}`);
+      
+      if (proposals && proposals.length > 0) {
+        const timelockL2 = await currentBdm.getContractOrThrow('timelock');
+        const delay = await timelockL2.delay();
+        const relayMessages = loadCachedRelayMessages();
+        const executeProposalSig = utils.id('executeProposal(uint256)').substring(0, 10);
+
+        const latestL2 = await currentBdm.hre.ethers.provider.getBlock('latest');
+        const maxEta = Math.max(...proposals.map(p => Number(p.eta || 0))) + delay.toNumber();
+        const T0L2 = Math.max(latestL2.timestamp, maxEta + 1);
+        const B0L2 = Number(latestL2.number) + 1;
+
+        let previousBlock = latestL2.number;
+        let previousTimestamp = T0L2;
+        const simsL2 = relayMessages.map((msg) => {
+          let block = previousBlock;
+          let timestamp = previousTimestamp;
+
+          if (msg.callData.startsWith(executeProposalSig) && !msg.eta) {
+            block = block + 1;
+            timestamp = timestamp + delay.toNumber() + 1;
+          }
+
+          previousBlock = block;
+          previousTimestamp = timestamp;
+
+          return {
+            network_id: chainId2.toString(),
+            from: msg.signer,
+            to: msg.messenger,
+            block_number: Number(block),
+            block_header: {
+              timestamp: currentBdm.hre.ethers.utils.hexlify(Number(timestamp))
+            },
+            input: msg.callData,
+            save: true,
+            save_if_fails: true,
+            gas_price: 0,
+          };
+        });
+
+        if (simsL2.length > 0) {
+          const bundle2 = await simulateBundle(currentBdm, simsL2, Number(B0L2));
+          
+          // filter from bundle every entry with simulation.input that starts with 0x0d61b519 i.e. executeProposal(uint256)
+          const filteredBundle = bundle2.filter(entry => entry.simulation.input.startsWith(executeProposalSig));
+          for (const sim of filteredBundle) {
+            await shareSimulation(currentBdm, sim.simulation.id);
+            console.log(`\nRelayed to ${currentBdm.network}`);
+            console.log(`Simulation ${sim.simulation.id} done, status: ${sim.simulation.status}`);
+            console.log(`Link: https://www.tdly.co/shared/simulation/${sim.simulation.id} \n`);
+          }
+        }
+      }
+    }
+  }
 
   console.log(`\n================================================================\n`);
 }
@@ -1095,16 +1179,14 @@ Builds the Safe transactions that push the cached proposal the way the multisig 
 one Treasury Timelock operation calling the Timelock, scheduled and executed one by one with no predecessor and no salt.
   1. schedule: schedules a queueTransaction and an executeTransaction operation for every action
   2. queue: once the schedule delay passes, executes the queueTransaction operations
-  3. execute: once the Timelock eta passes, executes the executeTransaction operations,
-     in one Safe transaction or split into several of the given sizes, in the order of the actions
+  3. execute: once the Timelock eta passes, executes the executeTransaction operations
 Each Safe transaction delegatecalls MultiSendCallOnly and carries a pre-validated signature of the owner sending it,
 so it goes through once the Safe threshold is lowered to one. Each one happens soon after the timelocks allow it.
 */
 async function buildMultisigPlan(
   provider: any,
   timelock: Contract,
-  startTimestamp: number,
-  executeBatchSizes?: number[]
+  startTimestamp: number
 ): Promise<MultisigPlan> {
   const [targets, values, calldatas, , signatures] = loadCachedProposal();
   const safe = new Contract(TMC_SAFE, SAFE_ABI, provider);
@@ -1113,11 +1195,6 @@ async function buildMultisigPlan(
   const scheduleDelay = Math.max(TREASURY_SCHEDULE_DELAY, (await treasuryTimelock.getMinDelay()).toNumber());
   const timelockDelay = (await timelock.connect(provider).delay()).toNumber();
   const [owner] = await safe.getOwners();
-
-  const batchSizes = executeBatchSizes?.length ? executeBatchSizes : [targets.length];
-  if (batchSizes.reduce((sum, size) => sum + size, 0) !== targets.length || batchSizes.some((size) => size <= 0)) {
-    throw new Error(`Execute batch sizes ${batchSizes.join(',')} do not split the ${targets.length} proposal actions`);
-  }
 
   const timestampQueue = startTimestamp + scheduleDelay + TIMELINE_SLACK;
   const eta = timestampQueue + timelockDelay + TIMELINE_SLACK;
@@ -1162,12 +1239,7 @@ async function buildMultisigPlan(
   const transactions: MultisigTransaction[] = [
     { name: 'Schedule', input: safeTransaction([...queueCalls, ...executeCalls].map(schedule)), timestamp: startTimestamp },
     { name: 'Queue', input: safeTransaction(queueCalls.map(execute)), timestamp: timestampQueue },
-    ...batchSizes.map((size, i) => {
-      const start = batchSizes.slice(0, i).reduce((sum, n) => sum + n, 0);
-      const name = batchSizes.length > 1 ? `Execute ${i + 1}/${batchSizes.length} (actions ${start + 1}-${start + size})` : 'Execute';
-      // One Safe transaction per block
-      return { name, input: safeTransaction(executeCalls.slice(start, start + size).map(execute)), timestamp: eta + 12 * i };
-    }),
+    { name: 'Execute', input: safeTransaction(executeCalls.map(execute)), timestamp: eta },
   ];
 
   return { owner, actions: targets.length, scheduleDelay, timelockDelay, eta, transactions };
@@ -1187,9 +1259,7 @@ Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered
 */
 export async function tenderlyMultisigExecute(
   gdm: DeploymentManager,
-  bdm: DeploymentManager,
-  timelock: Contract,
-  executeBatchSizes?: number[]
+  timelock: Contract
 ): Promise<void> {
   const ethers = gdm.hre.ethers;
   const latest = await ethers.provider.getBlock('latest');
@@ -1198,7 +1268,7 @@ export async function tenderlyMultisigExecute(
   const chainId1 = ethers.provider.network.chainId;
   const blockAt = (timestamp: number) => Number(B0) + Math.ceil((timestamp - T0) / 12);
 
-  const plan = await buildMultisigPlan(ethers.provider, timelock, T0 + 12, executeBatchSizes);
+  const plan = await buildMultisigPlan(ethers.provider, timelock, T0 + 12);
 
   const statePatch = {
     [timelock.address]: { storage: { [TIMELOCK_ADMIN_SLOT]: utils.hexZeroPad(TREASURY_TIMELOCK, 32) } },
@@ -1268,8 +1338,6 @@ export async function tenderlyMultisigExecute(
     throw new Error(`Multisig simulation failed at: ${failed.join(', ')}`);
   }
 
-  await tenderlyRelayToL2(gdm, bdm, chainId1, B0, results[results.length - 1].transaction.transaction_info.logs);
-
   console.log(`\n================================================================\n`);
 }
 
@@ -1281,9 +1349,7 @@ Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered
 */
 export async function tenderlyVnetMultisigExecute(
   governanceDm: DeploymentManager,
-  marketDm: DeploymentManager,
-  timelock: Contract,
-  executeBatchSizes?: number[]
+  timelock: Contract
 ): Promise<void> {
   console.log(`\n=================== TENDERLY VNET MULTISIG ===================\n`);
 
@@ -1316,22 +1382,16 @@ export async function tenderlyVnetMultisigExecute(
 
   // The timeline starts after the setup transactions, which move the testnet clock
   const latest = await governanceVnetProvider.getBlock('latest');
-  const plan = await buildMultisigPlan(governanceVnetProvider, timelock, latest.timestamp + 12, executeBatchSizes);
+  const plan = await buildMultisigPlan(governanceVnetProvider, timelock, latest.timestamp + 12);
   logMultisigPlan(plan);
 
   await setEtherBalance(governanceVnetDm, plan.owner, 10n ** 20n);
   const owner = await governanceVnetDm.getSigner(plan.owner);
 
-  let startingBlockNumber: number;
   for (const [i, { name, input, timestamp }] of plan.transactions.entries()) {
     const block = await governanceVnetProvider.getBlock('latest');
     if (block.timestamp < timestamp) {
       await governanceVnetProvider.send('evm_setNextBlockTimestamp', [timestamp]);
-    }
-    if (name.startsWith('Execute') && startingBlockNumber === undefined) {
-      console.log('Updating CCIP prices...');
-      await updateCCIPStats(governanceVnetDm);
-      startingBlockNumber = await governanceVnetProvider.getBlockNumber();
     }
 
     const tx = await owner.sendTransaction({ to: TMC_SAFE, data: input, gasLimit: TRANSACTION_GAS_LIMIT });
@@ -1347,107 +1407,7 @@ export async function tenderlyVnetMultisigExecute(
     console.log(`Dashboard:  ${governanceVnet.dashboardUrl}`);
   }
 
-  await tenderlyVnetRelayToL2(governanceDm, governanceVnetDm, marketDm, deployerAddress, startingBlockNumber);
-
   console.log(`\n================================================================\n`);
-}
-
-/*
-Relays the bridge messages emitted by an executed mainnet simulation to every L2 the proposal touches,
-and simulates the bridged proposals there. Shared by the governor and multisig Tenderly flows.
-*/
-async function tenderlyRelayToL2(
-  gdm: DeploymentManager,
-  bdm: DeploymentManager,
-  chainId1: number,
-  B0: bigint,
-  logs: any[]
-): Promise<void> {
-  const bdms = [bdm];
-  for (const dm of gdm.bridgedDeploymentManagers.values()) {
-    if (!bdms.includes(dm)) {
-      bdms.push(dm);
-    }
-  }
-
-  // make bdm contain only 1 dm per network
-  const uniqueBdms = new Map();
-  for (const dm of bdms) {
-    const chainId = dm.hre.ethers.provider.network.chainId;
-    if (!uniqueBdms.has(chainId)) {
-      uniqueBdms.set(chainId, dm);
-    }
-  }
-  bdms.length = 0;
-  bdms.push(...uniqueBdms.values());
-
-
-  for (const currentBdm of bdms) {
-    const chainId2 = currentBdm.hre.ethers.provider.network.chainId;
-    let proposals;
-    if (chainId1 !== chainId2) {
-      const relayPath = path.resolve(__dirname, '../../cache/relay.json');
-      if (existsSync(relayPath)) unlinkSync(relayPath);
-
-      proposals = await relayMessage(gdm, currentBdm, parseFloat(B0.toString()), logs);
-
-      debug(`Proposals relayed to ${currentBdm.network}: ${proposals?.length ?? 0}`);
-      
-      if (proposals && proposals.length > 0) {
-        const timelockL2 = await currentBdm.getContractOrThrow('timelock');
-        const delay = await timelockL2.delay();
-        const relayMessages = loadCachedRelayMessages();
-        const executeProposalSig = utils.id('executeProposal(uint256)').substring(0, 10);
-
-        const latestL2 = await currentBdm.hre.ethers.provider.getBlock('latest');
-        const maxEta = Math.max(...proposals.map(p => Number(p.eta || 0))) + delay.toNumber();
-        const T0L2 = Math.max(latestL2.timestamp, maxEta + 1);
-        const B0L2 = Number(latestL2.number) + 1;
-
-        let previousBlock = latestL2.number;
-        let previousTimestamp = T0L2;
-        const simsL2 = relayMessages.map((msg) => {
-          let block = previousBlock;
-          let timestamp = previousTimestamp;
-
-          if (msg.callData.startsWith(executeProposalSig) && !msg.eta) {
-            block = block + 1;
-            timestamp = timestamp + delay.toNumber() + 1;
-          }
-
-          previousBlock = block;
-          previousTimestamp = timestamp;
-
-          return {
-            network_id: chainId2.toString(),
-            from: msg.signer,
-            to: msg.messenger,
-            block_number: Number(block),
-            block_header: {
-              timestamp: currentBdm.hre.ethers.utils.hexlify(Number(timestamp))
-            },
-            input: msg.callData,
-            save: true,
-            save_if_fails: true,
-            gas_price: 0,
-          };
-        });
-
-        if (simsL2.length > 0) {
-          const bundle2 = await simulateBundle(currentBdm, simsL2, Number(B0L2));
-          
-          // filter from bundle every entry with simulation.input that starts with 0x0d61b519 i.e. executeProposal(uint256)
-          const filteredBundle = bundle2.filter(entry => entry.simulation.input.startsWith(executeProposalSig));
-          for (const sim of filteredBundle) {
-            await shareSimulation(currentBdm, sim.simulation.id);
-            console.log(`\nRelayed to ${currentBdm.network}`);
-            console.log(`Simulation ${sim.simulation.id} done, status: ${sim.simulation.status}`);
-            console.log(`Link: https://www.tdly.co/shared/simulation/${sim.simulation.id} \n`);
-          }
-        }
-      }
-    }
-  }
 }
 
 async function simulateBundle(
@@ -1654,22 +1614,6 @@ export async function tenderlyVnetExecute(
     console.log(`Dashboard:  ${governanceVnet.dashboardUrl}`);
   }
 
-  await tenderlyVnetRelayToL2(governanceDm, governanceVnetDm, marketDm, proposerAddress, startingBlockNumber);
-
-  console.log(`\n================================================================\n`);
-}
-
-/*
-Relays the bridge messages sent on the governance Virtual TestNet since the given block to every L2 the proposal touches,
-each on its own Virtual TestNet. Shared by the governor and multisig Virtual TestNet flows.
-*/
-async function tenderlyVnetRelayToL2(
-  governanceDm: DeploymentManager,
-  governanceVnetDm: DeploymentManager,
-  marketDm: DeploymentManager,
-  proposerAddress: string,
-  startingBlockNumber: number
-): Promise<void> {
   // Collect every L2 this proposal touches: marketDm plus whatever the migration registered via
   // addBridgedDeploymentManager() (multichain proposals)
   const governanceChainId = governanceDm.hre.ethers.provider.network.chainId;
@@ -1715,8 +1659,9 @@ async function tenderlyVnetRelayToL2(
       console.log(`\n >>> FAILED to relay to ${l2Dm.network}: ${e.message} \n`);
     }
   }
-}
 
+  console.log(`\n================================================================\n`);
+}
 
 export async function voteForOpenProposal(
   dm: DeploymentManager,
