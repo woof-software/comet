@@ -82,8 +82,8 @@ export function mockImportSuccess(address: string) {
   const contractCreationCode =
     fiatTokenBuildFile.contracts['contracts/FiatTokenProxy.sol:FiatTokenProxy'].bin;
 
-  // The RPC strategy (scrapeContractCreationCodeFromBlockscoutRPC) is expected to fail
-  // in tests (no mocked RPC host), falling back to this txlist-based strategy.
+  // Blockscout V2 is unmocked, so creation code comes from this txlist strategy: the
+  // first tx must be the one that created the contract.
   nock('https://eth.blockscout.com')
     .get('/api')
     .query((query) => {
@@ -96,7 +96,7 @@ export function mockImportSuccess(address: string) {
     .reply(200, {
       status: '1',
       message: 'OK',
-      result: [{ input: `0x${contractCreationCode}` }],
+      result: [{ input: `0x${contractCreationCode}`, contractAddress: address }],
     });
 }
 
