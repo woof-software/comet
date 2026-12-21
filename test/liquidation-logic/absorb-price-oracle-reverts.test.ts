@@ -47,7 +47,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
         ...default24Assets(),
       },
       baseTrackingBorrowSpeed: 0,
-      skipInitStorage: true,
     });
     configuratorProxyAddress = protocol.configuratorProxy.address;
     cometProxyAddress = protocol.cometProxyWithExtendedAssetList.address;

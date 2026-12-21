@@ -1,5 +1,5 @@
 import { expect, event, makeProtocol, wait } from './helpers';
-import { CometHarnessInterfaceExtendedAssetList } from '../build/types';
+import { CometMainInterface } from '../build/types';
 
 describe('Pause Guardian', function () {
   it('Should pause supply', async function () {
@@ -169,7 +169,7 @@ describe('Pause Guardian', function () {
   });
 });
 
-async function assertNoActionsArePaused(comet: CometHarnessInterfaceExtendedAssetList) {
+async function assertNoActionsArePaused(comet: CometMainInterface) {
   // All pause flags should be false by default.
   expect(await comet.isSupplyPaused()).to.be.false;
   expect(await comet.isTransferPaused()).to.be.false;
@@ -178,7 +178,7 @@ async function assertNoActionsArePaused(comet: CometHarnessInterfaceExtendedAsse
   expect(await comet.isBuyPaused()).to.be.false;
 }
 
-async function assertAllActionsArePaused(comet: CometHarnessInterfaceExtendedAssetList) {
+async function assertAllActionsArePaused(comet: CometMainInterface) {
   expect(await comet.isSupplyPaused()).to.be.true;
   expect(await comet.isTransferPaused()).to.be.true;
   expect(await comet.isWithdrawPaused()).to.be.true;

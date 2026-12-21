@@ -53,7 +53,6 @@ describe('absorb logic with delisted collaterals', function() {
       // uint64 tracking indices long before the debt gets interesting.
       baseTrackingBorrowSpeed: 0,
       baseTrackingSupplySpeed: 0,
-      skipInitStorage: true
     });
 
     configuratorProxyAddress = protocol.configuratorProxy.address;

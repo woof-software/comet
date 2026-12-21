@@ -109,7 +109,6 @@ export type ProtocolOpts = {
   maxSupportedUtilization?: Numeric;
   targetHealthFactor?: Numeric;
   baseTokenBalance?: Numeric;
-  skipInitStorage?: boolean;
   marketAdminPermissionCheckerContract?: MarketAdminPermissionChecker;
   assetListProxyAdmin?: string;
   assetListConfigurator?: string;
@@ -532,7 +531,7 @@ export async function makeProtocol(opts: ProtocolOpts = {}): Promise<Protocol> {
   await cometWithExtendedAssetList.deployed();
 
   if (opts.start) await ethers.provider.send('evm_setNextBlockTimestamp', [opts.start]);
-  if (!opts.skipInitStorage) await cometWithExtendedAssetList.initializeStorage();
+  await cometWithExtendedAssetList.initializeStorage();
 
   const baseTokenBalance = opts.baseTokenBalance;
   if (baseTokenBalance) {

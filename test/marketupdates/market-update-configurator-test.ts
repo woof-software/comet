@@ -1,4 +1,5 @@
-import { expect, exp, makeConfigurator, event, wait } from './../helpers';
+import { expect, makeConfigurator, event, wait, SignerWithAddress, BigNumber } from './../helpers';
+import { ConfiguratorOptimism, MarketAdminPermissionChecker } from './../../build/types';
 import { makeMarketAdmin } from './market-updates-helper';
 
 describe('Configurator', function() {
@@ -105,43 +106,62 @@ describe('Configurator', function() {
     ).to.be.equal(newBorrowKink);
   });
 
-  it('market admin can set targetHealthFactor, other users cannot', async () => {
-    const {
-      governorTimelockSigner,
-      marketUpdateTimelockSigner,
-      marketAdminPermissionCheckerContract
-    } = await makeMarketAdmin();
+  describe('setTargetHealthFactor', function () {
+    let configuratorAsProxy: ConfiguratorOptimism;
+    let cometProxyAddress: string;
+    let marketUpdateTimelockSigner: SignerWithAddress;
+    let marketAdminPermissionCheckerContract: MarketAdminPermissionChecker;
+    let alice: SignerWithAddress;
+    let newTargetHealthFactor: BigNumber;
 
-    const {
-      configurator,
-      configuratorProxy,
-      cometProxyWithExtendedAssetList: cometProxy,
-      users: [alice],
-    } = await makeConfigurator({
-      governor: governorTimelockSigner,
-      marketAdminPermissionCheckerContract: marketAdminPermissionCheckerContract
+    before(async () => {
+      const marketAdmin = await makeMarketAdmin();
+      marketUpdateTimelockSigner = marketAdmin.marketUpdateTimelockSigner;
+      marketAdminPermissionCheckerContract = marketAdmin.marketAdminPermissionCheckerContract;
+
+      const {
+        configurator,
+        configuratorProxy,
+        cometProxyWithExtendedAssetList: cometProxy,
+        users,
+      } = await makeConfigurator({
+        governor: marketAdmin.governorTimelockSigner,
+        marketAdminPermissionCheckerContract,
+      });
+      configuratorAsProxy = configurator.attach(configuratorProxy.address);
+      cometProxyAddress = cometProxy.address;
+      alice = users[0];
+
+      await marketAdminPermissionCheckerContract.connect(marketAdmin.governorTimelockSigner).setMarketAdmin(marketUpdateTimelockSigner.address);
+
+      // A value other than the one the market is deployed with, so the update is visible
+      const deployedTargetHealthFactor = (await configuratorAsProxy.getConfiguration(cometProxyAddress)).targetHealthFactor;
+      newTargetHealthFactor = deployedTargetHealthFactor.mul(2);
     });
 
-    const configuratorAsProxy = configurator.attach(configuratorProxy.address);
+    describe('market admin', function () {
+      it('sets targetHealthFactor', async () => {
+        await configuratorAsProxy
+          .connect(marketUpdateTimelockSigner)
+          .setTargetHealthFactor(cometProxyAddress, newTargetHealthFactor);
+      });
 
-    await marketAdminPermissionCheckerContract
-      .connect(governorTimelockSigner)
-      .setMarketAdmin(marketUpdateTimelockSigner.address);
+      it('configuration holds the new targetHealthFactor', async () => {
+        expect(
+          (await configuratorAsProxy.getConfiguration(cometProxyAddress)).targetHealthFactor
+        ).to.be.equal(newTargetHealthFactor);
+      });
+    });
 
-    await configuratorAsProxy
-      .connect(marketUpdateTimelockSigner)
-      .setTargetHealthFactor(cometProxy.address, exp(1.2, 18));
-
-    expect(
-      (await configuratorAsProxy.getConfiguration(cometProxy.address))
-        .targetHealthFactor
-    ).to.be.equal(exp(1.2, 18));
-
-    await expect(
-      configuratorAsProxy
-        .connect(alice)
-        .setTargetHealthFactor(cometProxy.address, exp(1.1, 18))
-    ).to.be.revertedWithCustomError(marketAdminPermissionCheckerContract, 'Unauthorized');
+    describe('revert when', function () {
+      it('called by a user who is neither the governor nor the market admin', async () => {
+        await expect(
+          configuratorAsProxy
+            .connect(alice)
+            .setTargetHealthFactor(cometProxyAddress, newTargetHealthFactor)
+        ).to.be.revertedWithCustomError(marketAdminPermissionCheckerContract, 'Unauthorized');
+      });
+    });
   });
 
   it('market admin cannot call NON market update functions', async () => {
