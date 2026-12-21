@@ -2,6 +2,8 @@
 pragma solidity 0.8.15;
 
 import { Test } from "forge-std/Test.sol";
+import { CometProxyAdmin } from "@comet-contracts/CometProxyAdmin.sol";
+import { Configurator } from "@comet-contracts/Configurator.sol";
 
 /**
  * @dev The live Configurator and Comet proxies of every chain the fork tests run on, taken from the
@@ -24,6 +26,19 @@ contract ForkBase is Test {
     }
 
     mapping(uint256 => ForkMarkets[]) internal forkMarkets;
+
+    /// @dev EIP-1967 slot holding a proxy's admin
+    bytes32 internal constant ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
+
+    /// @dev The live Configurator proxy being upgraded
+    address internal proxy;
+    /// @dev The same proxy as the final Configurator. Configurator and ConfiguratorOptimism share every function the
+    ///      upgrade tests use, so one type serves both
+    Configurator internal configurator;
+    /// @dev The live Comet proxies of that Configurator
+    address[] internal cometList;
+    /// @dev The governor of the live Configurator, also the Configuration's governor
+    address internal governor;
 
     constructor() {
         ForkMarkets storage markets;
@@ -70,5 +85,18 @@ contract ForkBase is Test {
         vm.createSelectFork(rpc);
         markets = forkMarkets[block.chainid];
         require(markets.length != 0, "no markets for this chain");
+    }
+
+    /// @dev Points the upgrade at one live Configurator and its Comets
+    function selectMarkets(ForkMarkets memory markets) internal {
+        proxy = markets.configurator;
+        cometList = markets.comets;
+        configurator = Configurator(proxy);
+        governor = configurator.governor();
+    }
+
+    /// @dev The proxy admin of a live proxy, read from its EIP-1967 admin slot
+    function adminOf(address proxyAddress) internal view returns (CometProxyAdmin) {
+        return CometProxyAdmin(address(uint160(uint256(vm.load(proxyAddress, ADMIN_SLOT)))));
     }
 }

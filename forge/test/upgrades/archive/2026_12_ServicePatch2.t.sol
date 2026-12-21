@@ -19,22 +19,23 @@ import { CometWithExtendedAssetList } from "@comet-contracts/CometWithExtendedAs
 import { IAssetList } from "@comet-contracts/interfaces/assetList/IAssetList.sol";
 import { IAssetListStructs } from "@comet-contracts/interfaces/assetList/IAssetListStructs.sol";
 import { IERC20NonStandard } from "@comet-contracts/interfaces/IERC20NonStandard.sol";
-import { ForkBase } from "./ForkBase.sol";
+import { ForkBase } from "../ForkBase.sol";
 
 /**
- * @dev Replays the protocol upgrade on the live markets of every chain, then checks that their state survived it.
- *      Each later upgrade adds its steps and checks to runProtocolUpgrade
+ * @dev Archived: the record of how Service Patch 2 was verified. Its test never runs (foundry.toml no_match_path), and
+ *      the file is only compiled while a later upgrade test imports ServicePatch2Upgrade to replay Service Patch 2 on
+ *      chains where it is not live yet. Once no test imports it, foundry.toml skip keeps it out of the build, frozen at
+ *      the code it was written for.
  */
-contract ProtocolUpgradeForkTest is ForkBase {
-    /// @dev The live Configurator proxy of the selected fork
-    address internal proxy;
-    /// @dev The same proxy as the final Configurator. Configurator and ConfiguratorOptimism share every function used
-    ///      here, so one type serves both
-    Configurator internal configurator;
-    /// @dev The live Comet proxies of the selected fork
-    address[] internal cometList;
-    /// @dev The governor of the live Configurator, also the Configuration's governor
-    address internal governor;
+
+/**
+ * @dev The Service Patch 2 upgrade of the selected Configurator and its Comets, up to the new Comet. The Comet is left
+ *      to the caller: the code that builds it changes with every later upgrade
+ */
+abstract contract ServicePatch2Upgrade is ForkBase {
+    /// @dev The max utilization every migrated market is given. V1 had no such field, so it reads as zero after the
+    ///      migration, and a zero cap makes the Comet reject any borrow
+    uint64 internal constant MAX_SUPPORTED_UTILIZATION = 2e18;
 
     /// @dev The full V1 Configuration of each market, ABI-encoded because a struct holding a struct array
     ///      can't be copied from memory to storage
@@ -42,45 +43,22 @@ contract ProtocolUpgradeForkTest is ForkBase {
     /// @dev The asset configs each market had in V1, read from the live Configurator before the migration
     mapping(address => CometConfigurationIntermediate.AssetConfig[]) internal expectedAssetConfigs;
 
-    /// @dev EIP-1967 slot holding a proxy's admin
-    bytes32 internal constant ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
-    /// @dev The max utilization every migrated market is given. V1 had no such field, so it reads as zero after the
-    ///      migration, and a zero cap makes the Comet reject any borrow
-    uint64 internal constant MAX_SUPPORTED_UTILIZATION = 2e18;
-    /// @dev The target health factor every migrated market is given. V1 had no such field, so it reads as zero after
-    ///      the migration, and a zero target makes the Comet constructor revert with TargetHealthFactorBelowMin
-    uint64 internal constant TARGET_HEALTH_FACTOR = 1.05e18;
-
-    function test_protocolUpgrade() public {
-        runProtocolUpgrade("mainnet");
-        runProtocolUpgrade("arbitrum");
-        runProtocolUpgrade("base");
-        runProtocolUpgrade("optimism");
+    /// @dev Service Patch 2 is live once the Configurator holds the asset configs on their own: a V1 Configurator has
+    ///      no getAssetConfigs and reverts
+    function isServicePatch2Live() internal view returns (bool live) {
+        (live, ) = proxy.staticcall(abi.encodeCall(Configurator.getAssetConfigs, (cometList[0])));
     }
 
-    /// @dev Replays the upgrade for every Configurator of the chain, one after another on the same fork
-    function runProtocolUpgrade(string memory rpc) internal {
-        ForkMarkets[] memory markets = createFork(rpc);
-        for (uint256 i; i < markets.length; ++i) {
-            _runProtocolUpgrade(markets[i]);
-        }
-    }
-
-    function _runProtocolUpgrade(ForkMarkets memory markets) internal {
-        proxy = markets.configurator;
-        cometList = markets.comets;
-        configurator = Configurator(proxy);
-        governor = configurator.governor();
-
+    function _upgradeServicePatch2(ForkMarkets memory markets) internal {
         // Snapshot the live Configurations for markets. Split into asset configs and Comet configurations
         for (uint256 i; i < cometList.length; ++i) {
             CometConfigurationIntermediate.Configuration memory configuration = ConfiguratorV1(proxy).getConfiguration(cometList[i]);
 
             // Before all updates clean up previous chain's snapshots
             delete expectedAssetConfigs[cometList[i]];
-            
+
             v1Configurations[cometList[i]] = abi.encode(configuration);
-            
+
             for (uint256 j; j < configuration.assetConfigs.length; ++j) {
                 expectedAssetConfigs[cometList[i]].push(configuration.assetConfigs[j]);
             }
@@ -134,7 +112,7 @@ contract ProtocolUpgradeForkTest is ForkBase {
 
         vm.prank(governor);
         ConfiguratorIntermediate(proxy).migrateAssetConfig(cometList);
-        
+
         vm.startPrank(proxyAdmin.owner());
         proxyAdmin.upgrade(
             TransparentUpgradeableProxy(payable(proxy)),
@@ -152,9 +130,8 @@ contract ProtocolUpgradeForkTest is ForkBase {
             validateAssetConfigs(cometList[i]);
         }
 
-        // Give every market its asset list and a new Comet built on it
+        // Give every market its asset list
         AssetListFactory assetListFactory = new AssetListFactory(address(configurator));
-        CometFactoryWithExtendedAssetList cometFactory = new CometFactoryWithExtendedAssetList();
         for (uint256 i; i < cometList.length; ++i) {
             address comet = cometList[i];
 
@@ -175,47 +152,21 @@ contract ProtocolUpgradeForkTest is ForkBase {
             Configurator.Configuration memory configuration = configurator.getConfiguration(comet);
             configuration.assetList = assetList;
             configurator.setConfiguration(comet, configuration);
-            configurator.setFactory(comet, address(cometFactory));
             configurator.setMaxSupportedUtilization(comet, MAX_SUPPORTED_UTILIZATION);
-            configurator.setTargetHealthFactor(comet, TARGET_HEALTH_FACTOR);
             vm.stopPrank();
-
-            // A Comet built on that list, through the market's proxy admin
-            vm.prank(proxyAdminOwner);
-            proxyAdmin.deployAndUpgradeTo(Deployable(proxy), TransparentUpgradeableProxy(payable(comet)));
         }
 
-        // The asset list and the Comet built on it report the V1 asset configs
+        // The asset list reports the V1 asset configs
         for (uint256 i; i < cometList.length; ++i) {
             CometConfigurationIntermediate.AssetConfig[] storage expected = expectedAssetConfigs[cometList[i]];
             IAssetList assetList = IAssetList(configurator.getConfiguration(cometList[i]).assetList);
-            CometWithExtendedAssetList market = CometWithExtendedAssetList(payable(cometList[i]));
 
             assertEq(assetList.numAssets(), expected.length);
-            assertEq(market.numAssets(), expected.length);
             for (uint256 j; j < expected.length; ++j) {
                 assertAssetInfo(assetList.getAssetInfo(uint8(j)), expected[j], j);
-                assertAssetInfo(market.getAssetInfo(uint8(j)), expected[j], j);
             }
         }
-
-        // The Configuration and the Comet built after the migration carry the max utilization and target health factor
-        // set for them, and partial liquidation starts disabled: the live pause flags never had its bit set
-        for (uint256 i; i < cometList.length; ++i) {
-            Configurator.Configuration memory configuration = configurator.getConfiguration(cometList[i]);
-            CometWithExtendedAssetList market = CometWithExtendedAssetList(payable(cometList[i]));
-
-            assertEq(configuration.maxSupportedUtilization, MAX_SUPPORTED_UTILIZATION);
-            assertEq(configuration.targetHealthFactor, TARGET_HEALTH_FACTOR);
-            assertEq(market.maxSupportedUtilization(), MAX_SUPPORTED_UTILIZATION);
-            assertEq(market.targetHealthFactor(), TARGET_HEALTH_FACTOR);
-            assertFalse(market.isPartialLiquidationEnabled());
-        }
     }
-
-    /*//////////////////////////////////////////////////////////////
-                                HELPERS
-    //////////////////////////////////////////////////////////////*/
 
     function validateCometConfiguration(address comet) internal {
         CometConfigurationIntermediate.Configuration memory expected = abi.decode(v1Configurations[comet], (CometConfigurationIntermediate.Configuration));
@@ -245,11 +196,9 @@ contract ProtocolUpgradeForkTest is ForkBase {
         // V1 had no maxSupportedUtilization, so the migration leaves it at zero until it is set
         assertEq(actual.maxSupportedUtilization, 0);
 
-        // The slot the old array used now holds assetList packed with targetHealthFactor, and both must read as unset.
+        // The slot the old array used is now assetList, and it must read as no list yet.
         // Every slot the old array's elements used is zeroed
         assertEq(actual.assetList, address(0));
-        // V1 had no targetHealthFactor either, so the migration leaves it at zero until it is set
-        assertEq(actual.targetHealthFactor, 0);
     }
 
     function validateAssetConfigs(address comet) internal {
@@ -279,9 +228,47 @@ contract ProtocolUpgradeForkTest is ForkBase {
         assertEq(info.liquidationFactor, expected.liquidationFactor);
         assertEq(info.supplyCap, expected.supplyCap);
     }
+}
 
-    /// @dev The proxy admin of a live proxy, read from its EIP-1967 admin slot
-    function adminOf(address proxyAddress) internal view returns (CometProxyAdmin) {
-        return CometProxyAdmin(address(uint160(uint256(vm.load(proxyAddress, ADMIN_SLOT)))));
+/**
+ * @dev Replays the Service Patch 2 upgrade on the live markets of every chain, then checks that their state survived it
+ */
+contract ServicePatch2ForkTest is ServicePatch2Upgrade {
+    function test_servicePatch2() public {
+        runProtocolUpgrade("mainnet");
+        runProtocolUpgrade("arbitrum");
+        runProtocolUpgrade("base");
+        runProtocolUpgrade("optimism");
+    }
+
+    /// @dev Replays the upgrade for every Configurator of the chain, one after another on the same fork
+    function runProtocolUpgrade(string memory rpc) internal {
+        ForkMarkets[] memory markets = createFork(rpc);
+        for (uint256 i; i < markets.length; ++i) {
+            selectMarkets(markets[i]);
+            _upgradeServicePatch2(markets[i]);
+
+            // A Comet built on the asset list, through the market's proxy admin
+            CometProxyAdmin proxyAdmin = adminOf(proxy);
+            CometFactoryWithExtendedAssetList cometFactory = new CometFactoryWithExtendedAssetList();
+            for (uint256 j; j < cometList.length; ++j) {
+                vm.prank(governor);
+                configurator.setFactory(cometList[j], address(cometFactory));
+                vm.prank(proxyAdmin.owner());
+                proxyAdmin.deployAndUpgradeTo(Deployable(proxy), TransparentUpgradeableProxy(payable(cometList[j])));
+            }
+
+            // The Comet built on the asset list reports the V1 asset configs and has the max utilization set for it
+            for (uint256 j; j < cometList.length; ++j) {
+                CometConfigurationIntermediate.AssetConfig[] storage expected = expectedAssetConfigs[cometList[j]];
+                CometWithExtendedAssetList market = CometWithExtendedAssetList(payable(cometList[j]));
+
+                assertEq(market.numAssets(), expected.length);
+                for (uint256 k; k < expected.length; ++k) {
+                    assertAssetInfo(market.getAssetInfo(uint8(k)), expected[k], k);
+                }
+                assertEq(market.maxSupportedUtilization(), MAX_SUPPORTED_UTILIZATION);
+            }
+        }
     }
 }

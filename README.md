@@ -23,6 +23,7 @@ Further reading:
 - [MIGRATIONS.md](./MIGRATIONS.md) - writing, running and simulating migrations
 - [docs/contract-import.md](./docs/contract-import.md) - how contract ABIs and bytecode are fetched from block explorers
 - [docs/contracts-archive.md](./docs/contracts-archive.md) - the persisted contract build-file archive
+- [docs/fork-tests.md](./docs/fork-tests.md) - how to write upgrade fork tests, and the archive of shipped ones
 
 ## Env variables
 
@@ -216,6 +217,8 @@ forge test
 ```
 
 See the [GitHub workflow](.github/workflows/run-forge-tests.yaml) for an example.
+
+Upgrade fork tests live in `forge/test/upgrades/`. See [How to write fork tests](./docs/fork-tests.md).
 
 ### Run fuzz tests
 
