@@ -1,13 +1,13 @@
 # Mainnet: SP2 migration batches
 
-Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, 2-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → targets. The Treasury Timelock must be the admin of the Compound Timelock.
-Every Safe tx is a Treasury Timelock `scheduleBatch` or `executeBatch`, with predecessor 0 and salt 0. Each call in it has target = Compound Timelock, value 0, and a Compound Timelock call with eta `1798120800` (2026-12-24 14:00 UTC) as payload. A `scheduleBatch` creates one Treasury operation, and the `executeBatch` with the same calls runs it in one transaction.
+Call path: TMC Safe `0x8BacCcA3e83843555867b3865d7689D099406567` → Treasury Timelock `0xefeD08b791423C7D7937507Cf840E86a7ddC11c1` (OpenZeppelin TimelockController, operations scheduled with a 1-day delay) → Compound Timelock `0x6d903f6003cca6255D85CcA4D3B5E5146dC33925` (2-day delay) → targets. The Treasury Timelock is the admin of the Compound Timelock.
+Every Safe tx is a Treasury Timelock `scheduleBatch` or `executeBatch`, with predecessor 0 and salt 0. Each call in it has target = Compound Timelock, value 0, and a Compound Timelock call with eta `1798390800` (Sun 2026-12-27 17:00 UTC, 12:00 ET) as payload. A `scheduleBatch` creates one Treasury operation, and the `executeBatch` with the same calls runs it in one transaction.
 
 | Step | Batch | When |
 |---|---|---|
-| 1 | `sp2_mainnet_configurator_schedule.json` | Before 2026-12-20 14:00 UTC |
-| 2 | `sp2_mainnet_configurator_migration.json` | 2 days after the schedule batch, before 2026-12-22 14:00 UTC |
-| 3 | `sp2_mainnet_execution_configurator.json` | From 2026-12-24 14:00 UTC until 2027-01-07 14:00 UTC |
+| 1 | `sp2_mainnet_configurator_schedule.json` | Thu 2026-12-24, at the latest 17:00 UTC (12:00 ET) |
+| 2 | `sp2_mainnet_configurator_migration.json` | 1 day after the schedule batch, at the latest Fri 2026-12-25 17:00 UTC (12:00 ET) |
+| 3 | `sp2_mainnet_execution_configurator.json` | From Sun 2026-12-27 17:00 UTC (12:00 ET) until Sun 2027-01-10 17:00 UTC |
 
 | Contract | Address |
 |---|---|
@@ -30,7 +30,7 @@ Every Safe tx is a Treasury Timelock `scheduleBatch` or `executeBatch`, with pre
 
 ## sp2_mainnet_configurator_schedule.json
 
-2 txs `scheduleBatch(…, 0, 0, 172800)`, each scheduling one Treasury operation:
+2 txs `scheduleBatch(…, 0, 0, 86400)`, each scheduling one Treasury operation:
 
 | Tx | Calls | Executed by |
 |---|---|---|

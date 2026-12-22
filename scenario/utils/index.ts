@@ -1149,7 +1149,7 @@ const TREASURY_TIMELOCK_ABI = [
   'function executeBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt) payable',
 ];
 // The multisig batches schedule every operation with this delay, whatever the Treasury Timelock minimum is
-const TREASURY_SCHEDULE_DELAY = 2 * 24 * 60 * 60;
+const TREASURY_SCHEDULE_DELAY = 24 * 60 * 60;
 // Slot of `admin` in the Timelock
 const TIMELOCK_ADMIN_SLOT = utils.hexZeroPad('0x0', 32);
 // Slot of `threshold` in the Safe
