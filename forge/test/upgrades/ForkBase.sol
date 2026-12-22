@@ -87,14 +87,6 @@ contract ForkBase is Test {
         require(markets.length != 0, "no markets for this chain");
     }
 
-    /// @dev Points the upgrade at one live Configurator and its Comets
-    function selectMarkets(ForkMarkets memory markets) internal {
-        proxy = markets.configurator;
-        cometList = markets.comets;
-        configurator = Configurator(proxy);
-        governor = configurator.governor();
-    }
-
     /// @dev The proxy admin of a live proxy, read from its EIP-1967 admin slot
     function adminOf(address proxyAddress) internal view returns (CometProxyAdmin) {
         return CometProxyAdmin(address(uint160(uint256(vm.load(proxyAddress, ADMIN_SLOT)))));

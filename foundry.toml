@@ -9,8 +9,7 @@ cache_path  = 'forge/cache'
 no_match_test = "test.*SwapVia"
 # capo is a submodule with its own toolchain and tests. Archived upgrade tests are a record and never run
 no_match_path = "{contracts/capo/*,forge/test/upgrades/archive/*}"
-# Archived upgrade tests are left out of the build, so later contract changes can't break them. One is still
-# compiled while an active upgrade test imports it
+# Archived upgrade tests are left out of the build, so later contract changes can't break them
 skip = ["forge/test/upgrades/archive/**"]
 
 evm_version = "cancun"

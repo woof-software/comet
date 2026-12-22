@@ -12,21 +12,29 @@ forge/test/upgrades/
     2026_12_ServicePatch2.t.sol               # upgrades already shipped
 ```
 
+**Only one upgrade test file is active at a time.** When a new upgrade gets its test, the previous one moves to `archive/`.
+
 ## Writing one
 
 - **Fork the latest block.** Don't pin a block: the test should run against the markets as they are now, so anything that changed on a network shows up in the test.
-- **Markets come from `ForkBase`.** It lists each chain's live Configurator proxies and their Comets, taken from `deployments/*/roots.json`. When a market is added on-chain, add it there. `createFork(rpc)` selects a fork and returns that chain's markets. `selectMarkets(markets)` points `proxy`, `configurator`, `cometList` and `governor` at one Configurator.
+- **Markets come from `ForkBase`.** It lists each chain's live Configurator proxies and their Comets, taken from `deployments/*/roots.json`. When a market is added on-chain, add it there. `createFork(rpc)` selects a fork and returns that chain's markets.
 - **Replay the governance steps, not a shortcut.** Use the live proxy admin and governor (`adminOf(proxy)`, `vm.prank`), deploy the new implementations, and upgrade through `deployAndUpgradeTo`, the same way the proposal will.
 - **Check what the upgrade touches.** Snapshot the values before the upgrade and expect the same values after it. Assert new fields equal what was set.
-- **Depend on earlier upgrades that aren't live yet through the archive.** An upgrade can build on one that isn't enacted on every chain yet. The test then detects that on-chain (e.g. `isServicePatch2Live()`) and replays the earlier upgrade first, using the steps from its archived test (e.g. `ServicePatch2Upgrade`). Once that upgrade is live everywhere, drop the call and the import.
+- **Keep the test self-contained.** It inherits only `ForkBase` and never imports from the archive.
+- **Put an earlier upgrade that isn't live yet into a separate preparation contract.** `<UpgradeName>ForkTestPreparation`, in the same file as the test, has one function, `prepare(markets)`, which checks on-chain whether that upgrade is live and performs its steps if not. The test calls it before its own upgrade. Once the earlier upgrade is live everywhere, delete the contract, its imports and the call.
 
-Run them with:
+## Run command
 
 ```sh
-forge test --match-path "forge/test/upgrades/*"
+forge test --match-test test_protocolUpgrade
 ```
 
-They need the RPC env vars from [`foundry.toml`](../foundry.toml) `[rpc_endpoints]`.
+The tests run only on mainnet, Base, Arbitrum and Optimism, so only these RPC env vars are required:
+
+- `MAINNET_QUICKNODE_LINK`
+- `BASE_QUICKNODE_LINK`
+- `ARBITRUM_QUICKNODE_LINK`
+- `OPTIMISM_QUICKNODE_LINK`
 
 ## Archive
 
@@ -37,10 +45,10 @@ When an upgrade ships (or the next upgrade replaces its test), its test moves to
 - `skip` keeps it out of the build;
 - `no_match_path` keeps its tests from running.
 
-**Archived tests are not supported.** They are frozen at the code they were written for, and nobody keeps them compiling as contracts change. The one exception is a file that an active test still imports for its replay steps. It is compiled again until that import is removed, but its own tests still never run.
+**Archived tests are not supported.** They are frozen at the code they were written for, and nobody keeps them compiling as contracts change.
 
 ## Naming
 
 - File: `YYYY_MM_<UpgradeName>.t.sol`, the year and month the upgrade was written. No `Upgrade` or `Fork` in the name, since the folder already says it. E.g. `2026_12_ServicePatch2.t.sol`.
-- Contract: `<UpgradeName>ForkTest`. Test function: `test_<upgradeName>`.
-- Steps another test can reuse go in an `abstract contract <UpgradeName>Upgrade` in the same file, with no test functions. Forge also runs inherited `test_*` functions, so the test itself must stay in a separate contract.
+- Contract: `<UpgradeName>ForkTest`. Test function: always `test_protocolUpgrade`, so the run command is the same for every upgrade.
+- An archived test keeps the contract and function names it was written with.

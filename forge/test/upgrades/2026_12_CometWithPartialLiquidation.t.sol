@@ -10,22 +10,29 @@ import { CometConfiguration } from "@comet-contracts/CometConfiguration.sol";
 import { CometFactoryWithExtendedAssetList } from "@comet-contracts/test/CometFactoryWithExtendedAssetList.sol";
 import { CometWithExtendedAssetList } from "@comet-contracts/CometWithExtendedAssetList.sol";
 import { CometExt } from "@comet-contracts/CometExt.sol";
-import { ServicePatch2Upgrade } from "./archive/2026_12_ServicePatch2.t.sol";
+import { ForkBase } from "./ForkBase.sol";
+
+// Only for the preparation
+import { CometProxyAdminOptimism } from "@comet-contracts/marketupdates/CometProxyAdminOptimism.sol";
+import { MarketAdminPermissionCheckerInterface } from "@comet-contracts/marketupdates/MarketAdminPermissionCheckerInterface.sol";
+import { ConfiguratorIntermediate } from "@comet-contracts/migration/ConfiguratorIntermediate.sol";
+import { ConfiguratorIntermediateOptimism } from "@comet-contracts/migration/ConfiguratorIntermediateOptimism.sol";
+import { AssetList } from "@comet-contracts/AssetList.sol";
+import { AssetListFactory } from "@comet-contracts/test/assetList/AssetListFactory.sol";
 
 /**
  * @dev Replays the partial liquidation upgrade on the live markets of every chain, then checks that their state
  *      survived it. It forks the latest block, so it runs against the markets as they are now.
  *
- *      Partial liquidation is built on Service Patch 2, which may not be live yet on every chain. Where a Configurator
- *      is still on V1, Service Patch 2 is replayed first (_upgradeServicePatch2, from the archived Service Patch 2 test).
- *      Once Service Patch 2 is live everywhere, drop that call and inherit ForkBase instead of ServicePatch2Upgrade
+ *      Partial liquidation is built on Service Patch 2, which may not be live yet on every chain, so
+ *      CometWithPartialLiquidationForkTestPreparation first brings the markets to it where needed
  */
-contract CometWithPartialLiquidationForkTest is ServicePatch2Upgrade {
+contract CometWithPartialLiquidationForkTest is ForkBase {
     /// @dev The target health factor every market is given. Service Patch 2 had no such field, so it reads as zero
     ///      before the upgrade, and a zero target makes the Comet constructor revert with TargetHealthFactorBelowMin
     uint64 internal constant TARGET_HEALTH_FACTOR = 1.05e18;
 
-    function test_cometWithPartialLiquidation() public {
+    function test_protocolUpgrade() public {
         runUpgrade("mainnet");
         runUpgrade("arbitrum");
         runUpgrade("base");
@@ -36,20 +43,17 @@ contract CometWithPartialLiquidationForkTest is ServicePatch2Upgrade {
     function runUpgrade(string memory rpc) internal {
         ForkMarkets[] memory markets = createFork(rpc);
         for (uint256 i; i < markets.length; ++i) {
-            selectMarkets(markets[i]);
-
-            if (!isServicePatch2Live()) {
-                _upgradeServicePatch2(markets[i]);
-            }
-            _upgradePartialLiquidation(markets[i]);
+            new CometWithPartialLiquidationForkTestPreparation().prepare(markets[i]);
+            _runUpgrade(markets[i]);
         }
     }
 
-    /*//////////////////////////////////////////////////////////////
-                        PARTIAL LIQUIDATION UPGRADE
-    //////////////////////////////////////////////////////////////*/
+    function _runUpgrade(ForkMarkets memory markets) internal {
+        proxy = markets.configurator;
+        cometList = markets.comets;
+        configurator = Configurator(proxy);
+        governor = configurator.governor();
 
-    function _upgradePartialLiquidation(ForkMarkets memory markets) internal {
         CometProxyAdmin proxyAdmin = adminOf(proxy);
         address proxyAdminOwner = proxyAdmin.owner();
 
@@ -123,5 +127,91 @@ contract CometWithPartialLiquidationForkTest is ServicePatch2Upgrade {
             (bool ok, bytes memory data) = comet.staticcall(abi.encodeWithSelector(getters[i]));
             statuses[i] = ok && data.length == 32 && abi.decode(data, (bool));
         }
+    }
+}
+
+/**
+ * @dev Temporary: brings a live Configurator and its Comets to Service Patch 2, so an upgrade built on it can be tested
+ *      before Service Patch 2 is live on every chain. It only performs the steps, Service Patch 2 has its own test.
+ *      Once Service Patch 2 is live everywhere, delete this contract, the prepare call and the imports grouped
+ *      under "Only for the preparation"
+ */
+contract CometWithPartialLiquidationForkTestPreparation is ForkBase {
+    /// @dev V1 had no max utilization, and a zero cap makes the Comet reject any borrow
+    uint64 internal constant MAX_SUPPORTED_UTILIZATION = 2e18;
+
+    /// @dev Does nothing if Service Patch 2 is already live. The new Comet is not deployed here: the current Comet needs
+    ///      a target health factor, which only the partial liquidation upgrade sets
+    function prepare(ForkMarkets memory markets) external {
+        proxy = markets.configurator;
+        cometList = markets.comets;
+        configurator = Configurator(proxy);
+        governor = configurator.governor();
+
+        // Only a Service Patch 2 Configurator has getAssetConfigs, a V1 one reverts
+        (bool isLive, ) = proxy.staticcall(abi.encodeCall(Configurator.getAssetConfigs, (cometList[0])));
+        if (isLive) return;
+
+        // The live proxy admin can't deploy or upgrade asset lists, so the Configurator and every Comet move to a new one,
+        // owned by the owner of the live one. On Optimism it also keeps the live market admin permission checker
+        CometProxyAdmin oldProxyAdmin = adminOf(proxy);
+        address proxyAdminOwner = oldProxyAdmin.owner();
+        CometProxyAdmin proxyAdmin;
+        if (markets.hasMarketAdminLayout) {
+            CometProxyAdminOptimism proxyAdminOptimism = new CometProxyAdminOptimism(proxyAdminOwner);
+            // Read before the prank, which only covers the next call
+            MarketAdminPermissionCheckerInterface marketAdminPermissionChecker =
+                CometProxyAdminOptimism(address(oldProxyAdmin)).marketAdminPermissionChecker();
+            vm.prank(proxyAdminOwner);
+            proxyAdminOptimism.setMarketAdminPermissionChecker(marketAdminPermissionChecker);
+            proxyAdmin = CometProxyAdmin(address(proxyAdminOptimism));
+        } else {
+            proxyAdmin = new CometProxyAdmin(proxyAdminOwner);
+        }
+
+        vm.startPrank(proxyAdminOwner);
+        oldProxyAdmin.changeProxyAdmin(TransparentUpgradeableProxy(payable(proxy)), address(proxyAdmin));
+        for (uint256 i; i < cometList.length; ++i) {
+            oldProxyAdmin.changeProxyAdmin(TransparentUpgradeableProxy(payable(cometList[i])), address(proxyAdmin));
+        }
+
+        // Move the asset configs out of the Configuration into their own mapping, then switch to the final Configurator
+        proxyAdmin.upgrade(
+            TransparentUpgradeableProxy(payable(proxy)),
+            markets.hasMarketAdminLayout ? address(new ConfiguratorIntermediateOptimism()) : address(new ConfiguratorIntermediate())
+        );
+        vm.stopPrank();
+
+        vm.prank(governor);
+        ConfiguratorIntermediate(proxy).migrateAssetConfig(cometList);
+
+        vm.startPrank(proxyAdminOwner);
+        proxyAdmin.upgrade(
+            TransparentUpgradeableProxy(payable(proxy)),
+            markets.hasMarketAdminLayout ? address(new ConfiguratorOptimism()) : address(new Configurator())
+        );
+        vm.stopPrank();
+
+        // Give every market its asset list
+        AssetListFactory assetListFactory = new AssetListFactory(address(configurator));
+        vm.startPrank(governor);
+        for (uint256 i; i < cometList.length; ++i) {
+            address comet = cometList[i];
+            configurator.setAssetListFactory(comet, address(assetListFactory));
+
+            // The market has no list yet and deployAssetList only redeploys an existing one, so the first implementation
+            // comes straight from the factory. The list proxy is owned by the Comet's proxy admin
+            address assetList = address(new TransparentUpgradeableProxy(
+                assetListFactory.createAssetList(configurator.getImmutableAssetConfig(comet)),
+                address(proxyAdmin),
+                abi.encodeCall(AssetList.initialize, (configurator.getStorageAssetConfig(comet)))
+            ));
+            // setConfiguration sets the list proxy once, for a market that has none yet
+            Configurator.Configuration memory configuration = configurator.getConfiguration(comet);
+            configuration.assetList = assetList;
+            configurator.setConfiguration(comet, configuration);
+            configurator.setMaxSupportedUtilization(comet, MAX_SUPPORTED_UTILIZATION);
+        }
+        vm.stopPrank();
     }
 }
