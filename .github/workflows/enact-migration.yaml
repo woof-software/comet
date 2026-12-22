@@ -56,6 +56,15 @@ on:
         description: With Tenderly, push the proposal through the multisig and Treasury Timelock instead of the governor
         required: false
         default: false
+      multisigBatches:
+        description: With multisig, comma-separated Safe batch files of the schedule, queue and execute steps (the eta comes from them)
+        required: false
+        default: ''
+      multisigDynamicEta:
+        type: boolean
+        description: With multisig, take the eta from the start of the run instead of Safe batches
+        required: false
+        default: false
 jobs:
   enact-migration:
     name: Enact Migration
@@ -166,7 +175,7 @@ jobs:
         if: github.event.inputs.impersonateAccount == '' && github.event.inputs.with_deploy == 'false'
       - name: Run Enact Migration (impersonate)
         run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }} ${{ fromJSON('["", "--multisig"]')[github.event.inputs.multisig == 'true'] }}
+          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }} ${{ fromJSON('["", "--multisig"]')[github.event.inputs.multisig == 'true'] }} ${{ github.event.inputs.multisigBatches && format('--multisig-batches {0}', github.event.inputs.multisigBatches) || '' }} ${{ fromJSON('["", "--multisig-dynamic-eta"]')[github.event.inputs.multisigDynamicEta == 'true'] }}
         env:
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"
@@ -177,7 +186,7 @@ jobs:
         if: github.event.inputs.impersonateAccount != '' && github.event.inputs.run_id != 0
       - name: Run Prepare and Enact Migration (impersonate)
         run: |
-          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --prepare --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }} ${{ fromJSON('["", "--multisig"]')[github.event.inputs.multisig == 'true'] }}
+          yarn hardhat migrate --network ${{ github.event.inputs.network }} --deployment ${{ github.event.inputs.deployment }} --prepare --enact --overwrite ${{ fromJSON('["", "--simulate"]')[github.event.inputs.simulate == 'true'] }} ${{ fromJSON('["", "--no-enacted"]')[github.event.inputs.no_enacted == 'true'] }} ${{ github.event.inputs.migration }} --impersonate ${{ github.event.inputs.impersonateAccount }} ${{ fromJSON('["", "--tenderly"]')[github.event.inputs.tenderly == 'true'] }} ${{ fromJSON('["", "--tenderly-vnet"]')[github.event.inputs.tenderlyVnet == 'true'] }} ${{ fromJSON('["", "--multisig"]')[github.event.inputs.multisig == 'true'] }} ${{ github.event.inputs.multisigBatches && format('--multisig-batches {0}', github.event.inputs.multisigBatches) || '' }} ${{ fromJSON('["", "--multisig-dynamic-eta"]')[github.event.inputs.multisigDynamicEta == 'true'] }}
         env:
           DEBUG: true
           ETH_PK: "${{ inputs.eth_pk }}"

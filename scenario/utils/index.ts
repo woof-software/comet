@@ -1148,7 +1148,7 @@ const TREASURY_TIMELOCK_ABI = [
   'function scheduleBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt, uint256 delay)',
   'function executeBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt) payable',
 ];
-// The multisig batches schedule every operation with this delay, whatever the Treasury Timelock minimum is
+// Without Safe batches every operation is scheduled with this delay, whatever the Treasury Timelock minimum is
 const TREASURY_SCHEDULE_DELAY = 24 * 60 * 60;
 // Slot of `admin` in the Timelock
 const TIMELOCK_ADMIN_SLOT = utils.hexZeroPad('0x0', 32);
@@ -1171,7 +1171,65 @@ interface MultisigPlan {
   scheduleDelay: number;
   timelockDelay: number;
   eta: number;
+  etaSource: string;
   transactions: MultisigTransaction[];
+}
+
+// A transaction of a Safe batch, as the Safe Transaction Builder takes it
+interface SafeBatchTransaction {
+  from: string;
+  to: string;
+  calldata: string;
+}
+
+// The Safe batches of the schedule, queue and execute steps, in that order
+export type MultisigBatches = SafeBatchTransaction[][];
+
+export function loadMultisigBatches(files: string[]): MultisigBatches {
+  if (files.length !== 3) {
+    throw new Error(`Expected the Safe batch files of the schedule, queue and execute steps, got ${files.length}`);
+  }
+  return files.map((file) => JSON.parse(readFileSync(path.resolve(file), 'utf8')));
+}
+
+const toIsoDate = (timestamp: number) => new Date(timestamp * 1000).toISOString();
+
+// The eta and the Treasury Timelock delay the Safe batches carry: every Timelock call has the same eta
+function readMultisigBatches(batches: MultisigBatches, timelock: Contract) {
+  const treasuryTimelock = new Interface(TREASURY_TIMELOCK_ABI);
+  const etas = new Set<string>();
+  const scheduleDelays = new Set<string>();
+  for (const { calldata } of batches.flat()) {
+    const call = treasuryTimelock.parseTransaction({ data: calldata });
+    if (call.name === 'scheduleBatch') {
+      scheduleDelays.add(call.args.delay.toString());
+    }
+    for (const payload of call.args.payloads) {
+      etas.add(timelock.interface.parseTransaction({ data: payload }).args.eta.toString());
+    }
+  }
+  if (etas.size !== 1 || scheduleDelays.size !== 1) {
+    throw new Error(`Safe batches must share one eta and one schedule delay, got eta ${[...etas]}, delay ${[...scheduleDelays]}`);
+  }
+  return { eta: Number([...etas][0]), scheduleDelay: Number([...scheduleDelays][0]) };
+}
+
+// Fails unless the Safe batches make exactly the calls of the simulated steps
+function checkMultisigBatches(batches: MultisigBatches, steps: { name: string, calls: string[] }[]) {
+  for (const [i, { name, calls }] of steps.entries()) {
+    const batch = batches[i];
+    if (batch.length !== calls.length) {
+      throw new Error(`${name} Safe batch has ${batch.length} transactions, the proposal needs ${calls.length}`);
+    }
+    for (const [j, { from, to, calldata }] of batch.entries()) {
+      const matches = from.toLowerCase() === TMC_SAFE.toLowerCase()
+        && to.toLowerCase() === TREASURY_TIMELOCK.toLowerCase()
+        && calldata.toLowerCase() === calls[j].toLowerCase();
+      if (!matches) {
+        throw new Error(`${name} Safe batch transaction ${j + 1} does not match the proposal calldata`);
+      }
+    }
+  }
 }
 
 /*
@@ -1181,24 +1239,45 @@ action, with no predecessor and no salt.
   1. schedule: schedules both operations with scheduleBatch
   2. queue: once the schedule delay passes, runs the queueTransaction operation with executeBatch
   3. execute: once the Timelock eta passes, runs the executeTransaction operation with executeBatch
+With Safe batches, the eta and the schedule delay come from them and the timeline runs back from the eta: it fails if the
+schedule step is already too late for the eta, or if the batches differ from the proposal calldata. Without them, the eta
+follows from the start of the run.
 Each Safe transaction delegatecalls MultiSendCallOnly and carries a pre-validated signature of the owner sending it,
 so it goes through once the Safe threshold is lowered to one. Each one happens soon after the timelocks allow it.
 */
 async function buildMultisigPlan(
   provider: any,
   timelock: Contract,
-  startTimestamp: number
+  startTimestamp: number,
+  batches?: MultisigBatches
 ): Promise<MultisigPlan> {
   const [targets, values, calldatas, , signatures] = loadCachedProposal();
   const safe = new Contract(TMC_SAFE, SAFE_ABI, provider);
   const multiSend = new Contract(MULTISEND_CALL_ONLY, MULTISEND_ABI, provider);
   const treasuryTimelock = new Contract(TREASURY_TIMELOCK, TREASURY_TIMELOCK_ABI, provider);
-  const scheduleDelay = Math.max(TREASURY_SCHEDULE_DELAY, (await treasuryTimelock.getMinDelay()).toNumber());
   const timelockDelay = (await timelock.connect(provider).delay()).toNumber();
   const [owner] = await safe.getOwners();
 
-  const timestampQueue = startTimestamp + scheduleDelay + TIMELINE_SLACK;
-  const eta = timestampQueue + timelockDelay + TIMELINE_SLACK;
+  let scheduleDelay: number, timestampQueue: number, eta: number, timestampExecute: number;
+  if (batches) {
+    ({ eta, scheduleDelay } = readMultisigBatches(batches, timelock));
+    // The Timelock only queues a call whose eta is at least its delay away
+    const queueDeadline = eta - timelockDelay;
+    timestampQueue = startTimestamp + scheduleDelay + TIMELINE_SLACK;
+    if (timestampQueue > queueDeadline) {
+      throw new Error(
+        `eta ${eta} (${toIsoDate(eta)}) of the Safe batches can no longer be met: the schedule batch had to run by ` +
+        `${toIsoDate(queueDeadline - scheduleDelay)} and the queue batch by ${toIsoDate(queueDeadline)}, ` +
+        `the schedule batch runs at ${toIsoDate(startTimestamp)}`
+      );
+    }
+    timestampExecute = eta + TIMELINE_SLACK;
+  } else {
+    scheduleDelay = Math.max(TREASURY_SCHEDULE_DELAY, (await treasuryTimelock.getMinDelay()).toNumber());
+    timestampQueue = startTimestamp + scheduleDelay + TIMELINE_SLACK;
+    eta = timestampQueue + timelockDelay + TIMELINE_SLACK;
+    timestampExecute = eta;
+  }
 
   // The Timelock calls carry the function signature apart from its arguments, as the multisig batches do
   const timelockCall = (method: 'queueTransaction' | 'executeTransaction', i: number) => {
@@ -1239,18 +1318,29 @@ async function buildMultisigPlan(
     ]);
   };
 
-  const transactions: MultisigTransaction[] = [
-    { name: 'Schedule', input: safeTransaction([scheduleBatch(queueCalls), scheduleBatch(executeCalls)]), timestamp: startTimestamp },
-    { name: 'Queue', input: safeTransaction([executeBatch(queueCalls)]), timestamp: timestampQueue },
-    { name: 'Execute', input: safeTransaction([executeBatch(executeCalls)]), timestamp: eta },
+  const steps = [
+    { name: 'Schedule', calls: [scheduleBatch(queueCalls), scheduleBatch(executeCalls)], timestamp: startTimestamp },
+    { name: 'Queue', calls: [executeBatch(queueCalls)], timestamp: timestampQueue },
+    { name: 'Execute', calls: [executeBatch(executeCalls)], timestamp: timestampExecute },
   ];
+  if (batches) {
+    checkMultisigBatches(batches, steps);
+  }
 
-  return { owner, actions: targets.length, scheduleDelay, timelockDelay, eta, transactions };
+  const transactions: MultisigTransaction[] = steps.map(({ name, calls, timestamp }) => ({
+    name,
+    input: safeTransaction(calls),
+    timestamp,
+  }));
+  const etaSource = batches ? 'Safe batches' : 'start of the run';
+
+  return { owner, actions: targets.length, scheduleDelay, timelockDelay, eta, etaSource, transactions };
 }
 
 function logMultisigPlan(plan: MultisigPlan) {
   console.log(`Proposal actions: ${plan.actions}`);
-  console.log(`Schedule delay: ${plan.scheduleDelay}s, Timelock delay: ${plan.timelockDelay}s, eta: ${plan.eta}`);
+  console.log(`Schedule delay: ${plan.scheduleDelay}s, Timelock delay: ${plan.timelockDelay}s`);
+  console.log(`eta: ${plan.eta} (${toIsoDate(plan.eta)}), from the ${plan.etaSource}`);
   console.log(`Safe transactions sent by owner ${plan.owner}`);
 }
 
@@ -1262,7 +1352,8 @@ Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered
 */
 export async function tenderlyMultisigExecute(
   gdm: DeploymentManager,
-  timelock: Contract
+  timelock: Contract,
+  batches?: MultisigBatches
 ): Promise<void> {
   const ethers = gdm.hre.ethers;
   const latest = await ethers.provider.getBlock('latest');
@@ -1271,7 +1362,7 @@ export async function tenderlyMultisigExecute(
   const chainId1 = ethers.provider.network.chainId;
   const blockAt = (timestamp: number) => Number(B0) + Math.ceil((timestamp - T0) / 12);
 
-  const plan = await buildMultisigPlan(ethers.provider, timelock, T0 + 12);
+  const plan = await buildMultisigPlan(ethers.provider, timelock, T0 + 12, batches);
 
   const statePatch = {
     [timelock.address]: { storage: { [TIMELOCK_ADMIN_SLOT]: utils.hexZeroPad(TREASURY_TIMELOCK, 32) } },
@@ -1352,7 +1443,8 @@ Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered
 */
 export async function tenderlyVnetMultisigExecute(
   governanceDm: DeploymentManager,
-  timelock: Contract
+  timelock: Contract,
+  batches?: MultisigBatches
 ): Promise<void> {
   console.log(`\n=================== TENDERLY VNET MULTISIG ===================\n`);
 
@@ -1385,7 +1477,7 @@ export async function tenderlyVnetMultisigExecute(
 
   // The timeline starts after the setup transactions, which move the testnet clock
   const latest = await governanceVnetProvider.getBlock('latest');
-  const plan = await buildMultisigPlan(governanceVnetProvider, timelock, latest.timestamp + 12);
+  const plan = await buildMultisigPlan(governanceVnetProvider, timelock, latest.timestamp + 12, batches);
   logMultisigPlan(plan);
 
   await setEtherBalance(governanceVnetDm, plan.owner, 10n ** 20n);
