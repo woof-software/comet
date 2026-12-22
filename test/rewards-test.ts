@@ -847,7 +847,7 @@ const TEST_CASES = [
 for (const { multiplier } of TEST_CASES) {
   describe(`CometRewards with multiplier ${multiplier}`, () => {
     const MULTIPLIER = multiplier;
-    const MULTIPLIER_FACTOR = exp(MULTIPLIER, 18);
+    const MULTIPLIER_FACTOR = exp(MULTIPLIER, 18, 18);
 
     describe('claim + supply', () => {
       it('can construct and claim rewards for owner with upscale', async () => {
@@ -871,7 +871,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 18));
+        await COMP.allocateTo(rewards.address, (exp(86400, 18) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -917,7 +917,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 2));
+        await COMP.allocateTo(rewards.address, (exp(86400, 2) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -963,7 +963,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 7));
+        await COMP.allocateTo(rewards.address, (exp(86400, 7) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1009,7 +1009,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 5));
+        await COMP.allocateTo(rewards.address, (exp(86400, 5) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1055,7 +1055,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 6));
+        await COMP.allocateTo(rewards.address, (exp(86400, 6) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1096,7 +1096,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 18));
+        await COMP.allocateTo(rewards.address, (exp(86400, 18) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1192,7 +1192,7 @@ for (const { multiplier } of TEST_CASES) {
         await allocateAndSupply(comet, USDC, initialLender, INITIAL_LENDER_SUPPLY);
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * 2 * MULTIPLIER, 18));
+        await COMP.allocateTo(rewards.address, (exp(86400 * 2, 18) * MULTIPLIER_FACTOR) / factorScale);
         await WBTC.allocateTo(alice.address, exp(1, 8));
         await WBTC.connect(alice).approve(comet.address, exp(1, 8));
 
@@ -1249,7 +1249,7 @@ for (const { multiplier } of TEST_CASES) {
         await allocateAndSupply(comet, USDC, initialLender, INITIAL_LENDER_SUPPLY);
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * 2 * MULTIPLIER, 5));
+        await COMP.allocateTo(rewards.address, (exp(86400 * 2, 5) * MULTIPLIER_FACTOR) / factorScale);
         await WBTC.allocateTo(alice.address, exp(1, 8));
         await WBTC.connect(alice).approve(comet.address, exp(1, 8));
 
@@ -1296,7 +1296,7 @@ for (const { multiplier } of TEST_CASES) {
         await allocateAndSupply(comet, USDC, initialLender, INITIAL_LENDER_SUPPLY);
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * 2 * MULTIPLIER, 6));
+        await COMP.allocateTo(rewards.address, (exp(86400 * 2, 6) * MULTIPLIER_FACTOR) / factorScale);
         await WBTC.allocateTo(alice.address, exp(1, 8));
         await WBTC.connect(alice).approve(comet.address, exp(1, 8));
 
@@ -1337,7 +1337,7 @@ for (const { multiplier } of TEST_CASES) {
         await allocateAndSupply(comet, USDC, initialLender, INITIAL_LENDER_SUPPLY);
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * 2 * MULTIPLIER, 18));
+        await COMP.allocateTo(rewards.address, (exp(86400 * 2, 18) * MULTIPLIER_FACTOR) / factorScale);
         await WBTC.allocateTo(alice.address, exp(1, 8));
         await WBTC.connect(alice).approve(comet.address, exp(1, 8));
 
@@ -1451,7 +1451,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 18));
+        await COMP.allocateTo(rewards.address, (exp(86400, 18) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1493,7 +1493,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 2));
+        await COMP.allocateTo(rewards.address, (exp(86400, 2) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1535,7 +1535,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 7));
+        await COMP.allocateTo(rewards.address, (exp(86400, 7) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1577,7 +1577,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 5));
+        await COMP.allocateTo(rewards.address, (exp(86400, 5) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1619,7 +1619,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 6));
+        await COMP.allocateTo(rewards.address, (exp(86400, 6) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 
@@ -1656,7 +1656,7 @@ for (const { multiplier } of TEST_CASES) {
         });
 
         // allocate and approve transfers
-        await COMP.allocateTo(rewards.address, exp(86400 * MULTIPLIER, 18));
+        await COMP.allocateTo(rewards.address, (exp(86400, 18) * MULTIPLIER_FACTOR) / factorScale);
         await USDC.allocateTo(alice.address, 10e6);
         await USDC.connect(alice).approve(comet.address, 10e6);
 

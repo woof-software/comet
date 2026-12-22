@@ -4,7 +4,7 @@ import { BigNumber } from 'ethers';
 import { toBigInt } from './cast';
 import { ceilDiv, exp } from './math';
 
-/** The target health factor makeProtocol configures Comet with by default, and Comet's FACTOR_SCALE. */
+/** The target health factor makeProtocol configures Comet with by default. */
 export const TARGET_HEALTH_FACTOR = exp(1.05, 18);
 const FACTOR_SCALE = exp(1, 18);
 

@@ -16,11 +16,11 @@ export function convertToBigInt(arr) {
 export function dfn<T>(x: T | undefined | null, dflt: T): T {
   return x == undefined ? dflt : x;
 }
-  
+
 export function toBigInt(f: bigint | BigNumber): bigint {
   if (typeof f === 'bigint') {
     return f;
   } else {
-    return f.toBigInt();
+    return BigNumber.from(f).toBigInt();
   }
 }

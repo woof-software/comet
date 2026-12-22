@@ -18,12 +18,10 @@ import {
   TransparentUpgradeableProxy__factory,
   ConfiguratorProxy,
   ConfiguratorProxy__factory,
-  CometProxyAdmin,
   CometProxyAdminOptimism,
   CometProxyAdminOptimism__factory,
   CometFactoryWithExtendedAssetList,
   CometFactoryWithExtendedAssetList__factory,
-  Configurator,
   ConfiguratorOptimism,
   ConfiguratorOptimism__factory,
   CometHarnessInterfaceExtendedAssetList,
@@ -38,11 +36,9 @@ import {
   CometHarnessExtendedAssetList__factory,
   CometHarnessInterfaceExtendedAssetList as CometWithExtendedAssetList,
   MarketAdminPermissionChecker, MarketAdminPermissionChecker__factory, CometExt, CometExt__factory,
-  CometWithExtendedAssetList as CometWithExtendedAssetListContract,
 } from '../build/types';
 import { BigNumber } from 'ethers';
 import { TransactionReceipt, TransactionResponse } from '@ethersproject/abstract-provider';
-import { TotalsBasicStructOutput, TotalsCollateralStructOutput } from '../build/types/CometHarnessExtendedAssetList';
 import { ImmutableAssetConfigStruct, StorageAssetConfigStruct } from '../build/types/AssetList';
 import { AssetConfigStruct } from '../build/types/Configurator';
 
@@ -51,12 +47,13 @@ import { takeSnapshot, SnapshotRestorer } from './helpers/snapshot';
 import { TARGET_HEALTH_FACTOR } from './helpers/liquidation';
 import { defaultAssets } from './helpers/default-assets';
 import { convertToBigInt, dfn } from './helpers/cast';
-import { exp, factor, factorScale, mulPrice, Numeric } from './helpers/math';
+import { exp, factorScale, Numeric } from './helpers/math';
 
-// Math helpers
+// Shared helpers, re-exported so tests import everything from this file
 export * from './helpers/math';
 export * from './helpers/network-helpers';
 export * from './helpers/liquidation';
+export * from './helpers/utils';
 export * from './helpers/hash-config';
 export * from './helpers/coverage';
 export { toBigInt } from './helpers/cast';
@@ -202,9 +199,7 @@ export type UserBasic = {
 
 export const oneDay = 24 * 60 * 60;
 export const oneMonth = 30 * oneDay;
-export const factorDecimals = 18;
 export const ONE = factorScale;
-export const ZERO = factor(0);
 export const ZERO_ADDRESS = ethers.constants.AddressZero;
 export const DEFAULT_PRICEFEED_DECIMALS = 8;
 export const MAX_ASSETS = 24;
@@ -677,63 +672,6 @@ export async function makeBulker(opts: BulkerOpts): Promise<BulkerInfo> {
     bulker,
   };
 }
-export async function bumpTotalsCollateral(cometWithExtendedAssetList: CometHarnessInterfaceExtendedAssetList, token: FaucetToken | NonStandardFaucetFeeToken, delta: bigint): Promise<TotalsCollateralStructOutput> {
-  const t0 = await cometWithExtendedAssetList.totalsCollateral(token.address);
-  const t1 = Object.assign({}, t0, { totalSupplyAsset: t0.totalSupplyAsset.toBigInt() + delta });
-  await token.allocateTo(cometWithExtendedAssetList.address, delta);
-  await wait(cometWithExtendedAssetList.setTotalsCollateral(token.address, t1));
-  return t1;
-}
-
-// Raises the debt of an account without moving tokens or accruing, to reach states regular operations cannot
-export async function bumpBorrow(cometWithExtendedAssetList: CometHarnessInterfaceExtendedAssetList, account: string, amount: bigint) {
-  const principal = (await cometWithExtendedAssetList.userBasic(account)).principal.toBigInt();
-  await wait(cometWithExtendedAssetList.setBasePrincipal(account, principal - amount));
-  await setTotalsBasic(cometWithExtendedAssetList, { totalBorrowBase: (await cometWithExtendedAssetList.totalsBasic()).totalBorrowBase.toBigInt() + amount });
-}
-
-export async function allocateAndSupply(
-  cometWithExtendedAssetList: CometHarnessInterfaceExtendedAssetList | CometWithExtendedAssetListContract,
-  token: FaucetToken | NonStandardFaucetFeeToken,
-  user: SignerWithAddress,
-  amount: bigint
-) {
-  await wait(token.allocateTo(user.address, amount));
-  await wait(token.connect(user).approve(cometWithExtendedAssetList.address, amount));
-  await wait(cometWithExtendedAssetList.connect(user).supply(token.address, amount));
-}
-
-export async function setTotalsBasic(cometWithExtendedAssetList: CometHarnessInterfaceExtendedAssetList, overrides = {}): Promise<TotalsBasicStructOutput> {
-  const t0 = await cometWithExtendedAssetList.totalsBasic();
-  const t1 = Object.assign({}, t0, overrides);
-  await wait(cometWithExtendedAssetList.setTotalsBasic(t1));
-  return t1;
-}
-
-export async function updateAssetBorrowCollateralFactor(configurator: Configurator, cometProxyAdmin: CometProxyAdmin, cometAddress: string, assetAddress: string, borrowCF: bigint, governor: SignerWithAddress) {
-  await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometAddress, assetAddress, borrowCF);
-  await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configurator.address, cometAddress);
-}
-
-export async function updateAssetLiquidateCollateralFactor(configurator: Configurator, cometProxyAdmin: CometProxyAdmin, cometAddress: string, assetAddress: string, liquidateCF: bigint, governor: SignerWithAddress) {
-  await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometAddress, assetAddress, liquidateCF);
-  await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configurator.address, cometAddress);
-}
-
-export async function getLiquidity(comet: CometWithExtendedAssetList, token: FaucetToken | NonStandardFaucetFeeToken, amount: bigint): Promise<BigNumber> {
-  const assetInfo = await comet.getAssetInfoByAddress(token.address);
-  const priceUSD = mulPrice(amount, await comet.getPrice(assetInfo.priceFeed), assetInfo.scale);
-  return BigNumber.from(priceUSD).mul(assetInfo.borrowCollateralFactor).div(factorScale);
-}
-
-export async function getLiquidityWithLiquidateCF(comet: CometMainInterface, token: FaucetToken | NonStandardFaucetFeeToken, amount: bigint): Promise<BigNumber> {
-  const assetInfo = await comet.getAssetInfoByAddress(token.address);
-  const priceUSD = mulPrice(amount, await comet.getPrice(assetInfo.priceFeed), assetInfo.scale);
-  if (assetInfo.liquidateCollateralFactor.eq(0)) {
-    return BigNumber.from(0);
-  }
-  return BigNumber.from(priceUSD).mul(assetInfo.liquidateCollateralFactor).div(factorScale);
-}
 
 export function objectify(arrayObject) {
   const obj = {};
@@ -765,15 +703,6 @@ type Portfolio = {
   };
 };
 
-type TotalsAndReserves = {
-  totals: {
-    [symbol: string]: bigint;
-  };
-  reserves: {
-    [symbol: string]: bigint;
-  };
-};
-
 export async function portfolio({ cometWithExtendedAssetList, base, tokens }, account): Promise<Portfolio> {
   const internal = { [base]: await baseBalanceOf(cometWithExtendedAssetList, account) };
   const external = { [base]: BigInt(await tokens[base].balanceOf(account)) };
@@ -784,18 +713,6 @@ export async function portfolio({ cometWithExtendedAssetList, base, tokens }, ac
     }
   }
   return { internal, external };
-}
-
-export async function totalsAndReserves({ cometWithExtendedAssetList, base, tokens }): Promise<TotalsAndReserves> {
-  const totals = { [base]: BigInt((await cometWithExtendedAssetList.totalsBasic()).totalSupplyBase) };
-  const reserves = { [base]: BigInt(await cometWithExtendedAssetList.getReserves()) };
-  for (const symbol in tokens) {
-    if (symbol != base) {
-      totals[symbol] = BigInt((await cometWithExtendedAssetList.totalsCollateral(tokens[symbol].address)).totalSupplyAsset);
-      reserves[symbol] = BigInt(await cometWithExtendedAssetList.getCollateralReserves(tokens[symbol].address));
-    }
-  }
-  return { totals, reserves };
 }
 
 export interface TransactionResponseExt extends TransactionResponse {
@@ -827,29 +744,4 @@ export function event(tx, index) {
     }
   }
   return { [ev.event]: args };
-}
-
-// Convert all BigNumbers in an array into BigInts
-export function getGasUsed(tx: TransactionResponseExt): bigint {
-  return tx.receipt.gasUsed.mul(tx.receipt.effectiveGasPrice).toBigInt();
-}
-
-/*//////////////////////////////////////////////////////////////
-                          FORK SETUP
-//////////////////////////////////////////////////////////////*/
-
-export async function setupFork(blockNumber?: number, jsonRpcUrl?: string) {
-  const mainnetConfig = hre.config.networks.mainnet as any;
-
-  await hre.network.provider.request({
-    method: 'hardhat_reset',
-    params: [
-      {
-        forking: {
-          jsonRpcUrl: jsonRpcUrl ?? mainnetConfig.url,
-          blockNumber: blockNumber ?? undefined,
-        },
-      },
-    ],
-  });
 }

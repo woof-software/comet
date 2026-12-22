@@ -1,15 +1,9 @@
 import { BigNumber } from 'ethers';
 
+import { toBigInt } from './cast';
+
 export const factorScale = BigInt(1e18);
 const BASE_INDEX_SCALE = BigInt(1e15);
-
-function toBigInt(f: bigint | BigNumber): bigint {
-  if (typeof f === 'bigint') {
-    return f;
-  } else {
-    return BigNumber.from(f).toBigInt();
-  }
-}
 
 /**
  * @notice Multiplies a value by a price and normalizes by a scaling factor.
@@ -76,19 +70,25 @@ export function principalValue(
 
 export type Numeric = number | bigint;
 
-export function exp(i: number, d: Numeric = 0, r: Numeric = 6): bigint {
+// i * 10^d. Reads up to 6 decimals of i and throws if there are more; pass r to choose how many to keep and cut the rest.
+export function exp(i: number, d: Numeric = 0, r?: Numeric): bigint {
   const sign = i < 0 ? -1n : 1n;
   const parts = Math.abs(i).toString().split('.');
+  if (r === undefined) {
+    if ((parts[1] || '').length > 6) throw new Error(`exp: ${i} has more than 6 decimals, pass the precision explicitly`);
+    r = 6;
+  }
   const intPart = parts[0];
   const fracPart = (parts[1] || '').padEnd(Number(r), '0').slice(0, Number(r));
   const scaled = BigInt(intPart + fracPart);
   return sign * (scaled * 10n ** BigInt(d)) / 10n ** BigInt(r);
 }
 
-// Division rounded towards infinity rather than towards zero.
+// Division rounded up, for non-negative values only, like the uint256 math of the contracts.
 export function ceilDiv(a: bigint | BigNumber, b: bigint | BigNumber): bigint {
   const numerator = toBigInt(a);
   const denominator = toBigInt(b);
+  if (numerator < 0n || denominator <= 0n) throw new Error(`ceilDiv: expected a >= 0 and b > 0, got ${numerator} / ${denominator}`);
 
   return numerator === 0n ? 0n : (numerator - 1n) / denominator + 1n;
 }
@@ -99,12 +99,6 @@ export function factor(f: number): bigint {
 
 export function defactor(f: bigint | BigNumber): number {
   return Number(toBigInt(f)) / 1e18;
-}
-
-// Truncates a factor to a certain number of decimals
-export function truncateDecimals(factor: bigint | BigNumber, decimals = 4) {
-  const descaleFactor = exp(1, 18) / exp(1, decimals);
-  return (toBigInt(factor) / descaleFactor) * descaleFactor;
 }
 
 // Division rounded towards zero, the floor counterpart of ceilDiv. Pass the whole product on each
