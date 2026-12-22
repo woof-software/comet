@@ -165,7 +165,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
 
     it('governance sets COMP BCF to 0', async () => {
       await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
-      await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
     });
 
     it('isBorrowCollateralized returns false without reverting once BCF = 0 skips the oracle', async () => {
@@ -229,7 +228,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
 
     it('governance sets COMP LCF to 0', async () => {
       await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
-      await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
     });
 
     it('isLiquidatable returns true once LCF = 0 skips the oracle and leaves the $70 debt uncovered', async () => {
@@ -380,7 +378,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
 
     it('governance sets COMP LF to 0', async () => {
       await configurator.updateAssetLiquidationFactor(cometProxyAddress, tokens[collateralKey].address, 0);
-      await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
     });
 
     it('absorb succeeds while LF = 0 makes the seizure loop skip COMP', async () => {
@@ -572,7 +569,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
 
     it('governance sets COMP BCF to 0', async () => {
       await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
-      await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
     });
 
     it('isBorrowCollateralized still reverts with TokenIsDeactivated because deactivation is checked before the BCF = 0 skip', async () => {
@@ -630,7 +626,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
     it('governance sets COMP BCF and LCF to 0', async () => {
       await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
       await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
-      await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
     });
 
     it('isBorrowCollateralized still reverts with TokenIsDeactivated because deactivation is checked before the BCF = 0 skip', async () => {
@@ -790,7 +785,6 @@ describe('collateral price oracle reverts across varying collateral factors duri
       await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
       await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, tokens[collateralKey].address, 0);
       await configurator.updateAssetLiquidationFactor(cometProxyAddress, tokens[collateralKey].address, 0);
-      await cometProxyAdmin.connect(governor).deployAndUpgradeTo(configuratorProxyAddress, cometProxyAddress);
     });
 
     it('isBorrowCollateralized still reverts with TokenIsDeactivated because deactivation is checked before the BCF = 0 skip', async () => {
