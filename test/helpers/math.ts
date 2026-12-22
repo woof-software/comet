@@ -1,6 +1,6 @@
 import { BigNumber } from 'ethers';
 
-const factorScale = BigInt(1e18);
+export const factorScale = BigInt(1e18);
 const BASE_INDEX_SCALE = BigInt(1e15);
 
 function toBigInt(f: bigint | BigNumber): bigint {
@@ -44,10 +44,12 @@ export function presentValue(
   baseSupplyIndex: bigint | BigNumber,
   baseBorrowIndex: bigint | BigNumber
 ): bigint {
-  if (toBigInt(principalValue) >= 0n) {
-    return presentValueSupply(baseSupplyIndex, principalValue);
+  // Converted before it is negated: `-` on a BigNumber goes through a plain number and breaks on large values
+  const principal = toBigInt(principalValue);
+  if (principal >= 0n) {
+    return presentValueSupply(baseSupplyIndex, principal);
   } else {
-    return -presentValueBorrow(baseBorrowIndex, -principalValue);
+    return -presentValueBorrow(baseBorrowIndex, -principal);
   }
 }
 
@@ -64,10 +66,11 @@ export function principalValue(
   baseSupplyIndex: bigint | BigNumber,
   baseBorrowIndex: bigint | BigNumber
 ): bigint {
-  if (toBigInt(presentValue) >= 0n) {
-    return principalValueSupply(baseSupplyIndex, presentValue);
+  const pv = toBigInt(presentValue);
+  if (pv >= 0n) {
+    return principalValueSupply(baseSupplyIndex, pv);
   } else {
-    return -principalValueBorrow(baseBorrowIndex, -presentValue);
+    return -principalValueBorrow(baseBorrowIndex, -pv);
   }
 }
 

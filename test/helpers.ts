@@ -1,7 +1,6 @@
 import hre from 'hardhat';
 import { ethers } from 'hardhat';
 import { expect } from 'chai';
-import { Block } from '@ethersproject/abstract-provider';
 import { SignerWithAddress } from '@nomiclabs/hardhat-ethers/signers';
 import {
   BaseBulker,
@@ -50,16 +49,20 @@ import { AssetConfigStruct } from '../build/types/Configurator';
 // Snapshot
 import { takeSnapshot, SnapshotRestorer } from './helpers/snapshot';
 import { TARGET_HEALTH_FACTOR } from './helpers/liquidation';
+import { defaultAssets } from './helpers/default-assets';
+import { convertToBigInt, dfn } from './helpers/cast';
+import { exp, factor, factorScale, mulPrice, Numeric } from './helpers/math';
 
 // Math helpers
 export * from './helpers/math';
 export * from './helpers/network-helpers';
 export * from './helpers/liquidation';
-export { default24Assets } from './helpers/default-assets';
+export * from './helpers/hash-config';
+export * from './helpers/coverage';
+export { toBigInt } from './helpers/cast';
+export { defaultAssets, default24Assets } from './helpers/default-assets';
 
 export { Comet, ethers, expect, hre, takeSnapshot, SnapshotRestorer, SignerWithAddress, BigNumber };
-
-export type Numeric = number | bigint;
 
 export enum ReentryAttack {
   TransferFrom = 0,
@@ -197,153 +200,9 @@ export type UserBasic = {
   _reserved: number;
 };
 
-export function dfn<T>(x: T | undefined | null, dflt: T): T {
-  return x == undefined ? dflt : x;
-}
-
-export function exp(i: number, d: Numeric = 0, r: Numeric = 6): bigint {
-  const sign = i < 0 ? -1n : 1n;
-  const parts = Math.abs(i).toString().split('.');
-  const intPart = parts[0];
-  const fracPart = (parts[1] || '').padEnd(Number(r), '0').slice(0, Number(r));
-  const scaled = BigInt(intPart + fracPart);
-  return sign * (scaled * 10n ** BigInt(d)) / 10n ** BigInt(r);
-}
-
-export function factor(f: number): bigint {
-  return exp(f, factorDecimals);
-}
-
-export function defactor(f: bigint | BigNumber): number {
-  return Number(toBigInt(f)) / 1e18;
-}
-
-// Truncates a factor to a certain number of decimals
-export function truncateDecimals(factor: bigint | BigNumber, decimals = 4) {
-  const descaleFactor = factorScale / exp(1, decimals);
-  return (toBigInt(factor) / descaleFactor) * descaleFactor;
-}
-
-export function mulPrice(n: bigint | BigNumber, price: bigint | BigNumber, fromScale: bigint | BigNumber): bigint {
-  return (toBigInt(n) * toBigInt(price)) / toBigInt(fromScale);
-}
-
-export function mulFactor(n: bigint | BigNumber, factor: bigint | BigNumber):bigint {
-  return toBigInt(n) * toBigInt(factor) / factorScale;
-}
-
-export function divPrice(n: bigint | BigNumber, price: bigint | BigNumber, toScale: bigint | BigNumber): bigint {
-  return (toBigInt(n) * toBigInt(toScale)) / toBigInt(price);
-}
-
-const BASE_INDEX_SCALE = 10n ** 15n;
-
-export function presentValueSupply(baseSupplyIndex: bigint | BigNumber, principalValue: bigint | BigNumber): bigint {
-  const principal = toBigInt(principalValue);
-  const index = toBigInt(baseSupplyIndex);
-  return principal * index / BASE_INDEX_SCALE;
-}
-
-function presentValueBorrow(baseBorrowIndex: bigint | BigNumber, principalValue: bigint | BigNumber): bigint {
-  const principal = toBigInt(principalValue);
-  const index = toBigInt(baseBorrowIndex);
-  return principal * index / BigInt(BASE_INDEX_SCALE);
-}
-
-export function presentValue(
-  principalValue: bigint | BigNumber,
-  baseSupplyIndex: bigint | BigNumber,
-  baseBorrowIndex: bigint | BigNumber
-): bigint {
-  const principal = toBigInt(principalValue);
-  if (principal >= 0n) {
-    return presentValueSupply(baseSupplyIndex, principal);
-  } else {
-    return -presentValueBorrow(baseBorrowIndex, -principal);
-  }
-}
-
-function principalValueSupply(baseSupplyIndex: bigint, presentValue: bigint): bigint {
-  return (presentValue * BigInt(BASE_INDEX_SCALE)) / baseSupplyIndex;
-}
-
-function principalValueBorrow(baseBorrowIndex: bigint, presentValue: bigint): bigint {
-  return (presentValue * BigInt(BASE_INDEX_SCALE) + baseBorrowIndex - 1n) / baseBorrowIndex;
-}
-
-export function principalValue(
-  presentValue: bigint | BigNumber,
-  baseSupplyIndex: bigint | BigNumber,
-  baseBorrowIndex: bigint | BigNumber
-): bigint {
-  const pv = toBigInt(presentValue);
-  if (pv >= 0n) {
-    return principalValueSupply(toBigInt(baseSupplyIndex), pv);
-  } else {
-    return -principalValueBorrow(toBigInt(baseBorrowIndex), -pv);
-  }
-}
-
-export function toBigInt(f: bigint | BigNumber): bigint {
-  if (typeof f === 'bigint') {
-    return f;
-  } else {
-    return f.toBigInt();
-  }
-}
-
-export function annualize(n: bigint | BigNumber, secondsPerYear = 31536000n): number {
-  return defactor(toBigInt(n) * secondsPerYear);
-}
-
-export function toYears(seconds: number, secondsPerYear = 31536000): number {
-  return seconds / secondsPerYear;
-}
-
-export function defaultAssets(overrides = {}, perAssetOverrides = {}) {
-  return {
-    COMP: Object.assign(
-      {
-        initial: 1e7,
-        decimals: 18,
-        initialPrice: 175,
-      },
-      overrides,
-      perAssetOverrides['COMP'] || {}
-    ),
-    USDC: Object.assign(
-      {
-        initial: 1e6,
-        decimals: 6,
-      },
-      overrides,
-      perAssetOverrides['USDC'] || {}
-    ),
-    WETH: Object.assign(
-      {
-        initial: 1e4,
-        decimals: 18,
-        initialPrice: 3000,
-      },
-      overrides,
-      perAssetOverrides['WETH'] || {}
-    ),
-    WBTC: Object.assign(
-      {
-        initial: 1e3,
-        decimals: 8,
-        initialPrice: 41000,
-      },
-      overrides,
-      perAssetOverrides['WBTC'] || {}
-    ),
-  };
-}
-
 export const oneDay = 24 * 60 * 60;
 export const oneMonth = 30 * oneDay;
 export const factorDecimals = 18;
-export const factorScale = factor(1);
 export const ONE = factorScale;
 export const ZERO = factor(0);
 export const ZERO_ADDRESS = ethers.constants.AddressZero;
@@ -351,45 +210,7 @@ export const DEFAULT_PRICEFEED_DECIMALS = 8;
 export const MAX_ASSETS = 24;
 // The largest value a uint128 field, like a supply cap, can hold
 export const MAX_UINT128 = 2n ** 128n - 1n;
-
-// ConfigHash.hashConfig(typeHash, abi.encode(configs)), computed off-chain: the configHash of an asset list
-export function hashConfig(configs: ImmutableAssetConfigStruct[], typeHash: string): string {
-  const encoded = ethers.utils.defaultAbiCoder.encode(['tuple(address asset, address priceFeed)[]'], [configs]);
-  return ethers.utils.keccak256(ethers.utils.hexConcat([typeHash, encoded]));
-}
 export const DEFAULT_MAX_SUPPORTED_UTILIZATION = exp(2, 18);
-
-export async function getBlock(n?: number, ethers_ = ethers): Promise<Block> {
-  const blockNumber = n == undefined ? await ethers_.provider.getBlockNumber() : n;
-  return ethers_.provider.getBlock(blockNumber);
-}
-
-export async function fastForward(seconds: number, ethers_ = ethers): Promise<Block> {
-  const block = await getBlock();
-  await ethers_.provider.send('evm_setNextBlockTimestamp', [block.timestamp + seconds]);
-  return block;
-}
-
-/** True while `hardhat coverage` runs (solidity-coverage sets this flag on the HRE). */
-export function isCoverageRun(): boolean {
-  return Boolean((hre as unknown as { __SOLIDITY_COVERAGE_RUNNING?: boolean }).__SOLIDITY_COVERAGE_RUNNING);
-}
-
-/**
- * Upper bound for a gas assertion. Exact under `yarn test`; disabled under coverage,
- * where instrumented bytecode makes gas numbers meaningless.
- */
-export function gasLimit(limit: number): number {
-  return isCoverageRun() ? Number.MAX_SAFE_INTEGER : limit;
-}
-
-/**
- * Coverage runs with a base fee of 0, which zeroes anything priced by `block.basefee`
- * (e.g. absorb's `approxSpend`). Forces a 1 wei base fee for the next block, under coverage only.
- */
-export async function nonZeroBaseFeeUnderCoverage(): Promise<void> {
-  if (isCoverageRun()) await ethers.provider.send('hardhat_setNextBlockBaseFeePerGas', ['0x1']);
-}
 
 // Admin of the asset list proxy when a test names none. A transparent proxy never lets its admin reach the
 // implementation, so this must not be an address that reads or configures the asset list
@@ -1009,18 +830,6 @@ export function event(tx, index) {
 }
 
 // Convert all BigNumbers in an array into BigInts
-function convertToBigInt(arr) {
-  const newArr = [];
-  for (const v of arr) {
-    if (Array.isArray(v)) {
-      newArr.push(convertToBigInt(v));
-    } else {
-      newArr.push(v._isBigNumber ? BigInt(v) : v);
-    }
-  }
-  return newArr;
-}
-
 export function getGasUsed(tx: TransactionResponseExt): bigint {
   return tx.receipt.gasUsed.mul(tx.receipt.effectiveGasPrice).toBigInt();
 }

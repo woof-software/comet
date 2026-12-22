@@ -31,11 +31,6 @@ export function disableBlockDelta(): void {
   manualTimestampPending = false;
 }
 
-/** The active delta, or null when the wrapper is inert. */
-export function getBlockDelta(): number | null {
-  return blockDelta;
-}
-
 /**
  * Enables the deterministic clock for the enclosing describe block and restores stock behaviour afterwards.
  * @param delta Seconds between consecutive blocks; must be >= 1.
