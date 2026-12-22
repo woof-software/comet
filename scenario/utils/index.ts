@@ -1505,6 +1505,173 @@ export async function tenderlyVnetMultisigExecute(
   console.log(`\n================================================================\n`);
 }
 
+// Safe batches whose Safes call their targets directly, with no timelock: each batch file is one Safe transaction
+interface SafeBatchStep {
+  name: string;
+  safe: string;
+  owner: string;
+  calls: number;
+  input: string; // calldata of Safe.execTransaction
+}
+
+/*
+Builds one Safe transaction per batch file, in order, the way the Safe Transaction Builder sends a batch: the Safe of the
+batch delegatecalls MultiSendCallOnly with every call of the file, and carries a pre-validated signature of its first
+owner, so it goes through once the Safe threshold is lowered to one.
+*/
+async function buildSafeBatchSteps(provider: any, files: string[]): Promise<SafeBatchStep[]> {
+  const steps: SafeBatchStep[] = [];
+  for (const file of files) {
+    const batch = JSON.parse(readFileSync(path.resolve(file), 'utf8'));
+    const safes = new Set<string>(batch.map(({ from }) => utils.getAddress(from)));
+    if (safes.size !== 1) {
+      throw new Error(`${file}: every transaction of a Safe batch must come from one Safe, got ${[...safes]}`);
+    }
+    const [safeAddress] = [...safes];
+    const safe = new Contract(safeAddress, SAFE_ABI, provider);
+    const multiSend = new Contract(MULTISEND_CALL_ONLY, MULTISEND_ABI, provider);
+    const [owner] = await safe.getOwners();
+
+    const transactions = utils.hexConcat(batch.map(({ to, value, calldata }) => utils.solidityPack(
+      ['uint8', 'address', 'uint256', 'uint256', 'bytes'],
+      [0, to, value ?? 0, utils.hexDataLength(calldata), calldata]
+    )));
+    // Pre-validated signature: the owner sending the transaction approves it
+    const signature = utils.hexConcat([utils.hexZeroPad(owner, 32), constants.HashZero, '0x01']);
+    const input = safe.interface.encodeFunctionData('execTransaction', [
+      MULTISEND_CALL_ONLY,
+      0,
+      multiSend.interface.encodeFunctionData('multiSend', [transactions]),
+      1, // delegatecall
+      0,
+      0,
+      0,
+      constants.AddressZero,
+      constants.AddressZero,
+      signature,
+    ]);
+    steps.push({ name: path.basename(file, '.json'), safe: safeAddress, owner, calls: batch.length, input });
+  }
+  return steps;
+}
+
+function logSafeBatchStep(i: number, { name, safe, owner, calls }: SafeBatchStep) {
+  console.log(`\n${i + 1}. ${name}: ${calls} calls from Safe ${safe}, sent by owner ${owner}`);
+}
+
+/*
+Simulates the Safe batch files, in order, as a chain of stateless Tenderly simulations, one shared link each.
+The threshold of every Safe involved is lowered to one through state overrides.
+*/
+export async function tenderlySafeBatchesExecute(
+  dm: DeploymentManager,
+  files: string[]
+): Promise<void> {
+  const ethers = dm.hre.ethers;
+  const latest = await ethers.provider.getBlock('latest');
+  const B0 = latest.number;
+  const T0 = latest.timestamp;
+  const chainId = ethers.provider.network.chainId;
+
+  const steps = await buildSafeBatchSteps(ethers.provider, files);
+  const statePatch = {};
+  for (const { safe, owner } of steps) {
+    statePatch[safe] = { storage: { [SAFE_THRESHOLD_SLOT]: utils.hexZeroPad('0x1', 32) } };
+    // Tenderly rejects a sender without funds even at a zero gas price
+    statePatch[owner] = { balance: utils.parseEther('1').toHexString() };
+  }
+
+  // Tenderly only simulates on top of an existing block, so later blocks come from the block header override
+  const sims = steps.map(({ owner, safe, input }, i) => ({
+    network_id: chainId.toString(),
+    from: owner,
+    to: safe,
+    block_number: B0,
+    block_header: { number: utils.hexValue(B0 + i + 1), timestamp: utils.hexValue(T0 + 12 * (i + 1)) },
+    input,
+    state_objects: statePatch,
+    save: true,
+    save_if_fails: true,
+    gas_price: 0,
+    gas_limit: TRANSACTION_GAS_LIMIT,
+  }));
+
+  console.log(`\n=================== TENDERLY SAFE BATCHES ===================\n`);
+
+  const results = await simulateBundle(dm, sims, B0);
+
+  const failed: string[] = [];
+  for (const [i, step] of steps.entries()) {
+    logSafeBatchStep(i, step);
+    const { simulation, transaction, error } = results[i] ?? {};
+    if (!simulation?.id) {
+      console.log(`Tenderly returned no simulation: ${JSON.stringify(error ?? results[i] ?? null).slice(0, 500)}`);
+      failed.push(step.name);
+      continue;
+    }
+    await shareSimulation(dm, simulation.id);
+    console.log(`Simulation ${simulation.id} done, status: ${simulation.status}`);
+    if (!simulation.status) {
+      console.log(`Error: ${transaction?.error_message}`);
+      failed.push(step.name);
+    }
+    console.log(`Link: https://www.tdly.co/shared/simulation/${simulation.id}`);
+  }
+
+  if (failed.length > 0) {
+    throw new Error(`Safe batches simulation failed at: ${failed.join(', ')}`);
+  }
+
+  console.log(`\n================================================================\n`);
+}
+
+/*
+Sends the Safe batch files, in order, as real transactions on a Tenderly Virtual TestNet, so the resulting state stays
+queryable afterwards. The threshold of every Safe involved is lowered to one through storage writes on the testnet.
+*/
+export async function tenderlyVnetSafeBatchesExecute(
+  dm: DeploymentManager,
+  files: string[]
+): Promise<void> {
+  console.log(`\n=================== TENDERLY VNET SAFE BATCHES ===================\n`);
+
+  const vnet = await getOrCreateVirtualTestnet(dm);
+  console.log(`Virtual TestNet ready for ${dm.network}`);
+  console.log(`  Public RPC: ${vnet.publicRpcUrl}`);
+  if (vnet.dashboardUrl) {
+    console.log(`  Dashboard:  ${vnet.dashboardUrl}`);
+  }
+
+  const vnetEnv = await vnetHreForBase(dm.network, vnet.adminRpcUrl);
+  const vnetDm = new DeploymentManager(dm.network, dm.deployment, vnetEnv, {
+    writeCacheToDisk: false,
+    verificationStrategy: 'lazy',
+  });
+  const vnetProvider = vnetDm.hre.ethers.provider;
+
+  const steps = await buildSafeBatchSteps(vnetProvider, files);
+  for (const { safe, owner } of steps) {
+    await vnetProvider.send('tenderly_setStorageAt', [safe, SAFE_THRESHOLD_SLOT, utils.hexZeroPad('0x1', 32)]);
+    await setEtherBalance(vnetDm, owner, 10n ** 20n);
+  }
+
+  for (const [i, step] of steps.entries()) {
+    const owner = await vnetDm.getSigner(step.owner);
+    const tx = await owner.sendTransaction({ to: step.safe, data: step.input, gasLimit: TRANSACTION_GAS_LIMIT });
+    const receipt = await tx.wait();
+    logSafeBatchStep(i, step);
+    console.log(`Transaction ${receipt.transactionHash}, block ${receipt.blockNumber}, gas used ${receipt.gasUsed.toString()}`);
+  }
+
+  console.log(`\n >>> SAFE BATCHES EXECUTED \n`);
+  console.log(`Public RPC: ${vnet.publicRpcUrl}`);
+  if (vnet.dashboardUrl) {
+    console.log(`Dashboard:  ${vnet.dashboardUrl}`);
+  }
+
+  console.log(`\n================================================================\n`);
+}
+
 async function simulateBundle(
   dm: DeploymentManager,
   simulations: any[],

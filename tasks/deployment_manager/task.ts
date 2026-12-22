@@ -434,3 +434,25 @@ task('deploy_and_migrate', 'Runs deploy and migration')
       }
 
     });
+
+task('simulate_safe_batches', 'Simulates Safe batch files that call their targets directly, one Safe transaction per file, in order')
+  .addVariadicPositionalParam('batches', 'the Safe batch files, in the order the Safes send them')
+  .addParam('deployment', 'The deployment whose network the batches run on')
+  .addFlag('tenderly', 'simulate the batches as Tenderly simulations with shareable links')
+  .addFlag('tenderlyVnet', 'send the batches as real transactions on a Tenderly Virtual TestNet')
+  .setAction(async ({ batches, deployment, tenderly, tenderlyVnet }, env) => {
+    if (!tenderly && !tenderlyVnet) {
+      throw new Error('Please specify --tenderly or --tenderly-vnet.');
+    }
+    const dm = new DeploymentManager(env.network.name, deployment, env, {
+      writeCacheToDisk: false,
+      verificationStrategy: 'lazy',
+    });
+    const { tenderlySafeBatchesExecute, tenderlyVnetSafeBatchesExecute } = await import('../../scenario/utils');
+    if (tenderly) {
+      await tenderlySafeBatchesExecute(dm, batches);
+    }
+    if (tenderlyVnet) {
+      await tenderlyVnetSafeBatchesExecute(dm, batches);
+    }
+  });

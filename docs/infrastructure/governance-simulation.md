@@ -64,7 +64,7 @@ Three questions are worth separating:
 | [`scenario/utils/hreUtils.ts`](../../scenario/utils/hreUtils.ts) | `setNextBaseFeeToZero`, `setNextBlockTimestamp`, `mineBlocks`, `setEtherBalance`. |
 | [`scenario/context/Gov.ts`](../../scenario/context/Gov.ts) | `ProposalState`, `BridgedProposalState`, `OpenProposal` types. |
 | [`src/deploy/index.ts`](../../src/deploy/index.ts) | `COMP_WHALES`, proposal building, `stashProposal` → `cache/currentProposal.json`. |
-| [`tasks/deployment_manager/task.ts`](../../tasks/deployment_manager/task.ts) | `--simulate`, `--impersonate`, `--tenderly`, `--tenderly-vnet`, `--multisig`, `--multisig-dynamic-eta`. |
+| [`tasks/deployment_manager/task.ts`](../../tasks/deployment_manager/task.ts) | `--simulate`, `--impersonate`, `--tenderly`, `--tenderly-vnet`, `--multisig`, `--multisig-dynamic-eta`; the `simulate_safe_batches` task. |
 
 ---
 
@@ -221,6 +221,17 @@ The Safe owner sends these Safe transactions, each one as soon as the timelocks 
 
 State patches: Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered to 1. `--tenderly` gives a link per Safe transaction; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
 
+### Safe batches without a timelock (`simulate_safe_batches`)
+
+For contracts that Safes own directly, such as the Institutional markets, `simulate_safe_batches` runs the Safe batch files themselves, with no migration and no timelock:
+
+```bash
+yarn hardhat simulate_safe_batches --network mainnet --deployment institutional_usdc \
+  --tenderly --tenderly-vnet safe-batches/mainnet/sp2_inst_migration_batch_*.json
+```
+
+Each file is one Safe transaction, in the given order, sent by the first owner of the Safe in its `from` field through MultiSendCallOnly. The threshold of every Safe involved is lowered to 1. `--tenderly` gives a link per batch; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
+
 ---
 
 ## 9. Step 7 - What the simulation relaxes
@@ -305,6 +316,8 @@ Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Ten
 | `tenderlyVnetExecute(govDm, marketDm, governor, timelock)` | Virtual TestNet run: real transactions, forced vote tally, per-L2 testnets. |
 | `tenderlyMultisigExecute(govDm, timelock, batches)` | `--tenderly --multisig`: the multisig Safe transactions as stateless simulations with shareable links. |
 | `tenderlyVnetMultisigExecute(govDm, timelock, batches)` | `--tenderly-vnet --multisig`: the same Safe transactions as real transactions on a Virtual TestNet. |
+| `tenderlySafeBatchesExecute(dm, files)` | `simulate_safe_batches --tenderly`: Safe batch files as stateless simulations with shareable links, one per file. |
+| `tenderlyVnetSafeBatchesExecute(dm, files)` | `simulate_safe_batches --tenderly-vnet`: the same Safe batch files as real transactions on a Virtual TestNet. |
 | `simulateBundle(dm, simulations, blockNumber)` *(internal)* | Posts simulations one at a time, chaining `state_diff` forward. |
 | `forceProposalVotesSucceeded(provider, governor, id)` *(internal)* | Writes a passing `forVotes` tally into governor storage. |
 | `shareSimulation(dm, id)` *(internal)* | Makes a saved Tenderly simulation publicly viewable. |
