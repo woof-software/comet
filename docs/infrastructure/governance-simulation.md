@@ -64,7 +64,7 @@ Three questions are worth separating:
 | [`scenario/utils/hreUtils.ts`](../../scenario/utils/hreUtils.ts) | `setNextBaseFeeToZero`, `setNextBlockTimestamp`, `mineBlocks`, `setEtherBalance`. |
 | [`scenario/context/Gov.ts`](../../scenario/context/Gov.ts) | `ProposalState`, `BridgedProposalState`, `OpenProposal` types. |
 | [`src/deploy/index.ts`](../../src/deploy/index.ts) | `COMP_WHALES`, proposal building, `stashProposal` → `cache/currentProposal.json`. |
-| [`tasks/deployment_manager/task.ts`](../../tasks/deployment_manager/task.ts) | `--simulate`, `--impersonate`, `--tenderly`, `--tenderly-vnet`, `--multisig`, `--multisig-batches`, `--multisig-dynamic-eta`. |
+| [`tasks/deployment_manager/task.ts`](../../tasks/deployment_manager/task.ts) | `--simulate`, `--impersonate`, `--tenderly`, `--tenderly-vnet`, `--multisig`, `--multisig-dynamic-eta`. |
 
 ---
 
@@ -195,14 +195,23 @@ With `--multisig`, either Tenderly mode pushes the proposal the way the multisig
 ```bash
 yarn hardhat migrate --network mainnet --deployment usdc --simulate --enact --no-enacted \
   --tenderly --tenderly-vnet --multisig \
-  --multisig-batches safe-batches/mainnet/my_schedule.json,safe-batches/mainnet/my_migration.json,safe-batches/mainnet/my_execution.json \
   --impersonate 0x66cD62c6F8A4BB0Cd8720488BCBd1A6221B765F9 1712345678_my_change
 ```
 
-`--multisig` needs one of:
+The migration lists the Safe batch files of the schedule, queue and execute steps in `multisigBatches`:
 
-- `--multisig-batches`: the Safe batch files of the schedule, queue and execute steps. The eta and the Treasury Timelock delay come from them, and the timeline runs back from the eta. The run fails if the schedule step is already too late for the eta, or if the batches differ from the proposal calldata.
-- `--multisig-dynamic-eta`: no batches, the eta follows from the start of the run.
+```ts
+export default migration('1712345678_my_change', {
+  multisigBatches: [
+    'safe-batches/mainnet/my_schedule.json',
+    'safe-batches/mainnet/my_migration.json',
+    'safe-batches/mainnet/my_execution.json',
+  ],
+  ...
+});
+```
+
+The eta and the Treasury Timelock delay come from these batches, and the timeline runs back from the eta. The run fails if the schedule step is already too late for the eta, or if the batches differ from the proposal calldata. With `--multisig-dynamic-eta` the batches are not used and the eta follows from the start of the run.
 
 The Safe owner sends these Safe transactions, each one as soon as the timelocks allow (Execute right after the eta):
 
@@ -258,7 +267,7 @@ yarn hardhat scenario --bases mainnet
 
 `--no-enacted` keeps the task from rewriting the migration file: any enact, simulated or not, adds `enacted() { return true; }` to it otherwise (see [Deployment Manager §10.3](deployment-manager.md#103-run)). Base names come from `hardhat.config.ts` - the mainnet USDC base is `mainnet`, and the scenario task throws on an unknown base.
 
-In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly`, `tenderlyVnet`, `multisig`, `multisigBatches` and `multisigDynamicEta`, so the same runs are reproducible from the GitHub UI with the exact committed code.
+In CI, `prepare-migration.yaml` exposes a `simulate` input; `enact-migration.yaml` exposes `simulate`, `tenderly`, `tenderlyVnet`, `multisig` and `multisigDynamicEta`, so the same runs are reproducible from the GitHub UI with the exact committed code.
 
 Required environment: `TENDERLY_USERNAME` and `TENDERLY_ACCESS_KEY` for both Tenderly modes; optionally `TENDERLY_VNET_RPC_URL[_<NETWORK>]` to reuse a Virtual TestNet.
 

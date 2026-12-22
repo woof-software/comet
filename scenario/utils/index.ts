@@ -1189,7 +1189,7 @@ export function loadMultisigBatches(files: string[]): MultisigBatches {
   if (files.length !== 3) {
     throw new Error(`Expected the Safe batch files of the schedule, queue and execute steps, got ${files.length}`);
   }
-  return files.map((file) => JSON.parse(readFileSync(path.resolve(file), 'utf8')));
+  return files.map((file) => JSON.parse(readFileSync(path.resolve(__dirname, '../..', file), 'utf8')));
 }
 
 const toIsoDate = (timestamp: number) => new Date(timestamp * 1000).toISOString();

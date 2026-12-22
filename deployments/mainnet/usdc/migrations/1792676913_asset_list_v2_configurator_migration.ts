@@ -77,6 +77,12 @@ const MARKETS = [
 ];
 
 export default migration('1792676913_asset_list_v2_configurator_migration', {
+  multisigBatches: [
+    'safe-batches/mainnet/sp2_mainnet_configurator_schedule.json',
+    'safe-batches/mainnet/sp2_mainnet_configurator_migration.json',
+    'safe-batches/mainnet/sp2_mainnet_execution_configurator.json',
+  ],
+
   async prepare() {
     return {};
   },
