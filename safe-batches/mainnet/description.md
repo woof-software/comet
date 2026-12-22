@@ -57,3 +57,36 @@ Contains transactions necessary to migrate Configurator on Mainnet and prepare M
 
 Executes the calls queued by `sp2_mainnet_configurator_migration.json`.
 1 tx `executeBatch(…, 0, 0)` of 28 calls `executeTransaction(target, 0, signature, data, eta)`, with the same arguments as their queued calls.
+
+## sp2_inst_migration_batch_1.json – sp2_inst_migration_batch_5.json
+
+Contains transactions necessary to migrate Institutional markets to Service Patch 2. Split into 5 batches, since two Safes signes them:
+- `0x76A07f14B53a205000d010aF6cf96d4a41638629`, owner of the old and new CometProxyAdmin (batches 1, 3, 5);
+- `0x4f05f11CA5dE8946958d58AD765f16755f23b113`, governor of the Configurator (batches 2, 4).
+
+| Contract | Address |
+|---|---|
+| Configurator (proxy) | `0xd61c0169e931381fb3cC4B40316805333808c1Fa` |
+| Old CometProxyAdmin | `0x362739F84fFe4E5f06395301617A90F62eE1f4CF` |
+| New CometProxyAdmin | `0xf538926BCe496AdA4cDf62D7f4268d9BDE09caB7` |
+| ConfiguratorIntermediate | `0x8cb3124A75378287feA26F3b029F5d5E1ef36F25` |
+| Configurator implementation | `0x999816C51FEDcEde01aF85aa10d305Cb550D1A2B` |
+| AssetListFactory 2.0.0 | `0xe161858ac3B2537d16080EFaee32F58faFE20Cf3` |
+| CometFactory 1.2.2 | `0xd0073617a0067d6B3a4a77e8639d0db229A27139` |
+
+| Market | Comet | AssetList (proxy) | CometExt |
+|---|---|---|---|
+| ciUSDCv3 | `0x207158a267CBD2598BB3d611D8CBdEE2709F2F8C` | `0xf1f8654E6C5094F3017C43Cf95FC6e4018eC997F` | `0x0F7F7E9a623740d13a9347A7312Dcd338c9c63e0` |
+| ciUSDGv3 | `0xe58fC3D0ECcB7dE485CD1F477427b680c96436d0` | `0x44b3a5bEA6686ef29cC9C5cE3ad1A053E1a01832` | `0xf64Ac14b232257509E85E0d780aC7D39680567f6` |
+
+| Batch | Tx | Call | Effect |
+|---|---|---|---|
+| 1 | 1 | Old CometProxyAdmin `upgrade(Configurator, ConfiguratorIntermediate)` | Switches the Configurator to the intermediate implementation |
+| 2 | 1 | Configurator `migrateAssetConfig([ciUSDCv3, ciUSDGv3])` | Moves the asset configs of both markets into the new asset config storage |
+| 3 | 1 | Old CometProxyAdmin `upgrade(Configurator, Configurator implementation)` | Switches the Configurator to the final implementation |
+| 3 | 2 | Old CometProxyAdmin `changeProxyAdmin(Configurator, New CometProxyAdmin)` | Moves the Configurator to the new proxy admin |
+| 3 | 3–4 | Old CometProxyAdmin `changeProxyAdmin(Comet, New CometProxyAdmin)` | Moves ciUSDCv3 and ciUSDGv3 to the new proxy admin |
+| 4 | 1–2 | Configurator `setAssetListFactory(Comet, AssetListFactory)` | Sets the asset list factory of ciUSDCv3 and ciUSDGv3 |
+| 4 | 3–4 | Configurator `setConfiguration(Comet, configuration)` | Sets the configuration of ciUSDCv3 and ciUSDGv3: the current values, with `extensionDelegate` = its CometExt, `maxSupportedUtilization` = 2e18 (200%) and `assetList` = its AssetList proxy |
+| 4 | 5–6 | Configurator `setFactory(Comet, CometFactory)` | Sets the Comet factory of ciUSDCv3 and ciUSDGv3 |
+| 5 | 1–2 | New CometProxyAdmin `deployAndUpgradeTo(Configurator, Comet)` | Deploys a new Comet implementation for ciUSDCv3 and ciUSDGv3 and upgrades each proxy to it |
