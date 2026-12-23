@@ -1505,24 +1505,75 @@ export async function tenderlyVnetMultisigExecute(
   console.log(`\n================================================================\n`);
 }
 
-// Safe batches whose Safes call their targets directly, with no timelock: each batch file is one Safe transaction
+// Safe batches run file by file: each batch file is one Safe transaction
 interface SafeBatchStep {
   name: string;
   safe: string;
   owner: string;
   calls: number;
   input: string; // calldata of Safe.execTransaction
+  timestamp: number;
+}
+
+const COMPOUND_TIMELOCK_ABI = [
+  'function queueTransaction(address target, uint256 value, string signature, bytes data, uint256 eta) returns (bytes32)',
+  'function executeTransaction(address target, uint256 value, string signature, bytes data, uint256 eta) payable returns (bytes)',
+];
+
+/*
+The time of each Safe batch: the earliest moment after the batch before it that the timelocks allow. A batch of direct
+calls runs right after the one before it. A Treasury Timelock executeBatch runs once the delay of its scheduleBatch in
+an earlier batch passes, and, when its payloads are Timelock executeTransaction calls, once their eta passes. A stale
+eta is not caught here: the Timelock rejects its queueTransaction calls and the simulation fails at that batch.
+*/
+function safeBatchTimestamps(batches: { to: string, calldata: string }[][], startTimestamp: number): number[] {
+  const treasuryTimelock = new Interface(TREASURY_TIMELOCK_ABI);
+  const timelock = new Interface(COMPOUND_TIMELOCK_ABI);
+  // Treasury Timelock operations as it identifies them, hashOperationBatch: targets, values, payloads, predecessor, salt
+  const operationId = (args: utils.Result) => utils.keccak256(
+    utils.defaultAbiCoder.encode(['address[]', 'uint256[]', 'bytes[]', 'bytes32', 'bytes32'], args.slice(0, 5))
+  );
+  const readyAt = new Map<string, number>();
+  const timestamps: number[] = [];
+  let timestamp = startTimestamp;
+  for (const [i, batch] of batches.entries()) {
+    const calls = batch
+      .filter(({ to }) => utils.getAddress(to) === TREASURY_TIMELOCK)
+      .map(({ calldata }) => treasuryTimelock.parseTransaction({ data: calldata }));
+    if (i > 0) {
+      timestamp += 12;
+    }
+    for (const { args } of calls.filter(({ name }) => name === 'executeBatch')) {
+      const ready = readyAt.get(operationId(args));
+      if (ready !== undefined) {
+        timestamp = Math.max(timestamp, ready + TIMELINE_SLACK);
+      }
+      for (const payload of args.payloads) {
+        const timelockCall = timelock.parseTransaction({ data: payload });
+        if (timelockCall.name === 'executeTransaction') {
+          timestamp = Math.max(timestamp, timelockCall.args.eta.toNumber() + TIMELINE_SLACK);
+        }
+      }
+    }
+    for (const { args } of calls.filter(({ name }) => name === 'scheduleBatch')) {
+      readyAt.set(operationId(args), timestamp + args.delay.toNumber());
+    }
+    timestamps.push(timestamp);
+  }
+  return timestamps;
 }
 
 /*
 Builds one Safe transaction per batch file, in order, the way the Safe Transaction Builder sends a batch: the Safe of the
 batch delegatecalls MultiSendCallOnly with every call of the file, and carries a pre-validated signature of its first
-owner, so it goes through once the Safe threshold is lowered to one.
+owner, so it goes through once the Safe threshold is lowered to one. The first batch runs at startTimestamp.
 */
-async function buildSafeBatchSteps(provider: any, files: string[]): Promise<SafeBatchStep[]> {
+async function buildSafeBatchSteps(provider: any, files: string[], startTimestamp: number): Promise<SafeBatchStep[]> {
+  const batches = files.map((file) => JSON.parse(readFileSync(path.resolve(file), 'utf8')));
+  const timestamps = safeBatchTimestamps(batches, startTimestamp);
   const steps: SafeBatchStep[] = [];
-  for (const file of files) {
-    const batch = JSON.parse(readFileSync(path.resolve(file), 'utf8'));
+  for (const [i, file] of files.entries()) {
+    const batch = batches[i];
     const safes = new Set<string>(batch.map(({ from }) => utils.getAddress(from)));
     if (safes.size !== 1) {
       throw new Error(`${file}: every transaction of a Safe batch must come from one Safe, got ${[...safes]}`);
@@ -1550,13 +1601,15 @@ async function buildSafeBatchSteps(provider: any, files: string[]): Promise<Safe
       constants.AddressZero,
       signature,
     ]);
-    steps.push({ name: path.basename(file, '.json'), safe: safeAddress, owner, calls: batch.length, input });
+    steps.push({
+      name: path.basename(file, '.json'), safe: safeAddress, owner, calls: batch.length, input, timestamp: timestamps[i],
+    });
   }
   return steps;
 }
 
-function logSafeBatchStep(i: number, { name, safe, owner, calls }: SafeBatchStep) {
-  console.log(`\n${i + 1}. ${name}: ${calls} calls from Safe ${safe}, sent by owner ${owner}`);
+function logSafeBatchStep(i: number, { name, safe, owner, calls, timestamp }: SafeBatchStep) {
+  console.log(`\n${i + 1}. ${name} at ${toIsoDate(timestamp)}: ${calls} calls from Safe ${safe}, sent by owner ${owner}`);
 }
 
 /*
@@ -1573,7 +1626,9 @@ export async function tenderlySafeBatchesExecute(
   const T0 = latest.timestamp;
   const chainId = ethers.provider.network.chainId;
 
-  const steps = await buildSafeBatchSteps(ethers.provider, files);
+  const blockAt = (timestamp: number) => B0 + Math.ceil((timestamp - T0) / 12);
+
+  const steps = await buildSafeBatchSteps(ethers.provider, files, T0 + 12);
   const statePatch = {};
   for (const { safe, owner } of steps) {
     statePatch[safe] = { storage: { [SAFE_THRESHOLD_SLOT]: utils.hexZeroPad('0x1', 32) } };
@@ -1582,12 +1637,12 @@ export async function tenderlySafeBatchesExecute(
   }
 
   // Tenderly only simulates on top of an existing block, so later blocks come from the block header override
-  const sims = steps.map(({ owner, safe, input }, i) => ({
+  const sims = steps.map(({ owner, safe, input, timestamp }) => ({
     network_id: chainId.toString(),
     from: owner,
     to: safe,
     block_number: B0,
-    block_header: { number: utils.hexValue(B0 + i + 1), timestamp: utils.hexValue(T0 + 12 * (i + 1)) },
+    block_header: { number: utils.hexValue(blockAt(timestamp)), timestamp: utils.hexValue(timestamp) },
     input,
     state_objects: statePatch,
     save: true,
@@ -1649,13 +1704,22 @@ export async function tenderlyVnetSafeBatchesExecute(
   });
   const vnetProvider = vnetDm.hre.ethers.provider;
 
-  const steps = await buildSafeBatchSteps(vnetProvider, files);
-  for (const { safe, owner } of steps) {
+  const latest = await vnetProvider.getBlock('latest');
+  const steps = await buildSafeBatchSteps(vnetProvider, files, latest.timestamp + 12);
+  // Each write on the testnet takes one of its limited blocks, so every Safe and owner is set up once
+  for (const safe of new Set(steps.map(({ safe }) => safe))) {
     await vnetProvider.send('tenderly_setStorageAt', [safe, SAFE_THRESHOLD_SLOT, utils.hexZeroPad('0x1', 32)]);
+  }
+  for (const owner of new Set(steps.map(({ owner }) => owner))) {
     await setEtherBalance(vnetDm, owner, 10n ** 20n);
   }
 
   for (const [i, step] of steps.entries()) {
+    // The clock moves only for a batch the timelocks hold back, the slack covers the rest
+    const block = await vnetProvider.getBlock('latest');
+    if (block.timestamp < step.timestamp - TIMELINE_SLACK) {
+      await vnetProvider.send('evm_setNextBlockTimestamp', [step.timestamp]);
+    }
     const owner = await vnetDm.getSigner(step.owner);
     const tx = await owner.sendTransaction({ to: step.safe, data: step.input, gasLimit: TRANSACTION_GAS_LIMIT });
     const receipt = await tx.wait();

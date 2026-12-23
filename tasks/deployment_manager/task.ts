@@ -435,7 +435,7 @@ task('deploy_and_migrate', 'Runs deploy and migration')
 
     });
 
-task('simulate_safe_batches', 'Simulates Safe batch files that call their targets directly, one Safe transaction per file, in order')
+task('simulate_safe_batches', 'Simulates Safe batch files, one Safe transaction per file, in order, each once the timelocks allow it')
   .addVariadicPositionalParam('batches', 'the Safe batch files, in the order the Safes send them')
   .addParam('deployment', 'The deployment whose network the batches run on')
   .addFlag('tenderly', 'simulate the batches as Tenderly simulations with shareable links')

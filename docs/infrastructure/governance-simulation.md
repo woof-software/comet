@@ -221,16 +221,26 @@ The Safe owner sends these Safe transactions, each one as soon as the timelocks 
 
 State patches: Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered to 1. `--tenderly` gives a link per Safe transaction; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
 
-### Safe batches without a timelock (`simulate_safe_batches`)
+### Safe batches (`simulate_safe_batches`)
 
-For contracts that Safes own directly, such as the Institutional markets, `simulate_safe_batches` runs the Safe batch files themselves, with no migration and no timelock:
+`simulate_safe_batches` runs the Safe batch files themselves, with no migration. For contracts that Safes own directly, such as the Institutional markets:
 
 ```bash
 yarn hardhat simulate_safe_batches --network mainnet --deployment institutional_usdc \
   --tenderly --tenderly-vnet safe-batches/mainnet/sp2_inst_migration_batch_*.json
 ```
 
-Each file is one Safe transaction, in the given order, sent by the first owner of the Safe in its `from` field through MultiSendCallOnly. The threshold of every Safe involved is lowered to 1. `--tenderly` gives a link per batch; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
+For batches that go through Treasury Timelock and the Timelock, such as the Comet mainnet migration, in the order the Safe sends them:
+
+```bash
+yarn hardhat simulate_safe_batches --network mainnet --deployment usdc --tenderly --tenderly-vnet \
+  safe-batches/mainnet/sp2_mainnet_configurator_schedule.json safe-batches/mainnet/sp2_mainnet_comets_schedule.json \
+  safe-batches/mainnet/sp2_mainnet_configurator_migration.json safe-batches/mainnet/sp2_mainnet_comets_migration.json \
+  safe-batches/mainnet/sp2_mainnet_execution_configurator.json safe-batches/mainnet/sp2_mainnet_execution_usdc_usdt.json \
+  safe-batches/mainnet/sp2_mainnet_execution_usds_wbtc.json safe-batches/mainnet/sp2_mainnet_execution_weth_wsteth.json
+```
+
+Each file is one Safe transaction, in the given order, sent by the first owner of the Safe in its `from` field through MultiSendCallOnly. The threshold of every Safe involved is lowered to 1. Each batch runs right after the one before it, unless the timelocks hold it back: a Treasury Timelock `executeBatch` waits for the delay of its `scheduleBatch`, and one that executes Timelock calls waits for their eta. The eta comes from the batches, so a stale one fails the batch that queues it. `--tenderly` gives a link per batch; `--tenderly-vnet` sends them as real transactions on a Virtual TestNet.
 
 ---
 
