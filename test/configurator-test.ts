@@ -1808,6 +1808,57 @@ describe('configurator', function () {
       });
     });
 
+    describe('setTargetHealthFactor', function() {
+      const NEW_TARGET_HEALTH_FACTOR = exp(1.2, 18);
+      let snapshot: SnapshotRestorer;
+
+      before(async () => {
+        snapshot = await takeSnapshot();
+      });
+
+      after(async () => await snapshot.restore());
+
+      describe('revert cases', function() {
+        it('reverts by non-governor and non-market admin', async () => {
+          await expect(configuratorProxy.connect(alice).setTargetHealthFactor(cometProxy.address, NEW_TARGET_HEALTH_FACTOR))
+            .to.be.revertedWithCustomError(configurator, 'Unauthorized');
+        });
+
+        it('reverts if comet proxy is zero address', async () => {
+          await expect(configuratorProxy.connect(governor).setTargetHealthFactor(ZERO_ADDRESS, NEW_TARGET_HEALTH_FACTOR))
+            .to.be.revertedWithCustomError(configurator, 'ZeroCometProxyAddress');
+        });
+      });
+
+      describe('happy path by governor', function() {
+        let oldTargetHealthFactor: BigNumber;
+        let setTx: ContractTransaction;
+
+        before(async () => {
+          oldTargetHealthFactor = (await configuratorProxy.getConfiguration(cometProxy.address)).targetHealthFactor;
+          setTx = await configuratorProxy.connect(governor).setTargetHealthFactor(cometProxy.address, NEW_TARGET_HEALTH_FACTOR);
+        });
+
+        it('emits SetTargetHealthFactor event', async () => {
+          await expect(setTx)
+            .to.emit(configuratorProxy, 'SetTargetHealthFactor')
+            .withArgs(cometProxy.address, oldTargetHealthFactor, NEW_TARGET_HEALTH_FACTOR);
+        });
+
+        it('new targetHealthFactor is stored in configuration', async () => {
+          expect((await configuratorProxy.getConfiguration(cometProxy.address)).targetHealthFactor).to.equal(NEW_TARGET_HEALTH_FACTOR);
+        });
+
+        it('deploy and upgrade comet with new configuration', async () => {
+          await cometProxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxy.address);
+        });
+
+        it('targetHealthFactor is updated in comet', async () => {
+          expect(await comet.targetHealthFactor()).to.equal(NEW_TARGET_HEALTH_FACTOR);
+        });
+      });
+    });
+
     describe('asset update setters', function() {
       let firstAsset: { asset: string, priceFeed: string };
 

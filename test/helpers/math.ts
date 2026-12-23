@@ -1,15 +1,9 @@
 import { BigNumber } from 'ethers';
 
-const factorScale = BigInt(1e18);
-const BASE_INDEX_SCALE = BigInt(1e15);
+import { toBigInt } from './cast';
 
-function toBigInt(f: bigint | BigNumber): bigint {
-  if (typeof f === 'bigint') {
-    return f;
-  } else {
-    return BigNumber.from(f).toBigInt();
-  }
-}
+export const factorScale = BigInt(1e18);
+const BASE_INDEX_SCALE = BigInt(1e15);
 
 /**
  * @notice Multiplies a value by a price and normalizes by a scaling factor.
@@ -44,10 +38,12 @@ export function presentValue(
   baseSupplyIndex: bigint | BigNumber,
   baseBorrowIndex: bigint | BigNumber
 ): bigint {
-  if (toBigInt(principalValue) >= 0n) {
-    return presentValueSupply(baseSupplyIndex, principalValue);
+  // Converted before it is negated: `-` on a BigNumber goes through a plain number and breaks on large values
+  const principal = toBigInt(principalValue);
+  if (principal >= 0n) {
+    return presentValueSupply(baseSupplyIndex, principal);
   } else {
-    return -presentValueBorrow(baseBorrowIndex, -principalValue);
+    return -presentValueBorrow(baseBorrowIndex, -principal);
   }
 }
 
@@ -64,9 +60,53 @@ export function principalValue(
   baseSupplyIndex: bigint | BigNumber,
   baseBorrowIndex: bigint | BigNumber
 ): bigint {
-  if (toBigInt(presentValue) >= 0n) {
-    return principalValueSupply(baseSupplyIndex, presentValue);
+  const pv = toBigInt(presentValue);
+  if (pv >= 0n) {
+    return principalValueSupply(baseSupplyIndex, pv);
   } else {
-    return -principalValueBorrow(baseBorrowIndex, -presentValue);
+    return -principalValueBorrow(baseBorrowIndex, -pv);
   }
+}
+
+export type Numeric = number | bigint;
+
+export function exp(i: number, d: Numeric = 0, r: Numeric = 6): bigint {
+  const sign = i < 0 ? -1n : 1n;
+  const parts = Math.abs(i).toString().split('.');
+  const intPart = parts[0];
+  const fracPart = (parts[1] || '').padEnd(Number(r), '0').slice(0, Number(r));
+  const scaled = BigInt(intPart + fracPart);
+  return sign * (scaled * 10n ** BigInt(d)) / 10n ** BigInt(r);
+}
+
+// Division rounded up, for non-negative values only, like the uint256 math of the contracts.
+export function ceilDiv(a: bigint | BigNumber, b: bigint | BigNumber): bigint {
+  const numerator = toBigInt(a);
+  const denominator = toBigInt(b);
+  if (numerator < 0n || denominator <= 0n) throw new Error(`ceilDiv: expected a >= 0 and b > 0, got ${numerator} / ${denominator}`);
+
+  return numerator === 0n ? 0n : (numerator - 1n) / denominator + 1n;
+}
+
+export function factor(f: number): bigint {
+  return exp(f, 18);
+}
+
+export function defactor(f: bigint | BigNumber): number {
+  return Number(toBigInt(f)) / 1e18;
+}
+
+// Division rounded towards zero, the floor counterpart of ceilDiv. Pass the whole product on each
+// side: the contracts value a weighted balance in a single division, and splitting it truncates the
+// balance at every step, losing a unit of value each time.
+export function mulDiv(numerator: bigint | BigNumber, denominator: bigint | BigNumber): bigint {
+  return toBigInt(numerator) / toBigInt(denominator);
+}
+
+export function annualize(n: bigint | BigNumber, secondsPerYear = 31536000n): number {
+  return defactor(toBigInt(n) * secondsPerYear);
+}
+
+export function toYears(seconds: number, secondsPerYear = 31536000): number {
+  return seconds / secondsPerYear;
 }

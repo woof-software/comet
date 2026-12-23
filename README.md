@@ -23,6 +23,7 @@ Further reading:
 - [MIGRATIONS.md](./MIGRATIONS.md) - writing, running and simulating migrations
 - [docs/contract-import.md](./docs/contract-import.md) - how contract ABIs and bytecode are fetched from block explorers
 - [docs/contracts-archive.md](./docs/contracts-archive.md) - the persisted contract build-file archive
+- [docs/fork-tests.md](./docs/fork-tests.md) - how to write upgrade fork tests, and the archive of shipped ones
 
 ## Env variables
 
@@ -142,6 +143,18 @@ An example deployment command looks like:
 
 **[CometRewards.sol](https://github.com/compound-finance/comet/blob/main/contracts/CometRewards.sol)** - Contract that allows Comet users to claim rewards based on their protocol participation.
 
+## Liquidation
+
+Liquidation of under-collateralized accounts is handled by the market itself. The permissionless `absorb()` seizes just enough collateral to bring each account back to the market's **target health factor**, closes the debt outright when the remainder would fall below `baseBorrowMin` or partial liquidation is disabled, and writes off any debt the collateral cannot cover. Seized collateral stays in the protocol and is sold back at a discount through `buyCollateral`.
+
+📖 **Full documentation: [liquidation.md](docs/liquidation.md)** — an end-to-end guide covering the health factor and collateral valuation, why accounts become liquidatable, the seizure calculation (partial, full-close, min-debt, and bad-debt cases), settlement, liquidator incentives, emitted events, and the integration interfaces.
+
+**[CometWithExtendedAssetList.sol](contracts/CometWithExtendedAssetList.sol)** - Implements `absorb` and `isLiquidatable`. The target health factor is an immutable taken from the market's configuration; the constructor rejects values below `1e18`.
+
+**[CometExt.sol](contracts/CometExt.sol)** - Implements `enablePartialLiquidation` alongside the extended pause switches. Partial liquidation starts disabled, and while it is disabled `absorb` closes each account's debt in full.
+
+**[Configurator.sol](contracts/Configurator.sol)** - `setTargetHealthFactor` sets the target in a market's configuration. It takes effect with the next implementation deployed through `CometProxyAdmin.deployAndUpgradeTo`.
+
 ## Vendor contracts
 
 Third-party contracts (e.g. OZ proxies) live under `contracts/vendor`.
@@ -205,6 +218,21 @@ forge test
 
 See the [GitHub workflow](.github/workflows/run-forge-tests.yaml) for an example.
 
+Upgrade fork tests live in `forge/test/upgrades/`. See [How to write fork tests](./docs/fork-tests.md).
+
+### Run fuzz tests
+
+Property tests for liquidation in Comet, under `forge/test/fuzzing`. They deploy the whole protocol
+from scratch — no fork and no deployment scripts — so nothing beyond `forge` is needed.
+
+```
+forge test --match-path 'forge/test/fuzzing/**'
+```
+
+Plain `forge test` runs them too, together with the fork tests, which need RPC endpoints in the environment.
+
+A counterexample is written to `cache/fuzz/failures` and replayed first on the next run, so a fix can
+be checked against the exact input that broke it. Delete that directory to stop replaying it.
 
 ### Deploy contracts
 

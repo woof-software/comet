@@ -35,6 +35,7 @@ contract CometConfiguration {
         uint104 targetReserves;
         uint64 maxSupportedUtilization;
         address assetList;
+        uint64 targetHealthFactor;
     }
 
     struct AssetConfig {

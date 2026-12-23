@@ -1,5 +1,5 @@
 import { CometExt, CometHarnessInterfaceExtendedAssetList, CometProxyAdmin, Configurator, FaucetToken, NonStandardFaucetFeeToken, PriceFeedWithRevert, PriceFeedWithRevert__factory, SimplePriceFeed } from 'build/types';
-import { expect, exp, ethers, MAX_ASSETS, presentValue, mulPrice, mulFactor, factorScale, BigNumber, takeSnapshot, SnapshotRestorer, makeConfigurator, updateAssetBorrowCollateralFactor, getLiquidityWithLiquidateCF, updateAssetLiquidateCollateralFactor, allocateAndSupply } from './helpers';
+import { expect, exp, ethers, MAX_ASSETS, presentValue, mulPrice, mulFactor, factorScale, BigNumber, takeSnapshot, SnapshotRestorer, makeConfigurator, getLiquidityWithLiquidateCF, allocateAndSupply } from './helpers';
 import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers';
 
 describe('isLiquidatable', function () {
@@ -1188,7 +1188,7 @@ describe('isLiquidatable', function () {
       // With positive liquidateCF and ample collateral, not liquidatable
       expect(await comet.isLiquidatable(alice.address)).to.be.false;
 
-      await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+      await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
     });
 
     it('liquidity calculation includes collateral with positive liquidateCF', async () => {
@@ -1197,10 +1197,10 @@ describe('isLiquidatable', function () {
     });
 
     it('liquidateCF can be updated to 0', async () => {
-      await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+      await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
     });
 
-    it('liquidateCF becomes 0 after upgrade', async () => {
+    it('liquidateCF becomes 0', async () => {
       expect((await comet.getAssetInfoByAddress(collateralToken.address)).liquidateCollateralFactor).to.equal(0);
     });
 
@@ -1214,10 +1214,10 @@ describe('isLiquidatable', function () {
     });
 
     it('liquidateCF can be restored back', async function () {
-      await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, liquidateCF, governor);
+      await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, collateralToken.address, liquidateCF);
     });
 
-    it('liquidateCF is restored back after upgrade', async function () {
+    it('liquidateCF is restored back', async function () {
       expect((await comet.getAssetInfoByAddress(collateralToken.address)).liquidateCollateralFactor).to.equal(liquidateCF);
     });
 
@@ -1261,8 +1261,8 @@ describe('isLiquidatable', function () {
       // Zero liquidateCF for three assets: ASSET1, ASSET3, ASSET4
       const zeroLcfSymbols = ['ASSET1', 'ASSET3', 'ASSET4'];
       for (const sym of zeroLcfSymbols) {
-        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, tokens[sym].address, 0n, governor);
-        await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, comet.address, tokens[sym].address, 0n, governor);
+        await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[sym].address, 0n);
+        await configurator.connect(governor).updateAssetLiquidateCollateralFactor(comet.address, tokens[sym].address, 0n);
       }
 
       // Verify liquidateCF=0 excludes those assets from liquidity
@@ -1302,10 +1302,10 @@ describe('isLiquidatable', function () {
         // Initially not liquidatable with positive liquidateCF
         expect(await comet.isLiquidatable(alice.address)).to.be.false;
 
-        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, targetToken.address, 0n, governor);
+        await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, targetToken.address, 0n);
 
         // Zero liquidateCF for the target asset (the only supplied asset)
-        await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, comet.address, targetToken.address, 0n, governor);
+        await configurator.connect(governor).updateAssetLiquidateCollateralFactor(comet.address, targetToken.address, 0n);
 
         expect((await comet.getAssetInfoByAddress(targetToken.address)).liquidateCollateralFactor).to.equal(0);
 
@@ -1411,11 +1411,11 @@ describe('isLiquidatable', function () {
 
         it('governance sets liquidateCollateralFactor to 0 for the affected asset', async () => {
           // set borrowCF to 0 first, as we have check in AssetList BCF < LCF
-          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
-          await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+          await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
+          await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
         });
 
-        it('liquidateCollateralFactor is 0 after upgrade', async () => {
+        it('liquidateCollateralFactor is 0', async () => {
           expect((await comet.getAssetInfoByAddress(collateralToken.address)).liquidateCollateralFactor).to.equal(0);
         });
 
@@ -1532,11 +1532,11 @@ describe('isLiquidatable', function () {
 
         it('governance sets liquidateCollateralFactor to 0 for the affected asset', async () => {
           // zero borrowCF first — AssetList validates borrowCF < liquidateCF
-          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
-          await updateAssetLiquidateCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+          await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
+          await configurator.connect(governor).updateAssetLiquidateCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
         });
 
-        it('liquidateCollateralFactor is 0 after upgrade', async () => {
+        it('liquidateCollateralFactor is 0', async () => {
           expect((await comet.getAssetInfoByAddress(collateralToken.address)).liquidateCollateralFactor).to.equal(0);
         });
 

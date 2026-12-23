@@ -1657,6 +1657,70 @@ describe('extended pause functionality', function () {
    * Pausing one flag must not touch any other flag: other extended flags, legacy flags, other asset
    * indexes and other per-asset actions.
    */
+  describe('partial liquidation enable function', function () {
+    describe('enablePartialLiquidation', function () {
+      describe('happy cases', function () {
+        let enablePartialLiquidationTx: ContractTransaction;
+
+        it('partial liquidation is disabled by default', async function () {
+          expect(await comet.isPartialLiquidationEnabled()).to.be.false;
+        });
+
+        it('allows governor to call enablePartialLiquidation', async function () {
+          enablePartialLiquidationTx = await cometExt.connect(governor).enablePartialLiquidation(true);
+          await expect(enablePartialLiquidationTx).to.not.be.reverted;
+        });
+
+        it('emits PartialLiquidationEnableAction event when enabling by governor', async function () {
+          await expect(enablePartialLiquidationTx)
+            .to.emit(cometExt, 'PartialLiquidationEnableAction')
+            .withArgs(true);
+        });
+
+        it('changes state when called by governor', async function () {
+          expect(await comet.isPartialLiquidationEnabled()).to.be.true;
+        });
+
+        it('does not change the other extended pause flags', async function () {
+          expect(await Promise.all([
+            comet.isLendersWithdrawPaused(),
+            comet.isBorrowersWithdrawPaused(),
+            comet.isCollateralWithdrawPaused(),
+            comet.isCollateralSupplyPaused(),
+            comet.isBaseSupplyPaused(),
+            comet.isLendersTransferPaused(),
+            comet.isBorrowersTransferPaused(),
+            comet.isCollateralTransferPaused(),
+          ])).to.not.include(true);
+        });
+
+        it('allows pause guardian to disable', async function () {
+          await expect(cometExt.connect(pauseGuardian).enablePartialLiquidation(false))
+            .to.emit(cometExt, 'PartialLiquidationEnableAction')
+            .withArgs(false);
+        });
+
+        it('sets to false when disabling by pause guardian', async function () {
+          expect(await comet.isPartialLiquidationEnabled()).to.be.false;
+        });
+      });
+
+      describe('revert cases', function () {
+        it('reverts when called by unauthorized user', async function () {
+          await expect(
+            cometExt.connect(users[0]).enablePartialLiquidation(true)
+          ).to.be.revertedWithCustomError(cometExt, 'OnlyPauseGuardianOrGovernor');
+        });
+
+        it('reverts duplicate status setting', async function () {
+          await expect(
+            cometExt.connect(governor).enablePartialLiquidation(false)
+          ).to.be.revertedWithCustomError(cometExt, 'OffsetStatusAlreadySet');
+        });
+      });
+    });
+  });
+
   describe('flag isolation', function () {
     type GlobalFlag = {
       name: string;

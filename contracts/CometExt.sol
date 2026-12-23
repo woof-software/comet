@@ -8,7 +8,7 @@ contract CometExt is CometExtInterface {
     /** Public constants **/
 
     /// @notice The major version of this contract
-    string public override constant version = "1.2.2";
+    string public override constant version = "1.3.0";
 
     /** Internal constants **/
 
@@ -379,6 +379,17 @@ contract CometExt is CometExtInterface {
         paused ? collateralsTransferPauseFlags |= (uint24(1) << assetIndex) : collateralsTransferPauseFlags &= ~(uint24(1) << assetIndex);
 
         emit CollateralAssetTransferPauseAction(assetIndex, paused);
+    }
+
+    /**
+     * @inheritdoc CometExtInterface
+     */
+    function enablePartialLiquidation(bool enabled) override external onlyGovernorOrPauseGuardian {
+        if (currentPauseOffsetStatus(ENABLE_PARTIAL_LIQUIDATION_OFFSET) == enabled) revert OffsetStatusAlreadySet(ENABLE_PARTIAL_LIQUIDATION_OFFSET, enabled);
+
+        setPauseFlag(ENABLE_PARTIAL_LIQUIDATION_OFFSET, enabled);
+
+        emit PartialLiquidationEnableAction(enabled);
     }
 
     /**

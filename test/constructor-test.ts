@@ -1,4 +1,4 @@
-import { DEFAULT_MAX_SUPPORTED_UTILIZATION, ethers, exp, expect, makeProtocol } from './helpers';
+import { DEFAULT_MAX_SUPPORTED_UTILIZATION, ethers, exp, expect, makeProtocol, TARGET_HEALTH_FACTOR } from './helpers';
 import {
   CometHarnessExtendedAssetList__factory,
   CometHarnessInterfaceExtendedAssetList,
@@ -11,6 +11,25 @@ describe('constructor', function () {
       baseBorrowMin: exp(100, 6)
     });
     expect(await comet.baseBorrowMin()).to.eq(exp(100, 6));
+  });
+
+  it('sets the targetHealthFactor', async function () {
+    // Any value other than the default, so the test shows the option is used
+    const targetHealthFactor = TARGET_HEALTH_FACTOR * 2n;
+    const { cometWithExtendedAssetList: comet } = await makeProtocol({ targetHealthFactor });
+    expect(await comet.targetHealthFactor()).to.eq(targetHealthFactor);
+  });
+
+  it('allows a targetHealthFactor equal to 1 (minimum allowed value)', async function () {
+    const minTargetHealthFactor = exp(1, 18);
+    const { cometWithExtendedAssetList: comet } = await makeProtocol({ targetHealthFactor: minTargetHealthFactor });
+    expect(await comet.targetHealthFactor()).to.eq(minTargetHealthFactor);
+  });
+
+  it('reverts if the targetHealthFactor is below 1 (minimum allowed value)', async function () {
+    const targetHfBelowMin = exp(1, 18) - 1n;
+    const CometFactory = (await ethers.getContractFactory('CometHarnessExtendedAssetList')) as CometHarnessExtendedAssetList__factory;
+    await expect(makeProtocol({ targetHealthFactor: targetHfBelowMin })).to.be.revertedWithCustomError(CometFactory, 'TargetHealthFactorBelowMin');
   });
 
   it('reverts if baseTokenPriceFeed does not have 8 decimals', async () => {
@@ -100,6 +119,7 @@ describe('constructor', function () {
       baseBorrowMin: exp(1, 6),
       targetReserves: 0,
       maxSupportedUtilization: DEFAULT_MAX_SUPPORTED_UTILIZATION,
+      targetHealthFactor: TARGET_HEALTH_FACTOR,
       assetList: ethers.constants.AddressZero,
     })).to.be.revertedWithCustomError(CometFactory, 'ZeroAssetList');
   });

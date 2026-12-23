@@ -310,7 +310,6 @@ describe('quoteCollateral', function () {
       // Set ASSET0 price to $9, storeFrontPriceFactor = 0.5, liquidationFactor = 0.8
       await priceFeeds['ASSET0'].setRoundData(1, exp(9, 8), 0, 0, 1);
       await configurator.updateAssetLiquidationFactor(comet.address, collateralToken.address, exp(0.8, 18));
-      await proxyAdmin.deployAndUpgradeTo(configuratorProxyAddress, comet.address);
 
       const baseAmount = exp(810, baseTokenDecimals);
       const quote = await comet.quoteCollateral(collateralToken.address, baseAmount);
@@ -768,11 +767,9 @@ describe('quoteCollateral', function () {
         await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, quoteCollateralToken.address, 0n);
         await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, quoteCollateralToken.address, 0n);
         await configurator.updateAssetLiquidationFactor(cometProxyAddress, quoteCollateralToken.address, exp(0, 18));
-
-        await proxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxyAddress);
       });
 
-      it('liquidation factor becomes 0 after upgrade', async () => {
+      it('liquidation factor becomes 0', async () => {
         assetInfo = await comet.getAssetInfoByAddress(quoteCollateralToken.address);
         expect(assetInfo.liquidationFactor).to.eq(0);
       });
@@ -811,7 +808,6 @@ describe('quoteCollateral', function () {
           await configurator.updateAssetBorrowCollateralFactor(cometProxyAddress, asset.address, 0n);
           await configurator.updateAssetLiquidateCollateralFactor(cometProxyAddress, asset.address, 0n);
           await configurator.updateAssetLiquidationFactor(cometProxyAddress, asset.address, exp(0, 18));
-          await proxyAdmin.deployAndUpgradeTo(configuratorProxy.address, cometProxyAddress);
 
           assetInfo = await comet.getAssetInfoByAddress(asset.address);
           expect(assetInfo.liquidationFactor).to.eq(0);

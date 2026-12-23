@@ -26,24 +26,12 @@ import { ForkBase } from "./ForkBase.sol";
  *      Each later upgrade adds its steps and checks to runProtocolUpgrade
  */
 contract ProtocolUpgradeForkTest is ForkBase {
-    /// @dev The live Configurator proxy of the selected fork
-    address internal proxy;
-    /// @dev The same proxy as the final Configurator. Configurator and ConfiguratorOptimism share every function used
-    ///      here, so one type serves both
-    Configurator internal configurator;
-    /// @dev The live Comet proxies of the selected fork
-    address[] internal cometList;
-    /// @dev The governor of the live Configurator, also the Configuration's governor
-    address internal governor;
-
     /// @dev The full V1 Configuration of each market, ABI-encoded because a struct holding a struct array
     ///      can't be copied from memory to storage
     mapping(address => bytes) internal v1Configurations;
     /// @dev The asset configs each market had in V1, read from the live Configurator before the migration
     mapping(address => CometConfigurationIntermediate.AssetConfig[]) internal expectedAssetConfigs;
 
-    /// @dev EIP-1967 slot holding a proxy's admin
-    bytes32 internal constant ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
     /// @dev The max utilization every migrated market is given. V1 had no such field, so it reads as zero after the
     ///      migration, and a zero cap makes the Comet reject any borrow
     uint64 internal constant MAX_SUPPORTED_UTILIZATION = 2e18;
@@ -264,10 +252,5 @@ contract ProtocolUpgradeForkTest is ForkBase {
         assertEq(info.liquidateCollateralFactor, expected.liquidateCollateralFactor);
         assertEq(info.liquidationFactor, expected.liquidationFactor);
         assertEq(info.supplyCap, expected.supplyCap);
-    }
-
-    /// @dev The proxy admin of a live proxy, read from its EIP-1967 admin slot
-    function adminOf(address proxyAddress) internal view returns (CometProxyAdmin) {
-        return CometProxyAdmin(address(uint160(uint256(vm.load(proxyAddress, ADMIN_SLOT)))));
     }
 }

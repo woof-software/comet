@@ -23,7 +23,6 @@ import {
   SignerWithAddress,
   SnapshotRestorer,
   takeSnapshot,
-  updateAssetBorrowCollateralFactor,
   getLiquidity,
   allocateAndSupply
 } from './helpers';
@@ -2358,10 +2357,10 @@ describe('isBorrowCollateralized', function () {
     });
 
     it('borrowCF can be updated to 0', async () => {
-      await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+      await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
     });
 
-    it('borrowCF becomes 0 after upgrade', async () => {
+    it('borrowCF becomes 0', async () => {
       expect((await comet.getAssetInfoByAddress(collateralToken.address)).borrowCollateralFactor).to.equal(0);
     });
 
@@ -2407,7 +2406,7 @@ describe('isBorrowCollateralized', function () {
       // Zero borrowCF for three assets: ASSET1, ASSET3, ASSET4
       const zeroBcfSymbols = ['ASSET1', 'ASSET3', 'ASSET4'];
       for (const sym of zeroBcfSymbols) {
-        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, tokens[sym].address, 0n, governor);
+        await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, tokens[sym].address, 0n);
       }
 
       // Verify borrowCF=0 excludes those assets from liquidity
@@ -2448,7 +2447,7 @@ describe('isBorrowCollateralized', function () {
         expect(await comet.isBorrowCollateralized(alice.address)).to.be.true;
 
         // Zero borrowCF for the target asset (the only supplied asset)
-        await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, targetToken.address, 0n, governor);
+        await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, targetToken.address, 0n);
 
         // Verify target asset liquidity is zero
         const liq = await getLiquidity(comet, targetToken, supplyAmount);
@@ -2556,10 +2555,10 @@ describe('isBorrowCollateralized', function () {
         });
 
         it('governance sets borrowCollateralFactor to 0 for the affected asset', async () => {
-          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+          await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
         });
 
-        it('borrowCollateralFactor is 0 after upgrade', async () => {
+        it('borrowCollateralFactor is 0', async () => {
           expect((await comet.getAssetInfoByAddress(collateralToken.address)).borrowCollateralFactor).to.equal(0);
         });
 
@@ -2660,10 +2659,10 @@ describe('isBorrowCollateralized', function () {
         });
 
         it('governance sets borrowCollateralFactor to 0 for the affected asset', async () => {
-          await updateAssetBorrowCollateralFactor(configurator, proxyAdmin, cometProxyAddress, collateralToken.address, 0n, governor);
+          await configurator.connect(governor).updateAssetBorrowCollateralFactor(cometProxyAddress, collateralToken.address, 0n);
         });
 
-        it('borrowCollateralFactor is 0 after upgrade', async () => {
+        it('borrowCollateralFactor is 0', async () => {
           expect((await comet.getAssetInfoByAddress(collateralToken.address)).borrowCollateralFactor).to.equal(0);
         });
 

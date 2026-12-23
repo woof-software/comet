@@ -121,6 +121,11 @@ abstract contract CometExtInterface is CometCore {
      */
     function pauseCollateralAssetTransfer(uint24 assetIndex, bool paused) virtual external;
     /**
+     * @notice Enables or disables partial liquidation. It starts disabled; while disabled, absorb closes the account's debt in full.
+     * @param enabled Whether to enable (`true`) or disable (`false`) partial liquidation.
+     */
+    function enablePartialLiquidation(bool enabled) virtual external;
+    /**
      * @notice Deactivates a collateral asset.
      * @param assetIndex The index of the collateral asset to deactivate.
      */
@@ -233,6 +238,11 @@ abstract contract CometExtInterface is CometCore {
      * @param collateralAssetTransferPaused Whether transfers for this collateral asset are now paused
      */
     event CollateralAssetTransferPauseAction(uint24 assetIndex, bool collateralAssetTransferPaused);
+    /**
+     * @notice Emitted when partial liquidation is enabled or disabled
+     * @param partialLiquidationEnabled Whether partial liquidation is now enabled
+     */
+    event PartialLiquidationEnableAction(bool partialLiquidationEnabled);
     /**
      * @notice Emitted when a collateral asset is deactivated
      * @param assetIndex The index of the collateral asset that was deactivated

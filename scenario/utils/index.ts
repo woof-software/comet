@@ -2204,6 +2204,9 @@ export async function migrateToAssetList(ctx: CometContext, admin: SignerWithAdd
   if (configuration.maxSupportedUtilization.isZero()) {
     await configurator.setMaxSupportedUtilization(comet.address, exp(2, 18));
   }
+  if (configuration.targetHealthFactor.isZero()) {
+    await configurator.setTargetHealthFactor(comet.address, exp(1.05, 18));
+  }
   await proxyAdmin.deployAndUpgradeTo(configurator.address, comet.address);
 
   // The cached configurator, cometAdmin and comet still carry the V1 addresses and ABIs, crawl them again.
