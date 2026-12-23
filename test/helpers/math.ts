@@ -70,14 +70,9 @@ export function principalValue(
 
 export type Numeric = number | bigint;
 
-// i * 10^d. Reads up to 6 decimals of i and throws if there are more; pass r to choose how many to keep and cut the rest.
-export function exp(i: number, d: Numeric = 0, r?: Numeric): bigint {
+export function exp(i: number, d: Numeric = 0, r: Numeric = 6): bigint {
   const sign = i < 0 ? -1n : 1n;
   const parts = Math.abs(i).toString().split('.');
-  if (r === undefined) {
-    if ((parts[1] || '').length > 6) throw new Error(`exp: ${i} has more than 6 decimals, pass the precision explicitly`);
-    r = 6;
-  }
   const intPart = parts[0];
   const fracPart = (parts[1] || '').padEnd(Number(r), '0').slice(0, Number(r));
   const scaled = BigInt(intPart + fracPart);
