@@ -3,6 +3,14 @@ import baseRelationConfig from '../../relations';
 
 export default {
   ...baseRelationConfig,
+  // The Timelock admin is now the Treasury Timelock, so timelock.admin() is no longer the governor
+  timelock: {
+    relations: {
+      governor: {
+        field: async () => '0x309a862bbC1A00e45506cB8A802D1ff10004c8C0'
+      }
+    }
+  },
   'wstETH': {
     artifact: 'contracts/bulkers/IWstETH.sol',
     relations: {
