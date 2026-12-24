@@ -6,6 +6,8 @@ export interface Actions<T> {
   enact: (dm: DeploymentManager, govDm: DeploymentManager, t: T) => Promise<void>;
   enacted?: (dm: DeploymentManager, govDm: DeploymentManager) => Promise<boolean>;
   verify?: (dm: DeploymentManager, govDm: DeploymentManager, preMigrationBlockNumber: number) => Promise<void>;
+  // Safe batch files of the schedule, queue and execute steps that push the proposal through the multisig
+  multisigBatches?: string[];
 }
 
 export class Migration<T> {
