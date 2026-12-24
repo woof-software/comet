@@ -1133,6 +1133,609 @@ export async function tenderlyExecute(
   console.log(`\n================================================================\n`);
 }
 
+// Multisig governance: TMC Safe schedules and executes operations in Treasury Timelock, the admin of the Timelock
+const TMC_SAFE = '0x8BacCcA3e83843555867b3865d7689D099406567';
+const TREASURY_TIMELOCK = '0xefeD08b791423C7D7937507Cf840E86a7ddC11c1';
+// Safe 1.4.1 MultiSendCallOnly, which the Safe delegatecalls to run a batch of calls as one Safe transaction
+const MULTISEND_CALL_ONLY = '0x9641d764fc13c8B624c04430C7356C1C7C8102e2';
+const SAFE_ABI = [
+  'function getOwners() view returns (address[])',
+  'function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool)',
+];
+const MULTISEND_ABI = ['function multiSend(bytes transactions) payable'];
+const TREASURY_TIMELOCK_ABI = [
+  'function getMinDelay() view returns (uint256)',
+  'function scheduleBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt, uint256 delay)',
+  'function executeBatch(address[] targets, uint256[] values, bytes[] payloads, bytes32 predecessor, bytes32 salt) payable',
+];
+// Without Safe batches every operation is scheduled with this delay, whatever the Treasury Timelock minimum is
+const TREASURY_SCHEDULE_DELAY = 24 * 60 * 60;
+// Slot of `admin` in the Timelock
+const TIMELOCK_ADMIN_SLOT = utils.hexZeroPad('0x0', 32);
+// Slot of `threshold` in the Safe
+const SAFE_THRESHOLD_SLOT = utils.hexZeroPad('0x4', 32);
+// Slack between the steps of the timeline, so a transaction mined a few blocks late still passes the timelock checks
+const TIMELINE_SLACK = 60;
+// Gas limit of a single transaction on Mainnet (EIP-7825)
+const TRANSACTION_GAS_LIMIT = 16_777_215;
+
+interface MultisigTransaction {
+  name: string;
+  input: string; // calldata of Safe.execTransaction
+  timestamp: number;
+}
+
+interface MultisigPlan {
+  owner: string;
+  actions: number;
+  scheduleDelay: number;
+  timelockDelay: number;
+  eta: number;
+  etaSource: string;
+  transactions: MultisigTransaction[];
+}
+
+// A transaction of a Safe batch, as the Safe Transaction Builder takes it
+interface SafeBatchTransaction {
+  from: string;
+  to: string;
+  calldata: string;
+}
+
+// The Safe batches of the schedule, queue and execute steps, in that order
+export type MultisigBatches = SafeBatchTransaction[][];
+
+export function loadMultisigBatches(files: string[]): MultisigBatches {
+  if (files.length !== 3) {
+    throw new Error(`Expected the Safe batch files of the schedule, queue and execute steps, got ${files.length}`);
+  }
+  return files.map((file) => JSON.parse(readFileSync(path.resolve(__dirname, '../..', file), 'utf8')));
+}
+
+const toIsoDate = (timestamp: number) => new Date(timestamp * 1000).toISOString();
+
+// The eta and the Treasury Timelock delay the Safe batches carry: every Timelock call has the same eta
+function readMultisigBatches(batches: MultisigBatches, timelock: Contract) {
+  const treasuryTimelock = new Interface(TREASURY_TIMELOCK_ABI);
+  const etas = new Set<string>();
+  const scheduleDelays = new Set<string>();
+  for (const { calldata } of batches.flat()) {
+    const call = treasuryTimelock.parseTransaction({ data: calldata });
+    if (call.name === 'scheduleBatch') {
+      scheduleDelays.add(call.args.delay.toString());
+    }
+    for (const payload of call.args.payloads) {
+      etas.add(timelock.interface.parseTransaction({ data: payload }).args.eta.toString());
+    }
+  }
+  if (etas.size !== 1 || scheduleDelays.size !== 1) {
+    throw new Error(`Safe batches must share one eta and one schedule delay, got eta ${[...etas]}, delay ${[...scheduleDelays]}`);
+  }
+  return { eta: Number([...etas][0]), scheduleDelay: Number([...scheduleDelays][0]) };
+}
+
+// Fails unless the Safe batches make exactly the calls of the simulated steps
+function checkMultisigBatches(batches: MultisigBatches, steps: { name: string, calls: string[] }[]) {
+  for (const [i, { name, calls }] of steps.entries()) {
+    const batch = batches[i];
+    if (batch.length !== calls.length) {
+      throw new Error(`${name} Safe batch has ${batch.length} transactions, the proposal needs ${calls.length}`);
+    }
+    for (const [j, { from, to, calldata }] of batch.entries()) {
+      const matches = from.toLowerCase() === TMC_SAFE.toLowerCase()
+        && to.toLowerCase() === TREASURY_TIMELOCK.toLowerCase()
+        && calldata.toLowerCase() === calls[j].toLowerCase();
+      if (!matches) {
+        throw new Error(`${name} Safe batch transaction ${j + 1} does not match the proposal calldata`);
+      }
+    }
+  }
+}
+
+/*
+Builds the Safe transactions that push the cached proposal the way the multisig batches do: two Treasury Timelock batch
+operations calling the Timelock, one with the queueTransaction calls and one with the executeTransaction calls of every
+action, with no predecessor and no salt.
+  1. schedule: schedules both operations with scheduleBatch
+  2. queue: once the schedule delay passes, runs the queueTransaction operation with executeBatch
+  3. execute: once the Timelock eta passes, runs the executeTransaction operation with executeBatch
+With Safe batches, the eta and the schedule delay come from them and the timeline runs back from the eta: it fails if the
+schedule step is already too late for the eta, or if the batches differ from the proposal calldata. Without them, the eta
+follows from the start of the run.
+Each Safe transaction delegatecalls MultiSendCallOnly and carries a pre-validated signature of the owner sending it,
+so it goes through once the Safe threshold is lowered to one. Each one happens soon after the timelocks allow it.
+*/
+async function buildMultisigPlan(
+  provider: any,
+  timelock: Contract,
+  startTimestamp: number,
+  batches?: MultisigBatches
+): Promise<MultisigPlan> {
+  const [targets, values, calldatas, , signatures] = loadCachedProposal();
+  const safe = new Contract(TMC_SAFE, SAFE_ABI, provider);
+  const multiSend = new Contract(MULTISEND_CALL_ONLY, MULTISEND_ABI, provider);
+  const treasuryTimelock = new Contract(TREASURY_TIMELOCK, TREASURY_TIMELOCK_ABI, provider);
+  const timelockDelay = (await timelock.connect(provider).delay()).toNumber();
+  const [owner] = await safe.getOwners();
+
+  let scheduleDelay: number, timestampQueue: number, eta: number, timestampExecute: number;
+  if (batches) {
+    ({ eta, scheduleDelay } = readMultisigBatches(batches, timelock));
+    // The Timelock only queues a call whose eta is at least its delay away
+    const queueDeadline = eta - timelockDelay;
+    timestampQueue = startTimestamp + scheduleDelay + TIMELINE_SLACK;
+    if (timestampQueue > queueDeadline) {
+      throw new Error(
+        `eta ${eta} (${toIsoDate(eta)}) of the Safe batches can no longer be met: the schedule batch had to run by ` +
+        `${toIsoDate(queueDeadline - scheduleDelay)} and the queue batch by ${toIsoDate(queueDeadline)}, ` +
+        `the schedule batch runs at ${toIsoDate(startTimestamp)}`
+      );
+    }
+    timestampExecute = eta + TIMELINE_SLACK;
+  } else {
+    scheduleDelay = Math.max(TREASURY_SCHEDULE_DELAY, (await treasuryTimelock.getMinDelay()).toNumber());
+    timestampQueue = startTimestamp + scheduleDelay + TIMELINE_SLACK;
+    eta = timestampQueue + timelockDelay + TIMELINE_SLACK;
+    timestampExecute = eta;
+  }
+
+  // The Timelock calls carry the function signature apart from its arguments, as the multisig batches do
+  const timelockCall = (method: 'queueTransaction' | 'executeTransaction', i: number) => {
+    const data = signatures[i] ? utils.hexDataSlice(calldatas[i], 4) : calldatas[i];
+    return timelock.interface.encodeFunctionData(method, [targets[i], values[i], signatures[i], data, eta]);
+  };
+  const queueCalls = targets.map((_: string, i: number) => timelockCall('queueTransaction', i));
+  const executeCalls = targets.map((_: string, i: number) => timelockCall('executeTransaction', i));
+
+  const timelockTargets = targets.map(() => timelock.address);
+  const timelockValues = targets.map(() => 0);
+  const scheduleBatch = (payloads: string[]) => treasuryTimelock.interface.encodeFunctionData(
+    'scheduleBatch', [timelockTargets, timelockValues, payloads, constants.HashZero, constants.HashZero, scheduleDelay]
+  );
+  const executeBatch = (payloads: string[]) => treasuryTimelock.interface.encodeFunctionData(
+    'executeBatch', [timelockTargets, timelockValues, payloads, constants.HashZero, constants.HashZero]
+  );
+
+  // A Safe transaction that runs every call against Treasury Timelock through MultiSendCallOnly
+  const safeTransaction = (calls: string[]) => {
+    const transactions = utils.hexConcat(calls.map((call) => utils.solidityPack(
+      ['uint8', 'address', 'uint256', 'uint256', 'bytes'],
+      [0, TREASURY_TIMELOCK, 0, utils.hexDataLength(call), call]
+    )));
+    // Pre-validated signature: the owner sending the transaction approves it
+    const signature = utils.hexConcat([utils.hexZeroPad(owner, 32), constants.HashZero, '0x01']);
+    return safe.interface.encodeFunctionData('execTransaction', [
+      MULTISEND_CALL_ONLY,
+      0,
+      multiSend.interface.encodeFunctionData('multiSend', [transactions]),
+      1, // delegatecall
+      0,
+      0,
+      0,
+      constants.AddressZero,
+      constants.AddressZero,
+      signature,
+    ]);
+  };
+
+  const steps = [
+    { name: 'Schedule', calls: [scheduleBatch(queueCalls), scheduleBatch(executeCalls)], timestamp: startTimestamp },
+    { name: 'Queue', calls: [executeBatch(queueCalls)], timestamp: timestampQueue },
+    { name: 'Execute', calls: [executeBatch(executeCalls)], timestamp: timestampExecute },
+  ];
+  if (batches) {
+    checkMultisigBatches(batches, steps);
+  }
+
+  const transactions: MultisigTransaction[] = steps.map(({ name, calls, timestamp }) => ({
+    name,
+    input: safeTransaction(calls),
+    timestamp,
+  }));
+  const etaSource = batches ? 'Safe batches' : 'start of the run';
+
+  return { owner, actions: targets.length, scheduleDelay, timelockDelay, eta, etaSource, transactions };
+}
+
+function logMultisigPlan(plan: MultisigPlan) {
+  console.log(`Proposal actions: ${plan.actions}`);
+  console.log(`Schedule delay: ${plan.scheduleDelay}s, Timelock delay: ${plan.timelockDelay}s`);
+  console.log(`eta: ${plan.eta} (${toIsoDate(plan.eta)}), from the ${plan.etaSource}`);
+  console.log(`Safe transactions sent by owner ${plan.owner}`);
+}
+
+/*
+Alternative to tenderlyExecute() for a proposal pushed by the multisig instead of voted through the governor.
+Simulates the Safe transactions of buildMultisigPlan() as a chain of stateless Tenderly simulations, one shared link each.
+Time moves forward through the block header of each simulation, so the real delays of both timelocks apply.
+Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered through state overrides.
+*/
+export async function tenderlyMultisigExecute(
+  gdm: DeploymentManager,
+  timelock: Contract,
+  batches?: MultisigBatches
+): Promise<void> {
+  const ethers = gdm.hre.ethers;
+  const latest = await ethers.provider.getBlock('latest');
+  const B0 = BigInt(latest.number);
+  const T0 = latest.timestamp;
+  const chainId1 = ethers.provider.network.chainId;
+  const blockAt = (timestamp: number) => Number(B0) + Math.ceil((timestamp - T0) / 12);
+
+  const plan = await buildMultisigPlan(ethers.provider, timelock, T0 + 12, batches);
+
+  const statePatch = {
+    [timelock.address]: { storage: { [TIMELOCK_ADMIN_SLOT]: utils.hexZeroPad(TREASURY_TIMELOCK, 32) } },
+    [TMC_SAFE]: { storage: { [SAFE_THRESHOLD_SLOT]: utils.hexZeroPad('0x1', 32) } },
+    // Tenderly rejects a sender without funds even at a zero gas price
+    [plan.owner]: { balance: utils.parseEther('1').toHexString() },
+  };
+
+  // Tenderly only simulates on top of an existing block, so later blocks come from the block header override
+  const steps = plan.transactions.map(({ name, input, timestamp }) => ({
+    name,
+    sim: {
+      network_id: chainId1.toString(),
+      from: plan.owner,
+      to: TMC_SAFE,
+      block_number: Number(B0),
+      block_header: { number: utils.hexValue(blockAt(timestamp)), timestamp: utils.hexValue(timestamp) },
+      input,
+      state_objects: statePatch,
+      save: true,
+      save_if_fails: true,
+      gas_price: 0,
+      gas_limit: TRANSACTION_GAS_LIMIT,
+    },
+  }));
+
+  const deployer = await (await gdm.getSigner()).getAddress();
+  const deploys = loadCachedBytecodes().map((code) => ({
+    network_id: chainId1.toString(),
+    from: deployer,
+    to: '',
+    block_number: Number(B0),
+    block_header: { timestamp: utils.hexValue(T0) },
+    input: utils.hexlify(code),
+    state_objects: statePatch,
+    save: true,
+    gas_price: 0,
+    gas_limit: TRANSACTION_GAS_LIMIT,
+  }));
+
+  console.log(`\n=================== TENDERLY MULTISIG ===================\n`);
+  logMultisigPlan(plan);
+
+  const bundle = await simulateBundle(gdm, [...deploys, ...steps.map(({ sim }) => sim)], Number(B0));
+  const results = bundle.slice(deploys.length);
+
+  const failed: string[] = [];
+  for (const [i, { name }] of steps.entries()) {
+    const { simulation, transaction, error } = results[i] ?? {};
+    const { number, timestamp } = steps[i].sim.block_header;
+    console.log(`\n${i + 1}. ${name} at ${new Date(Number(timestamp) * 1000).toISOString()}, block ${Number(number)}`);
+    if (!simulation?.id) {
+      console.log(`Tenderly returned no simulation: ${JSON.stringify(error ?? results[i] ?? null).slice(0, 500)}`);
+      failed.push(name);
+      continue;
+    }
+    await shareSimulation(gdm, simulation.id);
+    console.log(`Simulation ${simulation.id} done, status: ${simulation.status}`);
+    if (!simulation.status) {
+      console.log(`Error: ${transaction?.error_message}`);
+      failed.push(name);
+    }
+    console.log(`Link: https://www.tdly.co/shared/simulation/${simulation.id}`);
+  }
+
+  if (failed.length > 0) {
+    throw new Error(`Multisig simulation failed at: ${failed.join(', ')}`);
+  }
+
+  console.log(`\n================================================================\n`);
+}
+
+/*
+Alternative to tenderlyVnetExecute() for a proposal pushed by the multisig instead of voted through the governor.
+Sends the Safe transactions of buildMultisigPlan() as real transactions on a Tenderly Virtual TestNet, moving its clock
+to the time of each one, so the post-proposal state stays queryable afterwards, deployed contracts included.
+Treasury Timelock is set as the Timelock admin and the Safe threshold is lowered through storage writes on the testnet.
+*/
+export async function tenderlyVnetMultisigExecute(
+  governanceDm: DeploymentManager,
+  timelock: Contract,
+  batches?: MultisigBatches
+): Promise<void> {
+  console.log(`\n=================== TENDERLY VNET MULTISIG ===================\n`);
+
+  const governanceVnet = await getOrCreateVirtualTestnet(governanceDm);
+  console.log(`Virtual TestNet ready for ${governanceDm.network}`);
+  console.log(`  Public RPC: ${governanceVnet.publicRpcUrl}`);
+  if (governanceVnet.dashboardUrl) {
+    console.log(`  Dashboard:  ${governanceVnet.dashboardUrl}`);
+  }
+
+  const governanceVnetEnv = await vnetHreForBase(governanceDm.network, governanceVnet.adminRpcUrl);
+  const governanceVnetDm = new DeploymentManager(governanceDm.network, governanceDm.deployment, governanceVnetEnv, {
+    writeCacheToDisk: false,
+    verificationStrategy: 'lazy',
+  });
+  const governanceVnetProvider = governanceVnetDm.hre.ethers.provider;
+
+  await governanceVnetProvider.send('tenderly_setStorageAt', [
+    timelock.address, TIMELOCK_ADMIN_SLOT, utils.hexZeroPad(TREASURY_TIMELOCK, 32),
+  ]);
+  await governanceVnetProvider.send('tenderly_setStorageAt', [TMC_SAFE, SAFE_THRESHOLD_SLOT, utils.hexZeroPad('0x1', 32)]);
+
+  const deployerAddress = await (await governanceDm.getSigner()).getAddress();
+  await setEtherBalance(governanceVnetDm, deployerAddress, 10n ** 20n);
+  const deployer = await governanceVnetDm.getSigner(deployerAddress);
+  for (const code of loadCachedBytecodes()) {
+    const tx = await deployer.sendTransaction({ data: utils.hexlify(code) });
+    await tx.wait();
+  }
+
+  // The timeline starts after the setup transactions, which move the testnet clock
+  const latest = await governanceVnetProvider.getBlock('latest');
+  const plan = await buildMultisigPlan(governanceVnetProvider, timelock, latest.timestamp + 12, batches);
+  logMultisigPlan(plan);
+
+  await setEtherBalance(governanceVnetDm, plan.owner, 10n ** 20n);
+  const owner = await governanceVnetDm.getSigner(plan.owner);
+
+  for (const [i, { name, input, timestamp }] of plan.transactions.entries()) {
+    const block = await governanceVnetProvider.getBlock('latest');
+    if (block.timestamp < timestamp) {
+      await governanceVnetProvider.send('evm_setNextBlockTimestamp', [timestamp]);
+    }
+
+    const tx = await owner.sendTransaction({ to: TMC_SAFE, data: input, gasLimit: TRANSACTION_GAS_LIMIT });
+    const receipt = await tx.wait();
+    const mined = await governanceVnetProvider.getBlock(receipt.blockNumber);
+    console.log(`\n${i + 1}. ${name} at ${new Date(mined.timestamp * 1000).toISOString()}, block ${receipt.blockNumber}`);
+    console.log(`Transaction ${receipt.transactionHash}, gas used ${receipt.gasUsed.toString()}`);
+  }
+
+  console.log(`\n >>> MULTISIG PROPOSAL EXECUTED \n`);
+  console.log(`Public RPC: ${governanceVnet.publicRpcUrl}`);
+  if (governanceVnet.dashboardUrl) {
+    console.log(`Dashboard:  ${governanceVnet.dashboardUrl}`);
+  }
+
+  console.log(`\n================================================================\n`);
+}
+
+// Safe batches run file by file: each batch file is one Safe transaction
+interface SafeBatchStep {
+  name: string;
+  safe: string;
+  owner: string;
+  calls: number;
+  input: string; // calldata of Safe.execTransaction
+  timestamp: number;
+}
+
+const COMPOUND_TIMELOCK_ABI = [
+  'function queueTransaction(address target, uint256 value, string signature, bytes data, uint256 eta) returns (bytes32)',
+  'function executeTransaction(address target, uint256 value, string signature, bytes data, uint256 eta) payable returns (bytes)',
+];
+
+/*
+The time of each Safe batch: the earliest moment after the batch before it that the timelocks allow. A batch of direct
+calls runs right after the one before it. A Treasury Timelock executeBatch runs once the delay of its scheduleBatch in
+an earlier batch passes, and, when its payloads are Timelock executeTransaction calls, once their eta passes. A stale
+eta is not caught here: the Timelock rejects its queueTransaction calls and the simulation fails at that batch.
+*/
+function safeBatchTimestamps(batches: { to: string, calldata: string }[][], startTimestamp: number): number[] {
+  const treasuryTimelock = new Interface(TREASURY_TIMELOCK_ABI);
+  const timelock = new Interface(COMPOUND_TIMELOCK_ABI);
+  // Treasury Timelock operations as it identifies them, hashOperationBatch: targets, values, payloads, predecessor, salt
+  const operationId = (args: utils.Result) => utils.keccak256(
+    utils.defaultAbiCoder.encode(['address[]', 'uint256[]', 'bytes[]', 'bytes32', 'bytes32'], args.slice(0, 5))
+  );
+  const readyAt = new Map<string, number>();
+  const timestamps: number[] = [];
+  let timestamp = startTimestamp;
+  for (const [i, batch] of batches.entries()) {
+    const calls = batch
+      .filter(({ to }) => utils.getAddress(to) === TREASURY_TIMELOCK)
+      .map(({ calldata }) => treasuryTimelock.parseTransaction({ data: calldata }));
+    if (i > 0) {
+      timestamp += 12;
+    }
+    for (const { args } of calls.filter(({ name }) => name === 'executeBatch')) {
+      const ready = readyAt.get(operationId(args));
+      if (ready !== undefined) {
+        timestamp = Math.max(timestamp, ready + TIMELINE_SLACK);
+      }
+      for (const payload of args.payloads) {
+        const timelockCall = timelock.parseTransaction({ data: payload });
+        if (timelockCall.name === 'executeTransaction') {
+          timestamp = Math.max(timestamp, timelockCall.args.eta.toNumber() + TIMELINE_SLACK);
+        }
+      }
+    }
+    for (const { args } of calls.filter(({ name }) => name === 'scheduleBatch')) {
+      readyAt.set(operationId(args), timestamp + args.delay.toNumber());
+    }
+    timestamps.push(timestamp);
+  }
+  return timestamps;
+}
+
+/*
+Builds one Safe transaction per batch file, in order, the way the Safe Transaction Builder sends a batch: the Safe of the
+batch delegatecalls MultiSendCallOnly with every call of the file, and carries a pre-validated signature of its first
+owner, so it goes through once the Safe threshold is lowered to one. The first batch runs at startTimestamp.
+*/
+async function buildSafeBatchSteps(provider: any, files: string[], startTimestamp: number): Promise<SafeBatchStep[]> {
+  const batches = files.map((file) => JSON.parse(readFileSync(path.resolve(file), 'utf8')));
+  const timestamps = safeBatchTimestamps(batches, startTimestamp);
+  const steps: SafeBatchStep[] = [];
+  for (const [i, file] of files.entries()) {
+    const batch = batches[i];
+    const safes = new Set<string>(batch.map(({ from }) => utils.getAddress(from)));
+    if (safes.size !== 1) {
+      throw new Error(`${file}: every transaction of a Safe batch must come from one Safe, got ${[...safes]}`);
+    }
+    const [safeAddress] = [...safes];
+    const safe = new Contract(safeAddress, SAFE_ABI, provider);
+    const multiSend = new Contract(MULTISEND_CALL_ONLY, MULTISEND_ABI, provider);
+    const [owner] = await safe.getOwners();
+
+    const transactions = utils.hexConcat(batch.map(({ to, value, calldata }) => utils.solidityPack(
+      ['uint8', 'address', 'uint256', 'uint256', 'bytes'],
+      [0, to, value ?? 0, utils.hexDataLength(calldata), calldata]
+    )));
+    // Pre-validated signature: the owner sending the transaction approves it
+    const signature = utils.hexConcat([utils.hexZeroPad(owner, 32), constants.HashZero, '0x01']);
+    const input = safe.interface.encodeFunctionData('execTransaction', [
+      MULTISEND_CALL_ONLY,
+      0,
+      multiSend.interface.encodeFunctionData('multiSend', [transactions]),
+      1, // delegatecall
+      0,
+      0,
+      0,
+      constants.AddressZero,
+      constants.AddressZero,
+      signature,
+    ]);
+    steps.push({
+      name: path.basename(file, '.json'), safe: safeAddress, owner, calls: batch.length, input, timestamp: timestamps[i],
+    });
+  }
+  return steps;
+}
+
+function logSafeBatchStep(i: number, { name, safe, owner, calls, timestamp }: SafeBatchStep) {
+  console.log(`\n${i + 1}. ${name} at ${toIsoDate(timestamp)}: ${calls} calls from Safe ${safe}, sent by owner ${owner}`);
+}
+
+/*
+Simulates the Safe batch files, in order, as a chain of stateless Tenderly simulations, one shared link each.
+The threshold of every Safe involved is lowered to one through state overrides.
+*/
+export async function tenderlySafeBatchesExecute(
+  dm: DeploymentManager,
+  files: string[]
+): Promise<void> {
+  const ethers = dm.hre.ethers;
+  const latest = await ethers.provider.getBlock('latest');
+  const B0 = latest.number;
+  const T0 = latest.timestamp;
+  const chainId = ethers.provider.network.chainId;
+
+  const blockAt = (timestamp: number) => B0 + Math.ceil((timestamp - T0) / 12);
+
+  const steps = await buildSafeBatchSteps(ethers.provider, files, T0 + 12);
+  const statePatch = {};
+  for (const { safe, owner } of steps) {
+    statePatch[safe] = { storage: { [SAFE_THRESHOLD_SLOT]: utils.hexZeroPad('0x1', 32) } };
+    // Tenderly rejects a sender without funds even at a zero gas price
+    statePatch[owner] = { balance: utils.parseEther('1').toHexString() };
+  }
+
+  // Tenderly only simulates on top of an existing block, so later blocks come from the block header override
+  const sims = steps.map(({ owner, safe, input, timestamp }) => ({
+    network_id: chainId.toString(),
+    from: owner,
+    to: safe,
+    block_number: B0,
+    block_header: { number: utils.hexValue(blockAt(timestamp)), timestamp: utils.hexValue(timestamp) },
+    input,
+    state_objects: statePatch,
+    save: true,
+    save_if_fails: true,
+    gas_price: 0,
+    gas_limit: TRANSACTION_GAS_LIMIT,
+  }));
+
+  console.log(`\n=================== TENDERLY SAFE BATCHES ===================\n`);
+
+  const results = await simulateBundle(dm, sims, B0);
+
+  const failed: string[] = [];
+  for (const [i, step] of steps.entries()) {
+    logSafeBatchStep(i, step);
+    const { simulation, transaction, error } = results[i] ?? {};
+    if (!simulation?.id) {
+      console.log(`Tenderly returned no simulation: ${JSON.stringify(error ?? results[i] ?? null).slice(0, 500)}`);
+      failed.push(step.name);
+      continue;
+    }
+    await shareSimulation(dm, simulation.id);
+    console.log(`Simulation ${simulation.id} done, status: ${simulation.status}`);
+    if (!simulation.status) {
+      console.log(`Error: ${transaction?.error_message}`);
+      failed.push(step.name);
+    }
+    console.log(`Link: https://www.tdly.co/shared/simulation/${simulation.id}`);
+  }
+
+  if (failed.length > 0) {
+    throw new Error(`Safe batches simulation failed at: ${failed.join(', ')}`);
+  }
+
+  console.log(`\n================================================================\n`);
+}
+
+/*
+Sends the Safe batch files, in order, as real transactions on a Tenderly Virtual TestNet, so the resulting state stays
+queryable afterwards. The threshold of every Safe involved is lowered to one through storage writes on the testnet.
+*/
+export async function tenderlyVnetSafeBatchesExecute(
+  dm: DeploymentManager,
+  files: string[]
+): Promise<void> {
+  console.log(`\n=================== TENDERLY VNET SAFE BATCHES ===================\n`);
+
+  const vnet = await getOrCreateVirtualTestnet(dm);
+  console.log(`Virtual TestNet ready for ${dm.network}`);
+  console.log(`  Public RPC: ${vnet.publicRpcUrl}`);
+  if (vnet.dashboardUrl) {
+    console.log(`  Dashboard:  ${vnet.dashboardUrl}`);
+  }
+
+  const vnetEnv = await vnetHreForBase(dm.network, vnet.adminRpcUrl);
+  const vnetDm = new DeploymentManager(dm.network, dm.deployment, vnetEnv, {
+    writeCacheToDisk: false,
+    verificationStrategy: 'lazy',
+  });
+  const vnetProvider = vnetDm.hre.ethers.provider;
+
+  const latest = await vnetProvider.getBlock('latest');
+  const steps = await buildSafeBatchSteps(vnetProvider, files, latest.timestamp + 12);
+  // Each write on the testnet takes one of its limited blocks, so every Safe and owner is set up once
+  for (const safe of new Set(steps.map(({ safe }) => safe))) {
+    await vnetProvider.send('tenderly_setStorageAt', [safe, SAFE_THRESHOLD_SLOT, utils.hexZeroPad('0x1', 32)]);
+  }
+  for (const owner of new Set(steps.map(({ owner }) => owner))) {
+    await setEtherBalance(vnetDm, owner, 10n ** 20n);
+  }
+
+  for (const [i, step] of steps.entries()) {
+    // The clock moves only for a batch the timelocks hold back, the slack covers the rest
+    const block = await vnetProvider.getBlock('latest');
+    if (block.timestamp < step.timestamp - TIMELINE_SLACK) {
+      await vnetProvider.send('evm_setNextBlockTimestamp', [step.timestamp]);
+    }
+    const owner = await vnetDm.getSigner(step.owner);
+    const tx = await owner.sendTransaction({ to: step.safe, data: step.input, gasLimit: TRANSACTION_GAS_LIMIT });
+    const receipt = await tx.wait();
+    logSafeBatchStep(i, step);
+    console.log(`Transaction ${receipt.transactionHash}, block ${receipt.blockNumber}, gas used ${receipt.gasUsed.toString()}`);
+  }
+
+  console.log(`\n >>> SAFE BATCHES EXECUTED \n`);
+  console.log(`Public RPC: ${vnet.publicRpcUrl}`);
+  if (vnet.dashboardUrl) {
+    console.log(`Dashboard:  ${vnet.dashboardUrl}`);
+  }
+
+  console.log(`\n================================================================\n`);
+}
+
 async function simulateBundle(
   dm: DeploymentManager,
   simulations: any[],

@@ -31,7 +31,9 @@ async function runMigration<T>(
   migration: Migration<T>,
   overwrite: boolean,
   tenderly: boolean = false,
-  tenderlyVnet: boolean = false
+  tenderlyVnet: boolean = false,
+  multisig: boolean = false,
+  multisigDynamicEta: boolean = false
 ) {
   await deploymentManager.cleanCache();
   console.log(`Reading artifact for migration: ${migration.name}`);
@@ -69,11 +71,21 @@ async function runMigration<T>(
     );
     console.log('Enactment complete');
 
-    if (tenderly) {
+    // With --multisig the proposal is pushed by the multisig through Treasury Timelock instead of the governor
+    // The eta comes from the Safe batches of the migration, unless --multisig-dynamic-eta takes it from the start of the run
+    const { loadMultisigBatches } = await import('../../scenario/utils');
+    const batches = multisig && !multisigDynamicEta ? loadMultisigBatches(migration.actions.multisigBatches) : undefined;
+    if (tenderly && multisig) {
+      const { tenderlyMultisigExecute } = await import('../../scenario/utils');
+      await tenderlyMultisigExecute(govDeploymentManager, timelock, batches);
+    } else if (tenderly) {
       const { tenderlyExecute } = await import('../../scenario/utils');
       await tenderlyExecute(govDeploymentManager, deploymentManager, governor, timelock);
     }
-    if (tenderlyVnet) {
+    if (tenderlyVnet && multisig) {
+      const { tenderlyVnetMultisigExecute } = await import('../../scenario/utils');
+      await tenderlyVnetMultisigExecute(govDeploymentManager, timelock, batches);
+    } else if (tenderlyVnet) {
       const { tenderlyVnetExecute } = await import('../../scenario/utils');
       await tenderlyVnetExecute(govDeploymentManager, deploymentManager, governor, timelock);
     }
@@ -197,6 +209,8 @@ task('migrate', 'Runs migration')
   .addFlag('simulate', 'only simulates the blockchain effects')
   .addFlag('tenderly', 'use tenderly to simulate the migration')
   .addFlag('tenderlyVnet', 'use a Tenderly Virtual TestNet to execute the migration as real transactions')
+  .addFlag('multisig', 'with --tenderly or --tenderly-vnet, push the proposal through the multisig and Treasury Timelock instead of the governor')
+  .addFlag('multisigDynamicEta', 'with --multisig, take the eta from the start of the run instead of the Safe batches of the migration')
   .addFlag('overwrite', 'overwrites artifact if exists, fails otherwise')
   .setAction(
     async (
@@ -208,6 +222,8 @@ task('migrate', 'Runs migration')
         simulate,
         tenderly,
         tenderlyVnet,
+        multisig,
+        multisigDynamicEta,
         overwrite,
         deployment,
         impersonate,
@@ -279,7 +295,17 @@ task('migrate', 'Runs migration')
         prepare = true;
       }
 
-      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet);
+      if (multisig && !tenderly && !tenderlyVnet) {
+        throw new Error('--multisig only applies to a Tenderly simulation, please specify --tenderly or --tenderly-vnet.');
+      }
+      if (multisigDynamicEta && !multisig) {
+        throw new Error('--multisig-dynamic-eta only applies with --multisig.');
+      }
+      if (multisig && !multisigDynamicEta && !migration.actions.multisigBatches) {
+        throw new Error(`Migration ${migration.name} has no multisigBatches, please add them or specify --multisig-dynamic-eta.`);
+      }
+
+      await runMigration(dm, governanceDm, prepare, enact, migration, overwrite, tenderly, tenderlyVnet, multisig, multisigDynamicEta);
 
       if (enact && !noEnacted) {
         await writeEnacted(migration, dm, true);
@@ -408,3 +434,25 @@ task('deploy_and_migrate', 'Runs deploy and migration')
       }
 
     });
+
+task('simulate_safe_batches', 'Simulates Safe batch files, one Safe transaction per file, in order, each once the timelocks allow it')
+  .addVariadicPositionalParam('batches', 'the Safe batch files, in the order the Safes send them')
+  .addParam('deployment', 'The deployment whose network the batches run on')
+  .addFlag('tenderly', 'simulate the batches as Tenderly simulations with shareable links')
+  .addFlag('tenderlyVnet', 'send the batches as real transactions on a Tenderly Virtual TestNet')
+  .setAction(async ({ batches, deployment, tenderly, tenderlyVnet }, env) => {
+    if (!tenderly && !tenderlyVnet) {
+      throw new Error('Please specify --tenderly or --tenderly-vnet.');
+    }
+    const dm = new DeploymentManager(env.network.name, deployment, env, {
+      writeCacheToDisk: false,
+      verificationStrategy: 'lazy',
+    });
+    const { tenderlySafeBatchesExecute, tenderlyVnetSafeBatchesExecute } = await import('../../scenario/utils');
+    if (tenderly) {
+      await tenderlySafeBatchesExecute(dm, batches);
+    }
+    if (tenderlyVnet) {
+      await tenderlyVnetSafeBatchesExecute(dm, batches);
+    }
+  });
